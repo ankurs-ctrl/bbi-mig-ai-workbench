@@ -1,0 +1,25 @@
+This full source snapshot replaces the previous ZIP. When overlaying into an existing checkout, also remove the following retired tracked paths. Do not delete client env files or unlisted local work. Prefer applying this commit through Git so deletions are preserved.
+
+frontend/scripts/test-automap-native-v11.cjs
+infra/snowflake/automap_native_v1/agent-template.json
+infra/snowflake/automap_native_v1/investigator.md
+infra/snowflake/automap_native_v1/transformation.md
+scripts/render_automap_native.py
+scripts/validate_automap_uat_native.py
+scripts/verify_automap_native_install.py
+services/sttm-builder/app/core/automap_native.py
+services/sttm-builder/app/core/automap_native_contract.py
+services/sttm-builder/app/core/automap_native_delivery.py
+services/sttm-builder/app/core/automap_native_ports.py
+services/sttm-builder/app/core/automap_native_rpc.py
+services/sttm-builder/app/core/automap_native_store.py
+services/sttm-builder/app/core/automap_native_tools.py
+services/sttm-builder/app/core/automap_native_transport.py
+services/sttm-builder/tests/test_automap_uat_native_probe.py
+services/sttm-builder/tests/unit/core/test_automap_native_analyst.py
+services/sttm-builder/tests/unit/core/test_automap_native_delivery.py
+services/sttm-builder/tests/unit/core/test_automap_native_deployment.py
+services/sttm-builder/tests/unit/core/test_automap_native_local_auth.py
+services/sttm-builder/tests/unit/core/test_automap_native_tools.py
+services/sttm-builder/tests/unit/core/test_automap_native_transport.py
+services/sttm-builder/tests/unit/core/test_automap_native_worker.py

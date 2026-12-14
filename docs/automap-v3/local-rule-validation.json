@@ -1,0 +1,22 @@
+[
+  {
+    "case": "admitted_case",
+    "expression_valid": true,
+    "scope_valid": true,
+    "compiled_valid": true,
+    "compiled_ready": true,
+    "placeholder_preserved": true,
+    "elapsed_seconds": 9.025,
+    "model_calls": 1
+  },
+  {
+    "case": "value_fallback",
+    "expression_valid": true,
+    "scope_valid": true,
+    "compiled_valid": true,
+    "compiled_ready": true,
+    "placeholder_preserved": true,
+    "elapsed_seconds": 19.759,
+    "model_calls": 1
+  }
+]

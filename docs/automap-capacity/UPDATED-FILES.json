@@ -1,0 +1,224 @@
+{
+  "baseline_branch": "develop",
+  "baseline_commit": "33d48a7aa9d45206cc0c382cc00954aece355386",
+  "package_scope": "Updated source, non-secret deployment configuration, tests and delivery evidence only",
+  "client_deployed": false,
+  "execution_slots": 12,
+  "recovery_slots": 4,
+  "live_full_mapping": {
+    "targets": 33,
+    "batches": 9,
+    "model_posts": 9,
+    "valid_candidates": 33,
+    "unresolved": 0,
+    "failed_batches": 0,
+    "seconds": 140.49
+  },
+  "files": [
+    {
+      "path": ".github/workflows/pipeline-ai-migration-uat.yml",
+      "bytes": 14516,
+      "sha256": "e3d344df8e3743458e46e3eb76820406917cb8f0a224102f80b0c9aad994709d"
+    },
+    {
+      "path": "docs/automap-capacity/IMPLEMENTATION-STATUS.md",
+      "bytes": 6133,
+      "sha256": "93b4f6958c67303b8f7f4d16d5ab3aa9abbe597bea77148abff2b0e89270649a"
+    },
+    {
+      "path": "docs/automap-capacity/LIVE-FULL-MAPPING-RESULT.json",
+      "bytes": 41495,
+      "sha256": "33e2248650e1790ddfebdaa96093aaeb2a0f6ac63e5fd7d8cd65f2bbe1832601"
+    },
+    {
+      "path": "docs/automap-capacity/REVISED-DELIVERY-PLAN.md",
+      "bytes": 7689,
+      "sha256": "c05bff4e952bde34fe378be311d96806280c166154667c0e7b23072b29ff2074"
+    },
+    {
+      "path": "docs/automap-capacity/ROLLOUT.md",
+      "bytes": 6528,
+      "sha256": "4f3d1f3d67170f53bef5ece1a9f9168369b80e40567ca7c99a064d71b1faac3e"
+    },
+    {
+      "path": "docs/automap-capacity/TEST-RESULTS.md",
+      "bytes": 5135,
+      "sha256": "b09cb23d59161348a7db0bb79cba724e64ac4658cdc15b0b17c17a1fd26e9635"
+    },
+    {
+      "path": "infra/snowflake/agents/agent_spec_manifest.json",
+      "bytes": 571,
+      "sha256": "db0701c019d4ab4c83c6a5ec81747f4a54caa8532be64f682e3a2683ce405595"
+    },
+    {
+      "path": "infra/snowflake/agents/agent_spec_source_mapping.yaml",
+      "bytes": 6718,
+      "sha256": "01e6a716c9a0de68fe190d5b7b1ab73a7949f9b4a2234d8005b176da4a24f023"
+    },
+    {
+      "path": "infra/snowflake/env/parallel.uat.durable-v2.json",
+      "bytes": 1900,
+      "sha256": "91426adaf9d2c7ffb005a534b94262bcd8f66474fa6e55064ed407695240eb1c"
+    },
+    {
+      "path": "infra/snowflake/env/parallel.uat.json",
+      "bytes": 1555,
+      "sha256": "c9219e22a0e1539d0f423a2fb26563d40e3ad817e9bec83bb482b0b2ad243cbb"
+    },
+    {
+      "path": "infra/snowflake/service-specs/automap-worker.yaml.tmpl",
+      "bytes": 10425,
+      "sha256": "d28f1bb9448edcced9284782f58d56bc470cee5902a7e4fb9a5d2907520475e0"
+    },
+    {
+      "path": "infra/snowflake/service-specs/webapp.yaml.tmpl",
+      "bytes": 13297,
+      "sha256": "0425e5506f664161d41cfc13b91c318befd9919e6910ce63bc0c09ebc546c533"
+    },
+    {
+      "path": "scripts/prepare_automap_durable_runs.py",
+      "bytes": 8516,
+      "sha256": "173db341c27c89ce4f2cbc9508cb7265dc9394ee0fd8499f8003bbee67e7eee7"
+    },
+    {
+      "path": "scripts/prepare_parallel_automap_infra.py",
+      "bytes": 16180,
+      "sha256": "cd690e5736ff949a6a7553ff7b1997a89c253ab71fc43ee41b8805e69dc404eb"
+    },
+    {
+      "path": "scripts/recover_automap_local_fixture.py",
+      "bytes": 5082,
+      "sha256": "59c1f0125402ff56b43c2f63f8189c5b78f918e0cac0c56d1678420964e55103"
+    },
+    {
+      "path": "scripts/render_spcs_spec.py",
+      "bytes": 20221,
+      "sha256": "7d978cecafdcda10739b945e4c18daf36ed9a027839aa5d4a57eaead509a1f1e"
+    },
+    {
+      "path": "scripts/validate_automap_durable_live.py",
+      "bytes": 20756,
+      "sha256": "d62890560e771e9b7009ad4d038947989b91c9989717ebbf65b68324ac6e986a"
+    },
+    {
+      "path": "services/sttm-builder/app/auto_mapping_worker/main.py",
+      "bytes": 1539,
+      "sha256": "f629f06b2be882f9f8d504f49805c9159dad9940b090618fedb7882e82d4da1f"
+    },
+    {
+      "path": "services/sttm-builder/app/core/auto_mapping_proxy.py",
+      "bytes": 208593,
+      "sha256": "69d94f1cd14e2b2b252e8c7c7cb76a0509e4c96330bb1e86c6d82ca68fd91e74"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_admission.py",
+      "bytes": 38053,
+      "sha256": "55c4d20e7b54fc68e2b61ac5fa042fa926f6af028dc7ec49c5407862d4cce093"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_background_transport.py",
+      "bytes": 13638,
+      "sha256": "eb389ad6f284dbd1cfcc88283f5c617e9031093bd91df0137099c0a4089d1283"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_batch.py",
+      "bytes": 86746,
+      "sha256": "b09d654b0d16df5baa27d3f71855265e0939513314df8bccca98e8ec24bbb1df"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_durable_admission.py",
+      "bytes": 17413,
+      "sha256": "ff69a774ca2f9298ec2cf4642e8912ebc1c54287847ba71d2e4fda210dd52d0f"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_fast_transport.py",
+      "bytes": 23759,
+      "sha256": "f2afea6dbf353035a1cb9421bc0de7c29212d47646dd03945e765ba59f4d42ce"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_recovery.py",
+      "bytes": 4171,
+      "sha256": "06c656680f33aac84db86cec12be4774b052b9abe695a5117659976747a7fca7"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_restart.py",
+      "bytes": 9523,
+      "sha256": "a06606fbe4b12605578968afded7d9be7406bcb05f64be221960c983cd94cae9"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_run_recovery.py",
+      "bytes": 11667,
+      "sha256": "1b9c8c64eca0ea09a86e6d4dd95d7a624174be9ec40be8b4dec639d329393964"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_runtime.py",
+      "bytes": 56894,
+      "sha256": "8bb18c6a7e77dc82f949639c75f903c751f5c7efbaa9f06639245f08fa4cbcad"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_scan.py",
+      "bytes": 28316,
+      "sha256": "6bc382513511559c5c783e10cc688387ee918c548646fa072d764071666e69bb"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_scan_transport.py",
+      "bytes": 46933,
+      "sha256": "87b43680e8b04070f8591592b9424da7700e1b0ada606d7b438e839112dbbff1"
+    },
+    {
+      "path": "services/sttm-builder/app/core/config.py",
+      "bytes": 58684,
+      "sha256": "a3e036553df6a5739712c1649088b8d09f694750b371419822df3161dbddfbff"
+    },
+    {
+      "path": "services/sttm-builder/app/core/snowflake.py",
+      "bytes": 38061,
+      "sha256": "bf03e6240592a8a07415b199a1ed834399c6328c46341a5dd6e036d76b34f762"
+    },
+    {
+      "path": "services/sttm-builder/app/main.py",
+      "bytes": 7331,
+      "sha256": "b7bf6d5483a91c35c2703f27dc60bd382dd4855d7a4eaa5f391024d78f63e484"
+    },
+    {
+      "path": "services/sttm-builder/app/routers/automap_capacity.py",
+      "bytes": 3925,
+      "sha256": "ab67bc71c64b51859fdaa8e3f0c6b5a80b720b918bba42d7522dc67198339d17"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_capacity_admin.py",
+      "bytes": 1771,
+      "sha256": "6fb6d1cb0a506d297c43c616a37e4edb78e10f0050337dd32b419e8bf0769329"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_capacity_recovery.py",
+      "bytes": 6827,
+      "sha256": "2ece9a49658d4219593ec66f5c09f8b6ed399e6bbb9cb42f06cdc675ceb60f92"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_durable_migration.py",
+      "bytes": 3311,
+      "sha256": "c26925b755439d4183213bed906a9b698c1d1dc02ae9f2573282452139096960"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_durable_runs_v2.py",
+      "bytes": 31378,
+      "sha256": "a88e88ae21bb906522116baa0dc41709438d4a0795d877759df9ba6e46495bf5"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_restart.py",
+      "bytes": 5827,
+      "sha256": "111f1e07516876dfcc5811656f583b4e0a4222ba037cc712efc4ae18a360e9d9"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_thread_lifecycle.py",
+      "bytes": 38415,
+      "sha256": "5b9f6e9220b7b537ae864c2f5acf50f512625025c8af947b7aa474133c319a81"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_prepare_parallel_automap_infra.py",
+      "bytes": 17021,
+      "sha256": "f85857e26ae4106e6a9afd4d150b97103a891a3ce0b978c4548c0fdf3d6bcb18"
+    }
+  ]
+}

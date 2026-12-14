@@ -1,0 +1,9 @@
+Client UAT baseline: 49c6a576def79e5bb02aa8326502a90d680b9477
+Baseline correspondence: user confirmed this is the supplied V5.1 source ZIP.
+Local baseline: fbf386e (codex/automap-source-normalizer-v5-1).
+V5.1 ZIP SHA-256: bfc779ade847c812d94929462e5059e5974fb5efd0e4779602ebad6ab2c7b014
+The client commit was not independently fetched in this environment.
+
+Package V10 is cumulative from this baseline; it supersedes the V6, V7, V8 and V9 ZIPs.
+
+Client reviewer reports deployed V8 UAT commit 8b3a37f; not independently fetched here.

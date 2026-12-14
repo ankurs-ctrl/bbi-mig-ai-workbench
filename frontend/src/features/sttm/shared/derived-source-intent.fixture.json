@@ -1,0 +1,23 @@
+{
+  "description": "Shared cases for the derived-source (CTE) generation intent scorer. Used by services/sttm-builder tests and the frontend scorer check. Keep both implementations in sync with these cases.",
+  "cases": [
+    {"text": "write the SQL joining contacts and households", "expected": true},
+    {"text": "Generate a query that returns one phone per contact", "expected": true},
+    {"text": "create a CTE which joins notes to activities", "expected": true},
+    {"text": "build me a query for active clients", "expected": true},
+    {"text": "save it as a derived source", "expected": true},
+    {"text": "make a reusable source for household members", "expected": true},
+    {"text": "Prepare the migration source for addresses", "expected": true},
+    {"text": "generate those", "expected": true},
+    {"text": "create the CTEs one by one", "expected": true},
+    {"text": "draft a select for primary emails", "expected": true},
+    {"text": "show the selected columns", "expected": false},
+    {"text": "how are the collected records related?", "expected": false},
+    {"text": "which CTE should I create first?", "expected": false},
+    {"text": "what do you recommend for the derived tables?", "expected": false},
+    {"text": "explain this CTE", "expected": false},
+    {"text": "how many records are in contacts", "expected": false},
+    {"text": "respected business rules for the selected tables", "expected": false},
+    {"text": "list the derived sources in this project", "expected": false}
+  ]
+}

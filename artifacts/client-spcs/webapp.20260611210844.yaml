@@ -1,0 +1,83 @@
+spec:
+  containers:
+    - name: sttm-builder
+      image: /ffp_hdp_dlab_db_dev/sch_sttm_metadata/ai_workbench_dev_images/sttm-builder:20260611210844
+      env:
+        APP_NAME: BBI AI Migration Workbench API
+        APP_ENV: client
+        APP_VERSION: 20260611210844
+        PORT: "8000"
+        USERS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_USERS
+        APP_ROLE_ADMIN: FFP_HDP_DLAB_DB_DEPLOY_ROLE_DEV
+        APP_ROLE_PUBLISHER: FFP_HDP_CRM_MIG_DB_READ_ROLE
+        APP_ROLE_VIEWER: PUBLIC
+        SNOWFLAKE_ACCOUNT: MHSUEJT-GD01711
+        SNOWFLAKE_HOST: ${SNOWFLAKE_HOST}
+        SNOWFLAKE_WAREHOUSE: FFP_HDP_DLAB_DB_ADHOC_XS_WH_DEV
+        SNOWFLAKE_DATABASE: FFP_HDP_DLAB_DB_DEV
+        SNOWFLAKE_SCHEMA: SCH_STTM_METADATA
+        SNOWFLAKE_STTM_BUILDER_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_STTM_BUILDER
+        SNOWFLAKE_WORKBENCH_CONVERSATION_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_WORKBENCH_CONVERSATION_AGENT
+        SNOWFLAKE_SEMANTIC_MODEL_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_SEMANTIC_MODEL
+        SNOWFLAKE_DBT_CONVERSION_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_DBT_CONVERSION
+        SNOWFLAKE_RELATIONSHIPS_PROCEDURE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.SP_GET_TABLE_RELATIONSHIPS
+        SNOWFLAKE_SEMANTIC_MODEL_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_SEMANTIC_MODELS
+        SNOWFLAKE_DERIVED_SOURCES_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_DERIVED_SOURCES
+        SNOWFLAKE_CONVERSATION_TURNS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_CONVERSATION_TURNS
+        SNOWFLAKE_CONVERSATION_FEEDBACK_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_FEEDBACK
+        SNOWFLAKE_CONVERSATION_RECOMMENDATIONS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_RECOMMENDATIONS
+        SNOWFLAKE_RELATIONSHIP_FACTS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_RELATIONSHIP_FACTS
+        SNOWFLAKE_RAG_DOCUMENTS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_RAG_DOCUMENTS
+        SNOWFLAKE_RAG_SEARCH_SERVICE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.CSS_WORKBENCH_RAG
+        SNOWFLAKE_AGENT_ORCHESTRATION_MODEL: claude-sonnet-4
+        CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS}"
+      resources:
+        requests:
+          cpu: "0.5"
+          memory: "1Gi"
+        limits:
+          cpu: "1"
+          memory: "2Gi"
+      readinessProbe:
+        port: 8000
+        path: /health
+
+    - name: frontend
+      image: /ffp_hdp_dlab_db_dev/sch_sttm_metadata/ai_workbench_dev_images/frontend:20260611210844
+      env:
+        NODE_ENV: production
+        NEXT_PUBLIC_APP_ENV: client
+        PORT: "3000"
+      resources:
+        requests:
+          cpu: "0.5"
+          memory: "1Gi"
+        limits:
+          cpu: "1"
+          memory: "2Gi"
+      readinessProbe:
+        port: 3000
+
+    - name: nginx
+      image: /ffp_hdp_dlab_db_dev/sch_sttm_metadata/ai_workbench_dev_images/nginx:20260611210844
+      env:
+        FRONTEND_UPSTREAM: 127.0.0.1:3000
+        BACKEND_UPSTREAM: 127.0.0.1:8000
+      resources:
+        requests:
+          cpu: "0.25"
+          memory: "512Mi"
+        limits:
+          cpu: "0.5"
+          memory: "1Gi"
+      readinessProbe:
+        port: 8080
+
+  endpoints:
+    - name: app
+      port: 8080
+      public: true
+
+capabilities:
+  securityContext:
+    executeAsCaller: true

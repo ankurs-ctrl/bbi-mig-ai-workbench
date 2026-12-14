@@ -1,0 +1,8 @@
+{
+  "status": "ok",
+  "auto_map_pipeline": "v2",
+  "mapping_agent_spec_hashes": {
+    "AGT_SOURCE_MAPPING": "9a4d133cd07008174610a469e6ac1a57bc8fc07ce272ebcf550f2f875e4fb343",
+    "AGT_TRANSFORMATION_RULE": "dd11d49bf60f288c084ee3fdf8582c2af674c2c1a30cfc0859ee00d44cc72b0c"
+  }
+}

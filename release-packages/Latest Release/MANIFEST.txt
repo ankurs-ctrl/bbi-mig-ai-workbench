@@ -1,0 +1,7 @@
+Release: 20260805-safe-performance-client-avd-r13-cumulative-r7
+Baseline: 20260724-warehouse-cost-rollover-client-avd-r7
+Upgrade from: 20260804-caller-runtime-resilience-client-avd-r12-cumulative-r7
+ZIP: bbi-mig-ai-workbench-20260805-safe-performance-client-avd-r13-cumulative-r7.zip
+Files: 155
+Size: 804450 bytes
+SHA-256: 599bbec1e252e17d5380da4c9799e0e253487647c7eb18ea59071abfaff5a6c7

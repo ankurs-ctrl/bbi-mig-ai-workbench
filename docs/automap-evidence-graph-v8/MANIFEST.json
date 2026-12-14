@@ -1,0 +1,266 @@
+{
+  "package": "automap-evidence-graph-fix-v8",
+  "client_base_commit": "49c6a576def79e5bb02aa8326502a90d680b9477",
+  "base_correspondence": "User-confirmed identical to V5.1; remote commit not independently fetched",
+  "local_base_commit": "fbf386e4d74b2711022e12818eb48ce4bcdbb5b9",
+  "release_status": "implementation_complete_offline_verified_not_live_accepted_not_pushed_or_deployed",
+  "supersedes": [
+    "automap-evidence-graph-fix-v6.zip",
+    "automap-evidence-graph-fix-v7.zip"
+  ],
+  "reviewed_v7_zip_sha256": "3461ba55652724069fdf90f3b8b4a8e4fc3e9f87a7663118a80702a400e89927",
+  "files": [
+    {
+      "path": "docs/automap-evidence-graph-v8/BASE_COMMIT.txt",
+      "operation": "added",
+      "bytes": 436,
+      "sha256": "96721d79bb1f57fdc22b0543484fe2631aafe51c61e14c903c39eb6bd3f3b3dd"
+    },
+    {
+      "path": "docs/automap-evidence-graph-v8/HANDOFF.md",
+      "operation": "added",
+      "bytes": 15623,
+      "sha256": "0117486767d9202dbb9be342270a2ce566a214134ea3ed366d071439051d186d"
+    },
+    {
+      "path": "docs/automap-evidence-graph-v8/REVIEW_CORRECTIONS.md",
+      "operation": "added",
+      "bytes": 6587,
+      "sha256": "608a391691acadfda7947dbdface037c59e2f9c35ac913689ce3037cb413679c"
+    },
+    {
+      "path": "docs/automap-evidence-graph-v8/TEST_RESULTS.md",
+      "operation": "added",
+      "bytes": 5702,
+      "sha256": "5761474c9634ee1c93e9866509f2a2313f0050517a10c127d974355baab97828"
+    },
+    {
+      "path": "frontend/scripts/test-assistant-continuity.cjs",
+      "operation": "updated",
+      "bytes": 7182,
+      "sha256": "ee598cdb8827e09ed27896c045c05c5aafbf83580c1dc2cf65dcf5d1987baffa"
+    },
+    {
+      "path": "frontend/scripts/test-automap-preservation.cjs",
+      "operation": "updated",
+      "bytes": 35350,
+      "sha256": "d60c9f0f52a9c6cfa9b7dc27ce3b1795d419627de40fa79d219924b505bc3c2b"
+    },
+    {
+      "path": "frontend/scripts/test-automap-remaining-v7.cjs",
+      "operation": "added",
+      "bytes": 13002,
+      "sha256": "563ba2641da921f297510cf3409df3f753b45c1dbd9271f0ca78944e0fc1064a"
+    },
+    {
+      "path": "frontend/scripts/test-automap-review-v8.cjs",
+      "operation": "added",
+      "bytes": 8453,
+      "sha256": "aeefe322906649ca2ed33aaa0a38376e4d9e58b329854646ef0242374538ebea"
+    },
+    {
+      "path": "frontend/scripts/test-automap-scope.cjs",
+      "operation": "added",
+      "bytes": 10838,
+      "sha256": "789597743f8cadfa3fee5d8e65139da9486bfb901a6f1ade14c974bac7784517"
+    },
+    {
+      "path": "frontend/scripts/test-mapping-learning-origin.cjs",
+      "operation": "updated",
+      "bytes": 3761,
+      "sha256": "b256dfd4c978218cc15ed3a906e9a805e7a8ba479fa59fbb5aca57709bf593c4"
+    },
+    {
+      "path": "frontend/scripts/test-mapping-row-recovery.cjs",
+      "operation": "updated",
+      "bytes": 12470,
+      "sha256": "54ffac7dcda53edde84c4fef36cc89af43e2e64dd97e7152de529d2a537f86df"
+    },
+    {
+      "path": "frontend/src/features/sttm/context/sttm-builder-context.tsx",
+      "operation": "updated",
+      "bytes": 90846,
+      "sha256": "612373f114a3869cd607826096fe048353f34d4c1f7d9b1c64dceaad2e3b46ab"
+    },
+    {
+      "path": "frontend/src/features/sttm/mapping/source-target-attribute-list.tsx",
+      "operation": "updated",
+      "bytes": 13430,
+      "sha256": "755fc1cab165e01f2835dfb5ae0f10529cd8f549cef4032d8f6f0faf7b343e8d"
+    },
+    {
+      "path": "frontend/src/features/sttm/store/sttm-builder-slice.ts",
+      "operation": "updated",
+      "bytes": 318622,
+      "sha256": "30d8038d74363e9904c8aa05697eaf8cb66bc05555714facab8ed67c5601cd4c"
+    },
+    {
+      "path": "frontend/src/features/sttm/types/sttm.types.ts",
+      "operation": "updated",
+      "bytes": 20601,
+      "sha256": "210b62579939d6b87a5f58d4ad257c7ca50a583b75fc3f54775c19199a34b3ff"
+    },
+    {
+      "path": "frontend/src/services/workbenchService.ts",
+      "operation": "updated",
+      "bytes": 18710,
+      "sha256": "31b097eb056b14141b163fba43e2119bc6eb4b9058ffd717294e269fd2885336"
+    },
+    {
+      "path": "scripts/replay_automap_admission.py",
+      "operation": "added",
+      "bytes": 4656,
+      "sha256": "2aafe42b4cb28e890c5509afc131e3a66816e51cbdb075432f4e0cd9f78b88f3"
+    },
+    {
+      "path": "services/sttm-builder/app/api/__init__.py",
+      "operation": "updated",
+      "bytes": 5048,
+      "sha256": "366560b888637fbd1af9934e56e387ecbcb732eb8786ae233265d8640d7dbfb0"
+    },
+    {
+      "path": "services/sttm-builder/app/core/auto_mapping_proxy.py",
+      "operation": "updated",
+      "bytes": 194405,
+      "sha256": "52d86f94ed2de0298c472db1ed7829c6cfedbe6dd429ccb722c1b572958f355c"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_admission_context.py",
+      "operation": "added",
+      "bytes": 18357,
+      "sha256": "079dd9c06330c6c0f2e7d97d9b6c5e4874f06a4a99429347aef57a19bacfc7c5"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_batch.py",
+      "operation": "updated",
+      "bytes": 75798,
+      "sha256": "ddda6bccdb69067fe027bdd3952c340f8b9a78b91e59bac371417b8795661777"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_evidence_blocks.py",
+      "operation": "added",
+      "bytes": 12388,
+      "sha256": "03b5e37e54bd69fdb3107ff15db09179c286e49edb5ca8897368a44618da17f7"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_exact_reads.py",
+      "operation": "updated",
+      "bytes": 2832,
+      "sha256": "00c20934ea55ad01ef3514a6ab7b8f2a14d6d539bac2a31a124e3424eb10589e"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_fast_context.py",
+      "operation": "updated",
+      "bytes": 46733,
+      "sha256": "d084c2aaca2fd0c45d029d4d7d39d9ddd0397035ec0a03b0254571aa265639f4"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_feedback.py",
+      "operation": "added",
+      "bytes": 1670,
+      "sha256": "1bd4a8951affe77042499a82485e092d30c839c36919f1aa38272bbca7eb4861"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_source_format.py",
+      "operation": "updated",
+      "bytes": 3892,
+      "sha256": "f980ac2fc0eab6c3d0b8a6e8c8548f60e61e5660b35b0be5ae4b670f34e21214"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_specialist.py",
+      "operation": "updated",
+      "bytes": 4330,
+      "sha256": "5f31ba22b5cde448b1a7a5b5b389cf9a3acdd5790a7041585a1837161a4b1751"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_specialist_context.py",
+      "operation": "added",
+      "bytes": 5425,
+      "sha256": "d18d03edc7e96e3fb0623b5c35332b777d10bb28e6e0c69ec20b84e871658469"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_transform.py",
+      "operation": "updated",
+      "bytes": 9437,
+      "sha256": "a85b0798ff51a6b8ab91bbb4586448d57413f7be9135b45c1943072e14e72e4d"
+    },
+    {
+      "path": "services/sttm-builder/app/core/sttm_builder.py",
+      "operation": "updated",
+      "bytes": 357580,
+      "sha256": "df9d6eea4e57cc89acf48b29b3fa6fa67b5585f3cff8abd058ab2fd19d6ce495"
+    },
+    {
+      "path": "services/sttm-builder/tests/test_automap_fast_job.py",
+      "operation": "updated",
+      "bytes": 105371,
+      "sha256": "8033b67af74441ce47a3387d006218750bb945620929b0bdcff8f20db83f73bd"
+    },
+    {
+      "path": "services/sttm-builder/tests/test_automap_fast_transport.py",
+      "operation": "updated",
+      "bytes": 30072,
+      "sha256": "5541564d5093305f3433018fd565204a6149675de8606a14ae777f1bb3a9643b"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_admission_v6.py",
+      "operation": "added",
+      "bytes": 9994,
+      "sha256": "252ffd4fcf16a9d41e9123afd9f56b2d4ad16fb9437465b2bf7eb8467c050308"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_evidence_blocks.py",
+      "operation": "added",
+      "bytes": 11318,
+      "sha256": "8246310d8ec97247264132f1cf43378ca853a04a98b56903993ae4e3b310eeec"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_fast_batch.py",
+      "operation": "updated",
+      "bytes": 72148,
+      "sha256": "28276940eb765ed8cc6f6f10e1d43fdb51f0587f1d3183636e1c91dbf39b85c6"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_fast_context.py",
+      "operation": "updated",
+      "bytes": 36565,
+      "sha256": "6639f19f4e0ff7424582887d38fd3c947363e1dcc7a7ea77012190fa0134731f"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_input_contract_v5.py",
+      "operation": "updated",
+      "bytes": 16276,
+      "sha256": "ca73fe662dbd13e980130f616daee7d6127a1ccb98d7a1d441ce85e61bb447a6"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_remaining_v7.py",
+      "operation": "added",
+      "bytes": 9766,
+      "sha256": "ec2b1bfd908a6ad6302d9c5c49132dc3e05fccb5a0b0c2d6b8631d80a865dfd5"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_review_v8.py",
+      "operation": "added",
+      "bytes": 10260,
+      "sha256": "1dc523129243b9d8a7b20b467cf35aa5da8fc47e1806d73a4add97c060b800f4"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_source_format.py",
+      "operation": "updated",
+      "bytes": 4872,
+      "sha256": "8af670cff6fb45ac761267ddb978771d8d47a08a5c84efe1cd5f55d116769263"
+    }
+  ],
+  "intentional_deletions": [],
+  "manifest_self": "docs/automap-evidence-graph-v8/MANIFEST.json",
+  "manifest_hash_note": "This manifest excludes its own hash to avoid recursion; ZIP SHA-256 is delivered separately.",
+  "excluded": [
+    "secret env files",
+    "dependencies",
+    "caches",
+    ".git",
+    "other worktrees",
+    "old ZIPs",
+    "local test adapters/toolchain"
+  ]
+}

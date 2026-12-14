@@ -1,0 +1,145 @@
+/* =====================================================
+   CUSTOM LIGHT THEME – DESIGN SYSTEM TOKENS
+   ===================================================== */
+
+:root {
+  /* =====================================================
+     COLORS – MUI PALETTE
+     ===================================================== */
+
+  /* ---------- Primary ---------- */
+  --mui-palette-primary-main: #000000;
+  --mui-palette-primary-light: #333333;
+  --mui-palette-primary-dark: #111111;
+  --mui-palette-primary-contrastText: #ffffff;
+
+  /* ---------- Secondary ---------- */
+  --mui-palette-secondary-main: #4a5565;
+  --mui-palette-secondary-light: #6b7280;
+  --mui-palette-secondary-dark: #2f3846;
+  --mui-palette-secondary-contrastText: #ffffff;
+
+  /* ---------- Tertiary / Neutral ---------- */
+  --mui-palette-tertiary-main: #d9dde2;
+
+  /* ---------- Success ---------- */
+  --mui-palette-success-main: #2e7d32;
+  --mui-palette-success-light: #4caf50;
+  --mui-palette-success-dark: #1b5e20;
+  --mui-palette-success-contrastText: #ffffff;
+
+  /* ---------- Warning ---------- */
+  --mui-palette-warning-main: #ed6c02;
+  --mui-palette-warning-light: #ff9800;
+  --mui-palette-warning-dark: #e65100;
+  --mui-palette-warning-contrastText: #ffffff;
+
+  /* ---------- Error ---------- */
+  --mui-palette-error-main: #d32f2f;
+  --mui-palette-error-light: #ef5350;
+  --mui-palette-error-dark: #c62828;
+  --mui-palette-error-contrastText: #ffffff;
+
+  /* ---------- Info ---------- */
+  --mui-palette-info-main: #4a5565;
+  --mui-palette-info-light: #6b7280;
+  --mui-palette-info-dark: #2f3846;
+  --mui-palette-info-contrastText: #ffffff;
+
+  /* ---------- Grey Scale ---------- */
+  --mui-palette-grey-100: #f9f9f9;
+  --mui-palette-grey-200: #f1f1f1;
+  --mui-palette-grey-300: #d9dde2;
+  --mui-palette-grey-400: #c1c7cf;
+  --mui-palette-grey-500: #9aa3af;
+  --mui-palette-grey-600: #4a5565;
+  --mui-palette-grey-700: #2f3846;
+  --mui-palette-grey-800: #1f2933;
+  --mui-palette-grey-900: #000000;
+
+  /* ---------- Background ---------- */
+  --mui-palette-background-default: #f1f1f1;
+  --mui-palette-background-paper: #ffffff;
+  --mui-palette-background-header: #f9f9f9;
+
+  /* ---------- Text ---------- */
+  --mui-palette-text-primary: #000000;
+  --mui-palette-text-secondary: #4a5565;
+  --mui-palette-text-disabled: rgba(0, 0, 0, 0.38);
+
+  /* ---------- Divider ---------- */
+  --mui-palette-divider: #d9dde2;
+
+  /* ---------- Action ---------- */
+  --mui-palette-action-active: #000000;
+  --mui-palette-action-hover: rgba(0, 0, 0, 0.04);
+  --mui-palette-action-selected: rgba(0, 0, 0, 0.08);
+  --mui-palette-action-disabled: rgba(0, 0, 0, 0.26);
+  --mui-palette-action-disabledBackground: rgba(0, 0, 0, 0.12);
+
+  /* ---------- Table ---------- */
+  --table-row-hover: rgba(0, 0, 0, 0.03);
+
+  /* =====================================================
+     SEMANTIC BACKGROUND ALIASES
+     ===================================================== */
+
+  --bg-page: var(--mui-palette-background-default);
+  --bg-surface: var(--mui-palette-background-paper);
+  --bg-header: var(--mui-palette-background-header);
+
+  /* =====================================================
+     TYPOGRAPHY TOKENS
+     ===================================================== */
+
+  /* ---------- Font Family ---------- */
+  --font-family-root: var(--font-body); /* defined in app/globals.css */
+
+  /* ---------- Font Colors ---------- */
+  --font-color-primary: #000000;
+  --font-color-secondary: #4a5565;
+
+  /* ---------- Body Text ---------- */
+  --font-text-1-size: 16px;
+  --font-text-1-line-height: 1.4;
+  --font-text-1-weight: 400;
+
+  --font-text-2-size: 14px;
+  --font-text-2-line-height: 1.45;
+  --font-text-2-weight: 400;
+
+  /* ---------- Small Text ---------- */
+  --font-small-size: 12px;
+  --font-small-line-height: 1.35;
+  --font-small-weight: 400;
+
+  /* ---------- Headings ---------- */
+  --font-heading-1-size: 24px;
+  --font-heading-1-line-height: 32px;
+  --font-heading-1-weight: 600;
+
+  --font-heading-2-size: 20px;
+  --font-heading-2-line-height: 28px;
+  --font-heading-2-weight: 600;
+
+  --font-heading-3-size: 16px;
+  --font-heading-3-line-height: 24px;
+  --font-heading-3-weight: 500;
+}
+
+/* =====================================================
+   GLOBAL BASE STYLES
+   ===================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  font-family: var(--font-family-root);
+  color: var(--font-color-primary);
+  background-color: var(--bg-page);
+}

@@ -1,0 +1,1311 @@
+{
+  "status": "passed",
+  "publishing": false,
+  "execution_slots": 12,
+  "legacy_quarantines": 4,
+  "verified_account": "A0581299278961.BBINSIGHT_PARTNER",
+  "verified_user": "ANKURS",
+  "physical_target_column_count": 33,
+  "migration_repeat_and_readonly_validation": "passed",
+  "generation_policy": "draft-v3",
+  "actual_model_post_attempts": 9,
+  "actual_thread_post_attempts": 9,
+  "transport_retries": 0,
+  "full_mapping": true,
+  "batch_dispatch": {
+    "attribute_count": 33,
+    "batch_count": 9,
+    "batch_size": 16,
+    "batch_sizes": [
+      3,
+      3,
+      3,
+      4,
+      4,
+      4,
+      4,
+      4,
+      4
+    ],
+    "batching_mode": "fast_pending_targets_v2",
+    "max_in_flight": 12,
+    "resumed_batch_indices": [],
+    "failed_batches": []
+  },
+  "completed_batch_indices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "batch_results": [
+    {
+      "targets": [
+        {
+          "target": "CALCULATION_TYPE",
+          "snapshot_hash": "e0573b57daa18a2e91eb675c6fb25fe86169b66f0ee6d0671d99bda5b4e85a55",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "ORIGINAL_TERM",
+          "snapshot_hash": "e0573b57daa18a2e91eb675c6fb25fe86169b66f0ee6d0671d99bda5b4e85a55",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "LOAN_CUSTOMER_APPLICATION_UUID",
+          "snapshot_hash": "e0573b57daa18a2e91eb675c6fb25fe86169b66f0ee6d0671d99bda5b4e85a55",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "ERROR_REASON",
+          "snapshot_hash": "e0573b57daa18a2e91eb675c6fb25fe86169b66f0ee6d0671d99bda5b4e85a55",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    },
+    {
+      "targets": [
+        {
+          "target": "CALCULATED_MNI_AMOUNT",
+          "snapshot_hash": "a9883ceb7fc76cb7eca554c42dead51f62fe4b047e868dd2278703c2fca89773",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "OUTCOME",
+          "snapshot_hash": "a9883ceb7fc76cb7eca554c42dead51f62fe4b047e868dd2278703c2fca89773",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "PORTAL_USER_ID",
+          "snapshot_hash": "a9883ceb7fc76cb7eca554c42dead51f62fe4b047e868dd2278703c2fca89773",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "CUSTOMER_UUID",
+          "snapshot_hash": "a9883ceb7fc76cb7eca554c42dead51f62fe4b047e868dd2278703c2fca89773",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    },
+    {
+      "targets": [
+        {
+          "target": "UPDATED_TIME",
+          "snapshot_hash": "3436665a8e700fe2f285a06e2ca17959aba4e4b3cddbdd188e2bf765326056c3",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "REJECTED_FLAG",
+          "snapshot_hash": "3436665a8e700fe2f285a06e2ca17959aba4e4b3cddbdd188e2bf765326056c3",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "ORIGINAL_APR_PERCENTAGE",
+          "snapshot_hash": "3436665a8e700fe2f285a06e2ca17959aba4e4b3cddbdd188e2bf765326056c3",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "CUSTOMER_ID",
+          "snapshot_hash": "3436665a8e700fe2f285a06e2ca17959aba4e4b3cddbdd188e2bf765326056c3",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "low_confidence_fk",
+          "message": "Source CUSTOMER_ID shows 67% value overlap with inferred FK to WORKFLOW_SESSION.CUSTOMER_ID. Verify referential integrity and value domain alignment before using in production joins.",
+          "field": null
+        },
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    },
+    {
+      "targets": [
+        {
+          "target": "PARTNER",
+          "snapshot_hash": "0cf322032d21a70481e68fffa757112cee83dca5d0f6173729edb3d3fede778e",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "AGENT_EMAIL",
+          "snapshot_hash": "0cf322032d21a70481e68fffa757112cee83dca5d0f6173729edb3d3fede778e",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "DOCUMENTATION_ERROR_NOTE",
+          "snapshot_hash": "0cf322032d21a70481e68fffa757112cee83dca5d0f6173729edb3d3fede778e",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    },
+    {
+      "targets": [
+        {
+          "target": "CREATED_TIME",
+          "snapshot_hash": "6fead3a1418ac4cfb411aab424eae1af20532fa4290bb80ee35d829ae51b9e18",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "AUTO_CALCULATED",
+          "snapshot_hash": "6fead3a1418ac4cfb411aab424eae1af20532fa4290bb80ee35d829ae51b9e18",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "DOC_ERROR_FLAG",
+          "snapshot_hash": "6fead3a1418ac4cfb411aab424eae1af20532fa4290bb80ee35d829ae51b9e18",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "NOTE_ID",
+          "snapshot_hash": "6fead3a1418ac4cfb411aab424eae1af20532fa4290bb80ee35d829ae51b9e18",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    },
+    {
+      "targets": [
+        {
+          "target": "LOAN_INCOME_AMOUNT_CALCULATION_UUID",
+          "snapshot_hash": "640096155b4e5a9e4bffda103c44c0b7ad16c290b233e149099b91d9c5615819",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "LOAN_ID",
+          "snapshot_hash": "640096155b4e5a9e4bffda103c44c0b7ad16c290b233e149099b91d9c5615819",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "REVIEWED_BY_CALCULATION_ID",
+          "snapshot_hash": "640096155b4e5a9e4bffda103c44c0b7ad16c290b233e149099b91d9c5615819",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0004",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    },
+    {
+      "targets": [
+        {
+          "target": "DATA",
+          "snapshot_hash": "0c2745b39d11b7b4bf8eb89369812b6d292d28ddb560415ad3c38d5043c23c14",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "ORIGINAL_LOAN_AMOUNT",
+          "snapshot_hash": "0c2745b39d11b7b4bf8eb89369812b6d292d28ddb560415ad3c38d5043c23c14",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "LOAN_UUID",
+          "snapshot_hash": "0c2745b39d11b7b4bf8eb89369812b6d292d28ddb560415ad3c38d5043c23c14",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "INCOME_REVIEW_DOCUMENT",
+          "snapshot_hash": "0c2745b39d11b7b4bf8eb89369812b6d292d28ddb560415ad3c38d5043c23c14",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    },
+    {
+      "targets": [
+        {
+          "target": "CUSTOMER_CLAIMED_INCOME_AMOUNT",
+          "snapshot_hash": "e58861e296b997c7fcae526d1783fe060076a78a11aeae94d27058c0bda4a177",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "SIMULATED_TERMS_FLAG",
+          "snapshot_hash": "e58861e296b997c7fcae526d1783fe060076a78a11aeae94d27058c0bda4a177",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "SIMULATED_TERMS_TABLE",
+          "snapshot_hash": "e58861e296b997c7fcae526d1783fe060076a78a11aeae94d27058c0bda4a177",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    },
+    {
+      "targets": [
+        {
+          "target": "LOAN_CUSTOMER_APPLICATION_ID",
+          "snapshot_hash": "1bd3c55dd64f639098e499db3a4bb80b95442f4ef4dfb31b88103a535151d232",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "REVIEWED_CALCULATION_ID",
+          "snapshot_hash": "1bd3c55dd64f639098e499db3a4bb80b95442f4ef4dfb31b88103a535151d232",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "ERROR_REASON_FLAG",
+          "snapshot_hash": "1bd3c55dd64f639098e499db3a4bb80b95442f4ef4dfb31b88103a535151d232",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE",
+          "snapshot_hash": "1bd3c55dd64f639098e499db3a4bb80b95442f4ef4dfb31b88103a535151d232",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+        }
+      ]
+    }
+  ],
+  "source_table": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION",
+  "semantic_registry": "FOCUS_DB_2.STTM_MCP.SEM_NATIVE_VIEWS",
+  "requested_targets": [
+    "LOAN_INCOME_AMOUNT_CALCULATION_UUID",
+    "CREATED_TIME",
+    "UPDATED_TIME",
+    "AUTO_CALCULATED",
+    "CALCULATION_TYPE",
+    "CALCULATED_MNI_AMOUNT",
+    "CUSTOMER_CLAIMED_INCOME_AMOUNT",
+    "DATA",
+    "OUTCOME",
+    "REJECTED_FLAG",
+    "ORIGINAL_APR_PERCENTAGE",
+    "ORIGINAL_LOAN_AMOUNT",
+    "ORIGINAL_TERM",
+    "PARTNER",
+    "PORTAL_USER_ID",
+    "AGENT_EMAIL",
+    "LOAN_UUID",
+    "LOAN_ID",
+    "LOAN_CUSTOMER_APPLICATION_UUID",
+    "LOAN_CUSTOMER_APPLICATION_ID",
+    "CUSTOMER_UUID",
+    "CUSTOMER_ID",
+    "REVIEWED_BY_CALCULATION_ID",
+    "REVIEWED_CALCULATION_ID",
+    "ERROR_REASON_FLAG",
+    "ERROR_REASON",
+    "DOC_ERROR_FLAG",
+    "DOCUMENTATION_ERROR_NOTE",
+    "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE",
+    "SIMULATED_TERMS_FLAG",
+    "SIMULATED_TERMS_TABLE",
+    "INCOME_REVIEW_DOCUMENT",
+    "NOTE_ID"
+  ],
+  "elapsed_seconds": 156.43,
+  "proposals": 33,
+  "unresolved": 0,
+  "selected_sources": {
+    "LOAN_INCOME_AMOUNT_CALCULATION_UUID": [
+      "src.\"LOAN_INCOME_AMOUNT_CALCULATION_UUID\""
+    ],
+    "CREATED_TIME": [
+      "src.\"CREATED_TIME\""
+    ],
+    "UPDATED_TIME": [
+      "src.\"UPDATED_TIME\""
+    ],
+    "AUTO_CALCULATED": [
+      "src.\"AUTO_CALCULATED\""
+    ],
+    "CALCULATION_TYPE": [
+      "src.\"CALCULATION_TYPE\""
+    ],
+    "CALCULATED_MNI_AMOUNT": [
+      "src.\"CALCULATED_MNI_AMOUNT\""
+    ],
+    "CUSTOMER_CLAIMED_INCOME_AMOUNT": [
+      "src.CUSTOMER_CLAIMED_INCOME_AMOUNT"
+    ],
+    "DATA": [
+      "src.\"DATA\""
+    ],
+    "OUTCOME": [
+      "src.\"OUTCOME\""
+    ],
+    "REJECTED_FLAG": [
+      "src.\"REJECTED_FLAG\""
+    ],
+    "ORIGINAL_APR_PERCENTAGE": [
+      "src.\"ORIGINAL_APR_PERCENTAGE\""
+    ],
+    "ORIGINAL_LOAN_AMOUNT": [
+      "src.\"ORIGINAL_LOAN_AMOUNT\""
+    ],
+    "ORIGINAL_TERM": [
+      "src.\"ORIGINAL_TERM\""
+    ],
+    "PARTNER": [
+      "src.\"PARTNER\""
+    ],
+    "PORTAL_USER_ID": [
+      "src.\"PORTAL_USER_ID\""
+    ],
+    "AGENT_EMAIL": [
+      "src.\"AGENT_EMAIL\""
+    ],
+    "LOAN_UUID": [
+      "src.\"LOAN_UUID\""
+    ],
+    "LOAN_ID": [
+      "src.\"LOAN_ID\""
+    ],
+    "LOAN_CUSTOMER_APPLICATION_UUID": [
+      "src.\"LOAN_CUSTOMER_APPLICATION_UUID\""
+    ],
+    "LOAN_CUSTOMER_APPLICATION_ID": [
+      "src.\"LOAN_CUSTOMER_APPLICATION_ID\""
+    ],
+    "CUSTOMER_UUID": [
+      "src.\"CUSTOMER_UUID\""
+    ],
+    "CUSTOMER_ID": [
+      "src.\"CUSTOMER_ID\""
+    ],
+    "REVIEWED_BY_CALCULATION_ID": [
+      "src.\"REVIEWED_BY_CALCULATION_ID\""
+    ],
+    "REVIEWED_CALCULATION_ID": [
+      "src.\"REVIEWED_CALCULATION_ID\""
+    ],
+    "ERROR_REASON_FLAG": [
+      "src.\"ERROR_REASON_FLAG\""
+    ],
+    "ERROR_REASON": [
+      "src.\"ERROR_REASON\""
+    ],
+    "DOC_ERROR_FLAG": [
+      "src.\"DOC_ERROR_FLAG\""
+    ],
+    "DOCUMENTATION_ERROR_NOTE": [
+      "src.\"DOCUMENTATION_ERROR_NOTE\""
+    ],
+    "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE": [
+      "src.\"TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE\""
+    ],
+    "SIMULATED_TERMS_FLAG": [
+      "src.SIMULATED_TERMS_FLAG"
+    ],
+    "SIMULATED_TERMS_TABLE": [
+      "src.SIMULATED_TERMS_TABLE"
+    ],
+    "INCOME_REVIEW_DOCUMENT": [
+      "src.\"INCOME_REVIEW_DOCUMENT\""
+    ],
+    "NOTE_ID": [
+      "src.\"NOTE_ID\""
+    ]
+  },
+  "unresolved_reasons": {},
+  "fast_status": {
+    "version": "v1",
+    "warnings": [
+      {
+        "code": "auto_map_fast_table_unscanned",
+        "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+        "field": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION"
+      }
+    ],
+    "exhaustive": false,
+    "scan_model_calls": 0,
+    "reducer_model_calls": 0,
+    "global_admission": true,
+    "admission": "durable_global_pool",
+    "deadline_at": "2026-11-11T11:18:31.172158+00:00",
+    "validation_reserve_seconds": 20,
+    "unscanned_groups": [
+      "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+      "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+      "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+      "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+      "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0004"
+    ],
+    "planned_groups": [
+      "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:owner",
+      "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_F31B75BB6599.LOGICAL_IDENTITY_TARGET"
+    ],
+    "admitted_groups": [
+      "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:owner",
+      "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_F31B75BB6599.LOGICAL_IDENTITY_TARGET"
+    ],
+    "peak_message_chars": 91718,
+    "soft_budget_exceeded": true,
+    "soft_message_chars": 50000,
+    "hard_message_chars": 180000,
+    "hard_message_bytes": 180000,
+    "omitted_target_groups": [],
+    "admission_events": [
+      {
+        "stage": "packing",
+        "target_count": 4,
+        "source_count": 0,
+        "chars": 34763,
+        "bytes": 34775,
+        "accepted": true
+      },
+      {
+        "stage": "packing",
+        "target_count": 4,
+        "source_count": 31,
+        "chars": 115405,
+        "bytes": 115459,
+        "accepted": true
+      },
+      {
+        "stage": "packing",
+        "target_count": 4,
+        "source_count": 31,
+        "chars": 115405,
+        "bytes": 115459,
+        "accepted": true
+      },
+      {
+        "stage": "packing",
+        "target_count": 4,
+        "source_count": 22,
+        "chars": 91718,
+        "bytes": 91764,
+        "accepted": true
+      }
+    ],
+    "source_admission": {
+      "ERROR_REASON_FLAG": [
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+          "rank": 0,
+          "score": 33,
+          "eligible_members": 8,
+          "admitted_members": 6,
+          "shown_members": 6,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+          "rank": 1,
+          "score": 32,
+          "eligible_members": 8,
+          "admitted_members": 6,
+          "shown_members": 6,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+          "rank": 2,
+          "score": 31,
+          "eligible_members": 7,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+          "rank": 3,
+          "score": 29,
+          "eligible_members": 7,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0004",
+          "rank": 4,
+          "score": 26,
+          "eligible_members": 3,
+          "admitted_members": 0,
+          "shown_members": 0,
+          "status": "outside_bounded_shortlist_not_absence"
+        }
+      ],
+      "LOAN_CUSTOMER_APPLICATION_ID": [
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+          "rank": 0,
+          "score": 33,
+          "eligible_members": 8,
+          "admitted_members": 6,
+          "shown_members": 6,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+          "rank": 1,
+          "score": 32,
+          "eligible_members": 7,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+          "rank": 2,
+          "score": 29,
+          "eligible_members": 7,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+          "rank": 3,
+          "score": 27,
+          "eligible_members": 8,
+          "admitted_members": 6,
+          "shown_members": 6,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0004",
+          "rank": 4,
+          "score": 25,
+          "eligible_members": 3,
+          "admitted_members": 0,
+          "shown_members": 0,
+          "status": "outside_bounded_shortlist_not_absence"
+        }
+      ],
+      "REVIEWED_CALCULATION_ID": [
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+          "rank": 0,
+          "score": 33,
+          "eligible_members": 7,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+          "rank": 1,
+          "score": 32,
+          "eligible_members": 8,
+          "admitted_members": 6,
+          "shown_members": 6,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+          "rank": 2,
+          "score": 31,
+          "eligible_members": 8,
+          "admitted_members": 6,
+          "shown_members": 6,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0004",
+          "rank": 3,
+          "score": 26,
+          "eligible_members": 3,
+          "admitted_members": 0,
+          "shown_members": 0,
+          "status": "outside_bounded_shortlist_not_absence"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+          "rank": 4,
+          "score": 20,
+          "eligible_members": 7,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        }
+      ],
+      "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE": [
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0003",
+          "rank": 0,
+          "score": 33,
+          "eligible_members": 8,
+          "admitted_members": 6,
+          "shown_members": 6,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0002",
+          "rank": 1,
+          "score": 32,
+          "eligible_members": 7,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0000",
+          "rank": 2,
+          "score": 30,
+          "eligible_members": 8,
+          "admitted_members": 6,
+          "shown_members": 6,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0001",
+          "rank": 3,
+          "score": 21,
+          "eligible_members": 7,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION:page:0004",
+          "rank": 4,
+          "score": 20,
+          "eligible_members": 3,
+          "admitted_members": 0,
+          "shown_members": 0,
+          "status": "outside_bounded_shortlist_not_absence"
+        }
+      ]
+    },
+    "context_manifest": {
+      "trimmed_sections": [
+        "archived_source_inventory",
+        "sample_values"
+      ],
+      "budget_bytes": 80000,
+      "mandatory_over_soft_budget": true
+    },
+    "shown_source_counts": {
+      "LOAN_CUSTOMER_APPLICATION_ID": 22,
+      "REVIEWED_CALCULATION_ID": 22,
+      "ERROR_REASON_FLAG": 22,
+      "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE": 22
+    },
+    "evidence_review_calls": 0,
+    "evidence_blocks": {
+      "total": 0,
+      "reviewed": 0,
+      "pending": 0
+    }
+  },
+  "validation_errors": {
+    "LOAN_INCOME_AMOUNT_CALCULATION_UUID": [],
+    "CREATED_TIME": [],
+    "UPDATED_TIME": [],
+    "AUTO_CALCULATED": [],
+    "CALCULATION_TYPE": [],
+    "CALCULATED_MNI_AMOUNT": [],
+    "CUSTOMER_CLAIMED_INCOME_AMOUNT": [],
+    "DATA": [],
+    "OUTCOME": [],
+    "REJECTED_FLAG": [],
+    "ORIGINAL_APR_PERCENTAGE": [],
+    "ORIGINAL_LOAN_AMOUNT": [],
+    "ORIGINAL_TERM": [],
+    "PARTNER": [],
+    "PORTAL_USER_ID": [],
+    "AGENT_EMAIL": [],
+    "LOAN_UUID": [],
+    "LOAN_ID": [],
+    "LOAN_CUSTOMER_APPLICATION_UUID": [],
+    "LOAN_CUSTOMER_APPLICATION_ID": [],
+    "CUSTOMER_UUID": [],
+    "CUSTOMER_ID": [],
+    "REVIEWED_BY_CALCULATION_ID": [],
+    "REVIEWED_CALCULATION_ID": [],
+    "ERROR_REASON_FLAG": [],
+    "ERROR_REASON": [],
+    "DOC_ERROR_FLAG": [],
+    "DOCUMENTATION_ERROR_NOTE": [],
+    "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE": [],
+    "SIMULATED_TERMS_FLAG": [],
+    "SIMULATED_TERMS_TABLE": [],
+    "INCOME_REVIEW_DOCUMENT": [],
+    "NOTE_ID": []
+  },
+  "validation_status": {
+    "LOAN_INCOME_AMOUNT_CALCULATION_UUID": "valid",
+    "CREATED_TIME": "valid",
+    "UPDATED_TIME": "valid",
+    "AUTO_CALCULATED": "valid",
+    "CALCULATION_TYPE": "valid",
+    "CALCULATED_MNI_AMOUNT": "valid",
+    "CUSTOMER_CLAIMED_INCOME_AMOUNT": "valid",
+    "DATA": "valid",
+    "OUTCOME": "valid",
+    "REJECTED_FLAG": "valid",
+    "ORIGINAL_APR_PERCENTAGE": "valid",
+    "ORIGINAL_LOAN_AMOUNT": "valid",
+    "ORIGINAL_TERM": "valid",
+    "PARTNER": "valid",
+    "PORTAL_USER_ID": "valid",
+    "AGENT_EMAIL": "valid",
+    "LOAN_UUID": "valid",
+    "LOAN_ID": "valid",
+    "LOAN_CUSTOMER_APPLICATION_UUID": "valid",
+    "LOAN_CUSTOMER_APPLICATION_ID": "valid",
+    "CUSTOMER_UUID": "valid",
+    "CUSTOMER_ID": "valid",
+    "REVIEWED_BY_CALCULATION_ID": "valid",
+    "REVIEWED_CALCULATION_ID": "valid",
+    "ERROR_REASON_FLAG": "valid",
+    "ERROR_REASON": "valid",
+    "DOC_ERROR_FLAG": "valid",
+    "DOCUMENTATION_ERROR_NOTE": "valid",
+    "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE": "valid",
+    "SIMULATED_TERMS_FLAG": "valid",
+    "SIMULATED_TERMS_TABLE": "valid",
+    "INCOME_REVIEW_DOCUMENT": "valid",
+    "NOTE_ID": "valid"
+  },
+  "review_warning_codes": [
+    "auto_map_fast_table_unscanned",
+    "low_confidence_fk"
+  ],
+  "model_call_count": 9,
+  "identity_sources_correct": true,
+  "execution_occupied_after": 0,
+  "old_quarantines_unchanged": true,
+  "provider_run_ids": [
+    "20504515885-1343783598386182",
+    "20504515873-1343783598383626",
+    "20504515869-1343783598384138",
+    "20504515861-1343783598384650",
+    "20504515853-1343783598384134",
+    "20504515877-1343783598383630",
+    "20504515881-1343783598384142",
+    "20504515865-1343783598384654",
+    "20504515857-1343783598384646"
+  ],
+  "scratch_cleanup": "completed"
+}

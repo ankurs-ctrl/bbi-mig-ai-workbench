@@ -1,0 +1,45 @@
+{
+  "name": "focus-ai-migration",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack",
+    "dev:turbo": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@emotion/cache": "^11.14.0",
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@mui/icons-material": "^9.0.0",
+    "@mui/joy": "^5.0.0-beta.52",
+    "@mui/material": "^9.0.0",
+    "@mui/system": "^9.0.0",
+    "@mui/x-data-grid": "^9.0.1",
+    "@mui/x-tree-view": "^9.0.1",
+    "@noble/hashes": "1.8.0",
+    "@reduxjs/toolkit": "^2.11.2",
+    "@xyflow/react": "^12.10.2",
+    "axios": "^1.15.0",
+    "next": "16.2.2",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "react-markdown": "^10.1.0",
+    "react-redux": "^9.2.0",
+    "react-resizable-panels": "^4.10.0",
+    "remark-gfm": "^4.0.1",
+    "sql-formatter": "15.9.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.2",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}

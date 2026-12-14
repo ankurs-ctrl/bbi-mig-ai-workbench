@@ -1,0 +1,39 @@
+{
+  "baseline": "9f6b16f34d63d9b18ef44e3ba0ad699743185242",
+  "client_zip_commit": "e924e3e090302bfaa7ad1252f4a40553db3d295c",
+  "imported": [
+    {
+      "path": "services/sttm-builder/app/core/auto_mapping_proxy.py",
+      "before_sha256": "69d94f1cd14e2b2b252e8c7c7cb76a0509e4c96330bb1e86c6d82ca68fd91e74",
+      "imported_sha256": "76a1f3b1df36839304fab369d8fd83dffa99b2ded034172ddd3838d13bc80cb4"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_restart.py",
+      "before_sha256": "a06606fbe4b12605578968afded7d9be7406bcb05f64be221960c983cd94cae9",
+      "imported_sha256": "c367f05bd9366d735b791f339f1e5dea4d3fb921b4fc0f78ea8336f3720a5c84"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_durable_runs_v2.py",
+      "before_sha256": "a88e88ae21bb906522116baa0dc41709438d4a0795d877759df9ba6e46495bf5",
+      "imported_sha256": "b6f45e947f74c0a2aec095a64080343c2b4cd822d2b63a70881e097c910d61c9"
+    },
+    {
+      "path": "services/sttm-builder/tests/test_automap_durable_json.py",
+      "before_sha256": null,
+      "imported_sha256": "ee77ce9a6460e82bb37569fc41fc1fe8591b39ec14e32c09079b216bdb7a55ea"
+    }
+  ],
+  "excluded": [
+    ".git/**",
+    ".env*",
+    "**/.env*",
+    "**/*.env",
+    "infra/snowflake/env/**"
+  ],
+  "preserved": [
+    "newer session-shell fixes",
+    "local documentation",
+    "deployment profiles and environment files"
+  ],
+  "note": "Imported hashes describe the four-file client sync before subsequent remediation changes. Existing environment paths were excluded."
+}

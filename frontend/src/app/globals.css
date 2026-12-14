@@ -1,0 +1,199 @@
+@import "tailwindcss" source(none);
+@source "../";
+@import "@xyflow/react/dist/style.css";
+@import "../features/sttm/source-target/styles.css";
+
+/* Inter (SIL Open Font License, see public/fonts/inter/LICENSE.txt), self-hosted so it
+   also loads in locked-down client environments. One variable file per style covers
+   every weight from 100 to 900. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter/InterVariable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/inter/InterVariable-Italic.woff2") format("woff2");
+}
+
+:root {
+  /* One family for all app text; titles use the same family. Keep in sync with
+     APP_FONT_FAMILY in src/theme/fonts.ts. */
+  --font-body: Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-title: var(--font-body);
+
+  --color-app-bg: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f5f7fa;
+
+  --color-text: #2d2d2d;
+  --color-title: #1c1c1c;
+  --color-muted: #6b7280;
+
+  --color-primary: #0082b5;
+  --color-primary-save: #0073a0;
+  --color-primary-hover: #035c7f;
+
+  --color-transparent-button-text: #9fd1ef;
+  --color-transparent-button-border: #9fd1ef;
+
+  --color-link: #5fb3e4;
+  --color-border: #cccccc;
+  --color-soft-border: #e8ecf4;
+
+  --radius-none: 0px;
+  --radius-input: 3px;
+  --radius-action: 4px;
+  --radius-panel: 12px;
+}
+
+[data-theme="dark"] {
+  --color-app-bg: #383737;
+ --color-surface: #727176;
+  --color-surface-muted: #cbc8c8;
+
+  --color-text: #f3f4f6;
+  --color-title: #ffffff;
+  --color-muted: #b8b8b8;
+
+  --color-primary: #0082b5;
+  --color-primary-save: #0073a0;
+  --color-primary-hover: #035c7f;
+
+  --color-link: #5fb3e4;
+  --color-border: #444444;
+  --color-soft-border: #333333;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  font-family: var(--font-body);
+  background: var(--color-app-bg);
+  color: var(--color-text);
+}
+
+body {
+  overflow: hidden;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: var(--font-body);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--font-title);
+  color: var(--color-title);
+}
+
+a {
+  color: var(--color-link);
+  text-decoration: underline;
+}
+
+.app-page {
+  height: 100vh;
+  overflow: hidden;
+  background: var(--color-app-bg);
+}
+
+.app-surface {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-color: var(--color-soft-border);
+}
+
+.app-title {
+  font-family: var(--font-title);
+  color: var(--color-title);
+}
+
+.app-text {
+  font-family: var(--font-body);
+  color: var(--color-text);
+}
+
+.app-btn-transparent {
+  background: transparent;
+  color: var(--color-transparent-button-text);
+  border: 1px solid var(--color-transparent-button-border);
+  border-radius: var(--radius-none);
+  font-family: var(--font-body);
+}
+
+.app-btn-primary {
+  background: var(--color-primary);
+  color: #ffffff;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-none);
+  font-family: var(--font-body);
+}
+
+.app-btn-save {
+  background: var(--color-primary-save);
+  color: #ffffff;
+  border: 1px solid var(--color-primary-save);
+  border-radius: var(--radius-action);
+  font-family: var(--font-body);
+}
+
+.app-btn-save:hover {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+  color: #ffffff;
+}
+
+.app-btn-cancel {
+  background: transparent;
+  color: var(--color-text);
+  border: 1px solid var(--color-primary-save);
+  border-radius: var(--radius-action);
+  font-family: var(--font-body);
+}
+
+.app-btn-cancel:hover {
+  background: transparent;
+  color: var(--color-text);
+  border-color: var(--color-primary-hover);
+}
+
+.app-input {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-input);
+  font-family: var(--font-body);
+}
+
+.app-label {
+  color: #000000;
+  font-family: var(--font-body);
+}
+
+[data-theme="dark"] .app-label {
+  color: #ffffff;
+}
+
+.app-popup {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-soft-border);
+  border-radius: var(--radius-panel);
+}

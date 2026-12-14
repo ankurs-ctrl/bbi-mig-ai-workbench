@@ -1,0 +1,17 @@
+{
+  "manifest_version": "1.0",
+  "agents": {
+    "AGT_SOURCE_MAPPING": {
+      "file": "agent_spec_source_mapping.yaml",
+      "sha256": "3917bb545879bb96892debc0bdf1dd971eda4b073056ce5a71a04eff6b08c5af"
+    },
+    "AGT_TRANSFORMATION_RULE": {
+      "file": "agent_spec_transformation_rule.yaml",
+      "sha256": "3d9785807651e17b65a2071e0762c0a5ca642084d4260262d7ebb93ef0f9e54b"
+    },
+    "AGT_STTM_BUILDER": {
+      "file": "agent_spec_sttm_builder.yaml",
+      "sha256": "81fb2af10e28b4da09e12c0268302a67f8d0ea60d78164b4222948579b3a549e"
+    }
+  }
+}

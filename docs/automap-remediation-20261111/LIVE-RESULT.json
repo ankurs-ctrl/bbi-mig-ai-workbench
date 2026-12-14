@@ -1,0 +1,254 @@
+{
+  "status": "passed",
+  "publishing": false,
+  "execution_slots": 12,
+  "legacy_quarantines": 4,
+  "verified_account": "A0581299278961.BBINSIGHT_PARTNER",
+  "verified_user": "ANKURS",
+  "migration_repeat_and_readonly_validation": "passed",
+  "generation_policy": "draft-v3",
+  "actual_model_post_attempts": 1,
+  "actual_thread_post_attempts": 1,
+  "transport_retries": 0,
+  "full_mapping": false,
+  "batch_dispatch": null,
+  "completed_batch_indices": [],
+  "batch_results": [
+    {
+      "targets": [
+        {
+          "target": "PORTAL_USER_HISTORY_ID",
+          "snapshot_hash": "ccbfe77eacdcb4c82a2d571ea8a21019252e3a4c7125ea225624386295f07ba9",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "PORTAL_USER_UUID",
+          "snapshot_hash": "ccbfe77eacdcb4c82a2d571ea8a21019252e3a4c7125ea225624386295f07ba9",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0001",
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_fast_table_unscanned",
+          "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+          "field": "BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY"
+        }
+      ]
+    }
+  ],
+  "source_table": "BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY",
+  "semantic_registry": "FOCUS_DB_2.STTM_MCP.SEM_NATIVE_VIEWS",
+  "requested_targets": [
+    "PORTAL_USER_HISTORY_ID",
+    "PORTAL_USER_UUID"
+  ],
+  "elapsed_seconds": 107.01,
+  "proposals": 2,
+  "unresolved": 0,
+  "selected_sources": {
+    "PORTAL_USER_HISTORY_ID": [
+      "src.\"PORTAL_USER_HISTORY_ID\""
+    ],
+    "PORTAL_USER_UUID": [
+      "src.\"PORTAL_USER_UUID\""
+    ]
+  },
+  "unresolved_reasons": {},
+  "fast_status": {
+    "version": "v1",
+    "warnings": [
+      {
+        "code": "auto_map_fast_table_unscanned",
+        "message": "Source evidence omitted from admission; unscanned, not evidence of absence.",
+        "field": "BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY"
+      }
+    ],
+    "exhaustive": false,
+    "scan_model_calls": 0,
+    "reducer_model_calls": 0,
+    "global_admission": true,
+    "admission": "durable_global_pool",
+    "deadline_at": "2026-11-11T11:14:49.488462+00:00",
+    "validation_reserve_seconds": 20,
+    "unscanned_groups": [
+      "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0000",
+      "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0001",
+      "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0002"
+    ],
+    "planned_groups": [
+      "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:owner",
+      "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_7C0667C07DBF.LOGICAL_IDENTITY_TARGET"
+    ],
+    "admitted_groups": [
+      "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:owner",
+      "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_7C0667C07DBF.LOGICAL_IDENTITY_TARGET"
+    ],
+    "peak_message_chars": 58828,
+    "soft_budget_exceeded": true,
+    "soft_message_chars": 50000,
+    "hard_message_chars": 180000,
+    "hard_message_bytes": 180000,
+    "omitted_target_groups": [],
+    "admission_events": [
+      {
+        "stage": "packing",
+        "target_count": 2,
+        "source_count": 0,
+        "chars": 28342,
+        "bytes": 28344,
+        "accepted": true
+      },
+      {
+        "stage": "packing",
+        "target_count": 2,
+        "source_count": 12,
+        "chars": 68508,
+        "bytes": 68618,
+        "accepted": true
+      },
+      {
+        "stage": "packing",
+        "target_count": 2,
+        "source_count": 12,
+        "chars": 68508,
+        "bytes": 68618,
+        "accepted": true
+      },
+      {
+        "stage": "packing",
+        "target_count": 2,
+        "source_count": 9,
+        "chars": 58828,
+        "bytes": 58908,
+        "accepted": true
+      }
+    ],
+    "source_admission": {
+      "PORTAL_USER_HISTORY_ID": [
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0002",
+          "rank": 0,
+          "score": 12,
+          "eligible_members": 2,
+          "admitted_members": 2,
+          "shown_members": 2,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0000",
+          "rank": 1,
+          "score": 11,
+          "eligible_members": 5,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0001",
+          "rank": 2,
+          "score": 8,
+          "eligible_members": 5,
+          "admitted_members": 2,
+          "shown_members": 2,
+          "status": "admitted_or_partial"
+        }
+      ],
+      "PORTAL_USER_UUID": [
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0000",
+          "rank": 0,
+          "score": 12,
+          "eligible_members": 5,
+          "admitted_members": 5,
+          "shown_members": 5,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0001",
+          "rank": 1,
+          "score": 8,
+          "eligible_members": 5,
+          "admitted_members": 2,
+          "shown_members": 2,
+          "status": "admitted_or_partial"
+        },
+        {
+          "group": "table:BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY:page:0002",
+          "rank": 2,
+          "score": 5,
+          "eligible_members": 2,
+          "admitted_members": 2,
+          "shown_members": 2,
+          "status": "admitted_or_partial"
+        }
+      ]
+    },
+    "context_manifest": {
+      "trimmed_sections": [
+        "archived_source_inventory",
+        "sample_values"
+      ],
+      "budget_bytes": 80000,
+      "mandatory_over_soft_budget": true
+    },
+    "shown_source_counts": {
+      "PORTAL_USER_HISTORY_ID": 9,
+      "PORTAL_USER_UUID": 9
+    },
+    "evidence_review_calls": 0,
+    "evidence_blocks": {
+      "total": 0,
+      "reviewed": 0,
+      "pending": 0
+    }
+  },
+  "validation_errors": {
+    "PORTAL_USER_HISTORY_ID": [],
+    "PORTAL_USER_UUID": []
+  },
+  "validation_status": {
+    "PORTAL_USER_HISTORY_ID": "valid",
+    "PORTAL_USER_UUID": "valid"
+  },
+  "review_warning_codes": [
+    "auto_map_fast_table_unscanned"
+  ],
+  "model_call_count": 1,
+  "identity_sources_correct": true,
+  "execution_occupied_after": 0,
+  "old_quarantines_unchanged": true,
+  "provider_run_ids": [
+    "20504515849-1343783598383622"
+  ],
+  "scratch_cleanup": "completed"
+}

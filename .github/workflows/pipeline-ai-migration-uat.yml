@@ -1,0 +1,298 @@
+name: Deploy AI Migration Workbench - UAT
+
+on:
+  push:
+    branches:
+      - UAT
+  workflow_dispatch:
+    inputs:
+      parallel_rollout:
+        description: 'One-time additive parallel infrastructure creation and empty-pool initialization (exclusive approval required)'
+        type: boolean
+        required: false
+        default: false
+
+# Serialize ALL UAT deployments. Keep this gate through validation and deployment;
+# never cancel a running initial pool seed.
+concurrency:
+  group: uat-parallel-automap-provision
+  cancel-in-progress: false
+
+env:
+  VENV_DIR: '.client-tools-venv'
+  ENV_FILE: 'infra/snowflake/env/client.env'
+  PUBLICATION_RECOVERY_ENABLED: 'true'
+
+jobs:
+  deploy-workbench:
+    if: github.ref == 'refs/heads/UAT'
+    name: Smoke Test AI Migration Workbench (single job)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: prod-snowflake-workbench
+    env:
+      AUTOMAP_USE_DURABLE_V2: ${{ vars.AUTOMAP_USE_DURABLE_V2 || 'false' }}
+      AUTOMAP_PARALLEL_ROLLOUT: ${{ (github.event_name == 'workflow_dispatch' && inputs.parallel_rollout == true || github.event_name == 'push' && contains(github.event.head_commit.message, '[parallel-automap]')) && 'true' || 'false' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Resolve merge conflict markers
+        shell: pwsh
+        run: |
+          python3 resolve_conflicts.py --dry-run
+          python3 resolve_conflicts.py
+
+      - name: 'Guardrail: Verify repository paths'
+        shell: pwsh
+        run: |
+          pwd
+          ls -la scripts/
+
+      - name: Bootstrap client tools (.client-tools-venv)
+        shell: pwsh
+        run: ./scripts/bootstrap_client_spcs_tools.ps1
+
+      - name: 'Guardrail: Validate client.env exists'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$env:ENV_FILE")) {
+            Write-Error "CRITICAL: $env:ENV_FILE not found. Build aborted."
+            exit 1
+          }
+
+      - name: 'Guardrail: Require UAT deployment destinations'
+        shell: pwsh
+        run: |
+          $settings = @{}
+          foreach ($line in Get-Content $env:ENV_FILE) {
+            if ($line -match '^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$') {
+              $settings[$matches[1]] = $matches[2].Trim().Trim('"').Trim("'")
+            }
+          }
+          $expected = @{
+            SNOWFLAKE_ACCOUNT = 'MHSUEJT-FFP_HDP_SNOW_ACCOUNT_PROD'
+            SNOWFLAKE_DATABASE = 'FFP_HDP_DLAB_MIG_WORKBENCH_DB_UAT'
+            SNOWFLAKE_SCHEMA = 'SCH_STTM_METADATA'
+            SNOWFLAKE_ROLE = 'FFP_HDP_DLAB_MIG_WORKBENCH_DB_DEPLOY_ROLE_UAT'
+          }
+          foreach ($key in $expected.Keys) {
+            if ($settings[$key] -cne $expected[$key]) {
+              throw "UAT deployment refused: $key is not the approved UAT destination."
+            }
+          }
+
+      - name: 'Guardrail: Confirm required secrets are present'
+        shell: pwsh
+        env:
+          PKCS8_KEY_CONTENT: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PKCS8 }}
+          KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PP }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:PKCS8_KEY_CONTENT)) {
+            Write-Error "PKCS8_KEY_CONTENT secret is empty or not resolving."
+          } else {
+            Write-Host "PKCS8_KEY_CONTENT is present (length: $($env:PKCS8_KEY_CONTENT.Length) chars)."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:KEY_PASSPHRASE)) {
+            Write-Error "KEY_PASSPHRASE secret is empty or not resolving."
+          } else {
+            Write-Host "KEY_PASSPHRASE is present (length: $($env:KEY_PASSPHRASE.Length) chars)."
+          }
+      
+
+      - name: Configure Snow CLI Connection
+        shell: pwsh
+        run: ./scripts/configure_client_snow_connection.ps1
+        env:
+          PKCS8_KEY_CONTENT: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PKCS8 }}
+          KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PP }}
+          PRIVATE_KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PP }}
+
+      - name: Install reviewed recovery runtime
+        shell: pwsh
+        run: ./.client-tools-venv/bin/python -m pip install snowflake-snowpark-python PyYAML
+
+      - name: Validate parallel UAT profile and render before provisioning
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The wrapper resolves python on PATH on Linux. Use the CI tools venv.
+          $env:PATH = "$(Resolve-Path './.client-tools-venv/bin')$([IO.Path]::PathSeparator)$env:PATH"
+          $settings = @{}
+          foreach ($line in Get-Content $env:ENV_FILE) {
+            if ($line -match '^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$') {
+              $settings[$matches[1]] = $matches[2].Trim().Trim('"').Trim("'")
+            }
+          }
+          # Up to five target batches need five worker replicas and enough pool nodes.
+          foreach ($key in @('AUTO_MAPPING_SERVICE_MIN_INSTANCES', 'AUTO_MAPPING_SERVICE_MAX_INSTANCES',
+                             'AUTO_MAPPING_COMPUTE_POOL_MIN_NODES', 'AUTO_MAPPING_COMPUTE_POOL_MAX_NODES')) {
+            if (-not $settings.ContainsKey($key) -or $settings[$key] -cne '5') {
+              throw "Parallel UAT rollout requires $key=5 in the client env file."
+            }
+          }
+          $profileFile = 'infra/snowflake/env/parallel.uat.json'
+          if ($env:AUTOMAP_USE_DURABLE_V2 -eq 'true') { $profileFile = 'infra/snowflake/env/parallel.uat.durable-v2.json' }
+          ./scripts/deploy_parallel_automap.ps1 `
+            -Environment UAT -EnvFile $env:ENV_FILE -ImageTag ${{ github.run_id }} `
+            -ProfileFile $profileFile -ValidateOnly
+
+      - name: Prepare parallel UAT infrastructure SQL offline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:RUNNER_TEMP 'parallel-automap-uat'
+          New-Item -ItemType Directory -Force -Path $output | Out-Null
+          if ($env:AUTOMAP_USE_DURABLE_V2 -eq 'true') {
+            & ./.client-tools-venv/bin/python ./scripts/prepare_automap_durable_runs.py `
+              --profile infra/snowflake/env/parallel.uat.durable-v2.json --environment UAT `
+              --stage validate --out (Join-Path $output 'validate-durable.sql')
+            if ($LASTEXITCODE -ne 0) { throw 'Durable capacity SQL generation failed.' }
+          } else {
+          $stages = @('validate-agent', 'validate-pool')
+          if ($env:AUTOMAP_PARALLEL_ROLLOUT -eq 'true') {
+            $stages = @('create', 'validate-agent', 'initialize-pool', 'validate-pool')
+          }
+          foreach ($stage in $stages) {
+            $arguments = @('--profile', 'infra/snowflake/env/parallel.uat.json', '--environment', 'UAT', '--stage', $stage)
+            if ($stage -in @('create', 'initialize-pool')) { $arguments += '--exclusive-deployment' }
+            if ($stage -eq 'initialize-pool') { $arguments += '--initialize-empty-pool' }
+            & ./.client-tools-venv/bin/python ./scripts/prepare_parallel_automap_infra.py @arguments |
+              Set-Content -LiteralPath (Join-Path $output "$stage.sql") -Encoding utf8
+            if ($LASTEXITCODE -ne 0) { throw "Parallel SQL generation failed: $stage" }
+          }
+          }
+
+      - name: Provision and validate parallel UAT infrastructure in order
+        shell: pwsh
+        env:
+          PRIVATE_KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PP }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Initial pool provisioning ONLY: approval must confirm exclusive access,
+          # no out-of-band provisioners, and stopped dispatchers. This is not approval
+          # for security DDL. GitHub concurrency is not a SQL lock.
+          # First release push needs [parallel-automap]; ordinary pushes only validate.
+          # Reuse the configured JWT connection; explicit context is necessary
+          # because configure_client_snow_connection.ps1 does not set a schema.
+          $stages = @('validate-agent', 'validate-pool')
+          if ($env:AUTOMAP_USE_DURABLE_V2 -eq 'true') {
+            $stages = @('validate-durable')
+          } elseif ($env:AUTOMAP_PARALLEL_ROLLOUT -eq 'true') {
+            $stages = @('create', 'validate-agent', 'initialize-pool', 'validate-pool')
+          }
+          foreach ($stage in $stages) {
+            $sqlFile = Join-Path $env:RUNNER_TEMP "parallel-automap-uat/$stage.sql"
+            & ./.client-tools-venv/bin/snow sql -c client-spcs `
+              --database FFP_HDP_DLAB_MIG_WORKBENCH_DB_UAT --schema SCH_STTM_METADATA `
+              --role FFP_HDP_DLAB_MIG_WORKBENCH_DB_DEPLOY_ROLE_UAT -f $sqlFile
+            if ($LASTEXITCODE -ne 0) { throw "Parallel provisioning failed: $stage; deployment blocked." }
+          }
+
+
+      # Restored from the original pipeline: applies metadata SQL and replaces the
+      # workbench agents from infra/snowflake/agents so UAT agents match the repo.
+      # FIR tasks are suspended during apply and restored per FIR_TASK_POLICY.
+      - name: Bootstrap Metadata Infrastructure
+        shell: pwsh
+        run: ./scripts/bootstrap_sttm_metadata_infra.ps1
+        env:
+          PKCS8_KEY_CONTENT: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PKCS8 }}
+          KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PP }}
+          PRIVATE_KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PP }}
+
+      - name: Deploy Single-Service SPCS Webapp
+        shell: pwsh
+        run: |
+          $env:BUILDX_NO_DEFAULT_ATTESTATIONS = "1"
+          # Do not deploy through the validation wrapper: it intentionally clears
+          # ambient PUBLICATION_RECOVERY_* flags. Overlay only the real deploy.
+          # Persistent UAT configuration is independent of one-time provisioning.
+          $env:PATH = "$(Resolve-Path './.client-tools-venv/bin')$([IO.Path]::PathSeparator)$env:PATH"
+          $env:AUTOMAP_DEPLOY_PROFILE_FILE = (Resolve-Path 'infra/snowflake/env/parallel.uat.json').Path
+          if ($env:AUTOMAP_USE_DURABLE_V2 -eq 'true') {
+            $env:AUTOMAP_DEPLOY_PROFILE_FILE = (Resolve-Path 'infra/snowflake/env/parallel.uat.durable-v2.json').Path
+          }
+          $env:AUTOMAP_DEPLOY_ENVIRONMENT = 'UAT'
+          # ValidateOnly restores its process environment, and steps do not share it.
+          # The protected deployer exports the other render inputs, but not these three.
+          $ErrorActionPreference = 'Stop'
+          $renderContext = @{}
+          foreach ($line in Get-Content -LiteralPath $env:ENV_FILE) {
+            if ($line -match '^\s*(SNOWFLAKE_ROLE|SNOWFLAKE_CONNECTION|SNOWFLAKE_REGISTRY_HOST)\s*=\s*(.*?)\s*$') {
+              $key = $matches[1]
+              $value = $matches[2].Trim()
+              if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+                if ($value.Length -lt 2) { throw "UAT deployment refused: $key has malformed quoting." }
+                $value = $value.Substring(1, $value.Length - 2)
+              }
+              if ($renderContext.ContainsKey($key)) { throw "UAT deployment refused: $key is duplicated." }
+              $renderContext[$key] = $value
+            }
+          }
+          $expected = @{
+            SNOWFLAKE_ROLE = 'FFP_HDP_DLAB_MIG_WORKBENCH_DB_DEPLOY_ROLE_UAT'
+            SNOWFLAKE_CONNECTION = 'client-spcs'
+            SNOWFLAKE_REGISTRY_HOST = 'mhsuejt-ffp-hdp-snow-account-prod.registry.snowflakecomputing.com'
+          }
+          foreach ($key in $expected.Keys) {
+            $value = $renderContext[$key]
+            if ($key -eq 'SNOWFLAKE_REGISTRY_HOST' -and $null -ne $value) {
+              $value = $value.ToLowerInvariant().Replace('_', '-')
+            }
+            if ($value -cne $expected[$key]) { throw "UAT deployment refused: $key is not the approved UAT render context." }
+          }
+          $env:SNOWFLAKE_ROLE = $renderContext['SNOWFLAKE_ROLE']
+          $env:SNOWFLAKE_CONNECTION = $renderContext['SNOWFLAKE_CONNECTION']
+          $env:SNOWFLAKE_REGISTRY_HOST = $renderContext['SNOWFLAKE_REGISTRY_HOST']
+          ./scripts/deploy_spcs_client_snow_single_service.ps1 `
+            -EnvFile $env:ENV_FILE `
+            -ImageTag ${{ github.run_id }}
+        env:
+          PRIVATE_KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PP }}
+
+      - name: 'Guardrail: Validate Rendered Service Spec'
+        shell: pwsh
+        run: |
+          $spec = Get-ChildItem artifacts/client-spcs-single-service/webapp.*.yaml |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          Write-Host "Checking rendered spec: $($spec.FullName)"
+          $hits = Select-String -Path $spec.FullName -Pattern '\$\{[^}]*\}' -AllMatches
+          if ($hits) {
+            Write-Host "Unresolved placeholders found:"
+            foreach ($h in $hits) {
+              foreach ($m in $h.Matches) {
+                Write-Host ("  line {0}: {1}" -f $h.LineNumber, $m.Value)
+              }
+            }
+            Write-Error "CRITICAL: Rendered service spec contains unresolved variable placeholders."
+            exit 1
+          }
+          Write-Host "Spec is fully resolved."
+
+      - name: Validate Service Health
+        shell: pwsh
+        run: |
+          Get-Content "$env:ENV_FILE" | Where-Object { $_ -match '^\s*[^#].*=' } | ForEach-Object {
+            $k,$v = $_ -split '=',2
+            Set-Item -Path "Env:$($k.Trim())" -Value ($v.Trim().Trim('"').Trim("'"))
+          }
+          $SnowExe = "./.client-tools-venv/bin/snow"
+          & $SnowExe spcs service status $env:WEBAPP_SERVICE_NAME `
+            -c $env:SNOWFLAKE_CONNECTION `
+            --database $env:SNOWFLAKE_DATABASE `
+            --schema $env:SNOWFLAKE_SCHEMA
+          & $SnowExe spcs service list-containers $env:WEBAPP_SERVICE_NAME `
+            -c $env:SNOWFLAKE_CONNECTION `
+            --database $env:SNOWFLAKE_DATABASE `
+            --schema $env:SNOWFLAKE_SCHEMA
+          & $SnowExe spcs service list-endpoints $env:WEBAPP_SERVICE_NAME `
+            -c $env:SNOWFLAKE_CONNECTION `
+            --database $env:SNOWFLAKE_DATABASE `
+            --schema $env:SNOWFLAKE_SCHEMA
+        env:
+          PRIVATE_KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_PROD_01_PP }}
+
+
+
+          

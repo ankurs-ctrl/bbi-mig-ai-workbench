@@ -1,0 +1,697 @@
+{
+  "registry": "FOCUS_DB_2.STTM_MCP.SEM_NATIVE_VIEWS",
+  "fir_namespace": "FFP_HDP_CRM_MIG_DB_DEV.SCH_STTM_METADATA",
+  "registry_tables": [
+    {
+      "table": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION",
+      "columns": 33,
+      "described_columns": 33
+    },
+    {
+      "table": "BBI_STTM_TEST_DB.DW_OPS.PORTAL_USER_HISTORY",
+      "columns": 12,
+      "described_columns": 12
+    },
+    {
+      "table": "SHARED_FFP_FROM_PERSONAL.SCH_REDTAIL_EVERNEST_06_23_2026.CONTACT_FAMILIES",
+      "columns": 4,
+      "described_columns": 4
+    },
+    {
+      "table": "SHARED_FFP_FROM_PERSONAL.SCH_REDTAIL_EVERNEST_06_23_2026.CONTACT_CATEGORIES",
+      "columns": 2,
+      "described_columns": 2
+    },
+    {
+      "table": "FFP_HDP_CRM_MIG_DB_DEV.SCH_REDTAIL_EVERNEST_TARGET.EVERNEST_HH",
+      "columns": 26,
+      "described_columns": 26
+    }
+  ],
+  "stored_learning": {
+    "HOUSEHOLD_TYPE__C": [
+      {
+        "pattern_id": "tmp_2b7056a1eef5588fcb6ee64e",
+        "tier": "T4",
+        "legacy_guidance": true,
+        "applicable": false
+      }
+    ],
+    "PARENTID": [
+      {
+        "pattern_id": "tmp_fe556362ed25a3068cda2019",
+        "tier": "T4",
+        "legacy_guidance": true,
+        "applicable": false
+      }
+    ]
+  },
+  "prep_seconds": 12.641,
+  "identity_target_count": 37,
+  "batch_count": 10,
+  "packet_wire_bytes": [
+    67116,
+    76900,
+    72572,
+    79414,
+    66713,
+    72586,
+    58721,
+    73345,
+    37479,
+    37924
+  ],
+  "admitted_non_echo_description_ratios": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "test_scope": "Registry-backed generated identity contracts; not the client accepted mapping answer key",
+  "model_reports": {
+    "claude-haiku-4-5": {
+      "wall_seconds": 24.585,
+      "batches": {
+        "4": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 12.173,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "1": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 12.816,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "6": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 13.8,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "0": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 13.908,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "7": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 14.695,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "2": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 14.999,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "5": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 17.356,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "3": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 18.029,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "8": {
+          "targets": 1,
+          "decision_records": 1,
+          "coverage": 1.0,
+          "exact_matches": 1,
+          "accuracy": 1.0,
+          "citation_count": 1,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 10.537,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "9": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 11.768,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        }
+      },
+      "exact_matches": 37,
+      "decisions": 37,
+      "invalid_citations": 0,
+      "targets_without_valid_citation": 0
+    },
+    "claude-sonnet-4-5": {
+      "wall_seconds": 82.991,
+      "batches": {
+        "2": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 8,
+          "invalid_citations": 4,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 24.577,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "6": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 8,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 27.789,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "7": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 8,
+          "invalid_citations": 1,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 30.1,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "1": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 35.372,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "5": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 8,
+          "invalid_citations": 4,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 36.083,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "0": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 4,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 41.815,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "3": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 8,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 44.512,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "4": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 8,
+          "invalid_citations": 4,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 45.388,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "8": {
+          "targets": 1,
+          "decision_records": 1,
+          "coverage": 1.0,
+          "exact_matches": 1,
+          "accuracy": 1.0,
+          "citation_count": 2,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 26.536,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        },
+        "9": {
+          "targets": 4,
+          "decision_records": 4,
+          "coverage": 1.0,
+          "exact_matches": 4,
+          "accuracy": 1.0,
+          "citation_count": 8,
+          "invalid_citations": 0,
+          "targets_without_valid_citation": 0,
+          "citation_validity_verified": true,
+          "missing_precedent_decisions": 0,
+          "precedent_use_by_tier": {},
+          "rule_compile_rate": null,
+          "prep_ms": null,
+          "batch_metrics": [
+            {
+              "batch_index": 0,
+              "source_model_call_count": 1,
+              "total_model_call_count": 1,
+              "timings_ms": null,
+              "elapsed_seconds": null
+            }
+          ],
+          "timings_ms": null,
+          "elapsed_seconds": 55.198,
+          "calls_per_batch": [
+            1
+          ],
+          "unresolved_count": 0
+        }
+      },
+      "exact_matches": 37,
+      "decisions": 37,
+      "invalid_citations": 13,
+      "targets_without_valid_citation": 0
+    }
+  }
+}

@@ -1,0 +1,149 @@
+spec:
+  containers:
+    - name: sttm-builder
+      image: /ffp_hdp_dlab_db_dev/sch_sttm_metadata/ai_workbench_dev_images/sttm-builder:new-build-001
+      env:
+        APP_NAME: BBI AI Migration Workbench API
+        APP_ENV: client
+        APP_VERSION: new-build-001
+        PORT: "8000"
+        LOCAL_DEV_AUTH_ENABLED: "false"
+        LOCAL_DEV_BYPASS_METADATA: "false"
+        AUTH_MODE: custom_oauth
+        SPCS_EXECUTE_AS_CALLER_ENABLED: "false"
+        USERS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_USERS
+        SNOWFLAKE_OAUTH_SESSIONS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_OAUTH_SESSIONS
+        APP_ROLE_ADMIN: FFP_HDP_DLAB_DB_DEPLOY_ROLE_DEV
+        APP_ROLE_PUBLISHER: FFP_HDP_CRM_MIG_DB_READ_ROLE
+        APP_ROLE_VIEWER: PUBLIC
+        AUTH_SESSION_COOKIE_NAME: sttm_session
+        AUTH_STATE_COOKIE_NAME: sttm_oauth_state
+        AUTH_SESSION_COOKIE_SECURE: "true"
+        AUTH_SESSION_COOKIE_SAMESITE: "lax"
+        AUTH_POST_LOGIN_REDIRECT_PATH: "/dashboard"
+        AUTH_POST_LOGOUT_REDIRECT_PATH: "/home"
+        SNOWFLAKE_OAUTH_AUTHORIZE_URL: "https://MHSUEJT-GD01711.snowflakecomputing.com/oauth/authorize"
+        SNOWFLAKE_OAUTH_TOKEN_URL: "https://MHSUEJT-GD01711.snowflakecomputing.com/oauth/token-request"
+        SNOWFLAKE_OAUTH_REDIRECT_URI: "https://btaiwql-mhsuejt-gd01711.snowflakecomputing.app/api/v1/auth/callback"
+        SNOWFLAKE_OAUTH_SCOPE: "session:role:FFP_HDP_DLAB_DB_DEPLOY_ROLE_DEV"
+        SNOWFLAKE_WAREHOUSE: FFP_HDP_DLAB_DB_ADHOC_XS_WH_DEV
+        SNOWFLAKE_REST_HOST: "MHSUEJT-GD01711.snowflakecomputing.com"
+        SNOWFLAKE_DATABASE: FFP_HDP_DLAB_DB_DEV
+        SNOWFLAKE_SCHEMA: SCH_STTM_METADATA
+        SNOWFLAKE_STTM_BUILDER_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_STTM_BUILDER
+        SNOWFLAKE_SOURCE_MAPPING_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_SOURCE_MAPPING
+        SNOWFLAKE_WORKBENCH_CONVERSATION_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_WORKBENCH_CONVERSATION_AGENT
+        SNOWFLAKE_SEMANTIC_MODEL_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_SEMANTIC_MODEL
+        SNOWFLAKE_DBT_CONVERSION_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_DBT_CONVERSION
+        SNOWFLAKE_TEST_CASE_GENERATION_AGENT: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.AGT_DBT_TEST_GENERATION
+        SNOWFLAKE_RELATIONSHIPS_PROCEDURE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.SP_GET_TABLE_RELATIONSHIPS
+        SNOWFLAKE_SEMANTIC_MODEL_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_SEMANTIC_MODELS
+        SNOWFLAKE_DERIVED_SOURCES_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_DERIVED_SOURCES
+        SNOWFLAKE_CONVERSATION_TURNS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_CONVERSATION_TURNS
+        SNOWFLAKE_CONVERSATION_FEEDBACK_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_FEEDBACK
+        SNOWFLAKE_CONVERSATION_RECOMMENDATIONS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_RECOMMENDATIONS
+        SNOWFLAKE_RELATIONSHIP_FACTS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_RELATIONSHIP_FACTS
+        SNOWFLAKE_RAG_DOCUMENTS_TABLE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.TBL_WORKBENCH_RAG_DOCUMENTS
+        SNOWFLAKE_RAG_SEARCH_SERVICE: FFP_HDP_DLAB_DB_DEV.SCH_STTM_METADATA.CSS_WORKBENCH_RAG
+        SNOWFLAKE_AGENT_ORCHESTRATION_MODEL: claude-sonnet-4
+        AUTO_MAPPING_SERVICE_URL: http://workbench-automap-dev.sch-sttm-metadata.ffp-hdp-dlab-db-dev.snowflakecomputing.internal:8000
+        AUTO_MAPPING_SERVICE_TIMEOUT_SECONDS: "300"
+        AUTO_MAPPING_SERVICE_RETRY_ATTEMPTS: "2"
+        AUTO_MAPPING_PROXY_BATCH_SIZE: "5"
+        AUTO_MAPPING_PROXY_MAX_IN_FLIGHT: "2"
+        COCO_SERVICE_URL: "ws://127.0.0.1:8001/api/v1/coco/ws"
+        SNOWFLAKE_SESSION_RETRY_ATTEMPTS: "2"
+        SNOWFLAKE_SESSION_RETRY_BACKOFF_SECONDS: "1.0"
+        SNOWFLAKE_USER_SESSION_CACHE_TTL_SECONDS: "300"
+        SNOWFLAKE_AGENT_RETRY_ATTEMPTS: "3"
+        SNOWFLAKE_AGENT_RETRY_BACKOFF_SECONDS: "1.0"
+        CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS}"
+      secrets:
+        - snowflakeSecret: FFP_HDP_OPS_DB_DEV.SCH_HDP_ADMIN.STTM_BUILDER_OAUTH_CLIENT_CREDENTIALS
+          secretKeyRef: username
+          envVarName: SNOWFLAKE_OAUTH_CLIENT_ID
+        - snowflakeSecret: FFP_HDP_OPS_DB_DEV.SCH_HDP_ADMIN.STTM_BUILDER_OAUTH_CLIENT_CREDENTIALS
+          secretKeyRef: password
+          envVarName: SNOWFLAKE_OAUTH_CLIENT_SECRET
+        - snowflakeSecret: FFP_HDP_OPS_DB_DEV.SCH_HDP_ADMIN.STTM_BUILDER_OAUTH_SESSION_KEYS
+          secretKeyRef: username
+          envVarName: AUTH_SESSION_SECRET
+        - snowflakeSecret: FFP_HDP_OPS_DB_DEV.SCH_HDP_ADMIN.STTM_BUILDER_OAUTH_SESSION_KEYS
+          secretKeyRef: password
+          envVarName: AUTH_SESSION_ENCRYPTION_KEY
+      resources:
+        requests:
+          cpu: "0.5"
+          memory: "1Gi"
+        limits:
+          cpu: "1"
+          memory: "2Gi"
+      readinessProbe:
+        port: 8000
+        path: /health
+
+    - name: coco-agent
+      image: /ffp_hdp_dlab_db_dev/sch_sttm_metadata/ai_workbench_dev_images/sttm-builder:new-build-001
+      env:
+        APP_MODULE: app.coco.main:app
+        PORT: "8001"
+        UVICORN_LOOP: asyncio
+        COCO_ENABLED: "true"
+        COCO_KNOWLEDGE_DIR: /app/knowledge
+        COCO_WORKBENCH_API_URL: http://127.0.0.1:8000
+        COCO_SNOWFLAKE_ACCOUNT: "${SNOWFLAKE_ACCOUNT}"
+        COCO_SNOWFLAKE_WAREHOUSE: FFP_HDP_DLAB_DB_ADHOC_XS_WH_DEV
+        COCO_SNOWFLAKE_DATABASE: FFP_HDP_DLAB_DB_DEV
+        COCO_SNOWFLAKE_SCHEMA: SCH_STTM_METADATA
+        CORTEX_CODE_CLI_PATH: /root/.local/bin/cortex
+      resources:
+        requests:
+          cpu: "0.5"
+          memory: "1Gi"
+        limits:
+          cpu: "1"
+          memory: "2Gi"
+      readinessProbe:
+        port: 8001
+        path: /health
+
+    - name: frontend
+      image: /ffp_hdp_dlab_db_dev/sch_sttm_metadata/ai_workbench_dev_images/frontend:new-build-001
+      env:
+        NODE_ENV: production
+        NEXT_PUBLIC_APP_ENV: client
+        PORT: "3000"
+      resources:
+        requests:
+          cpu: "0.5"
+          memory: "1Gi"
+        limits:
+          cpu: "1"
+          memory: "2Gi"
+      readinessProbe:
+        port: 3000
+
+    - name: nginx
+      image: /ffp_hdp_dlab_db_dev/sch_sttm_metadata/ai_workbench_dev_images/nginx:new-build-001
+      env:
+        FRONTEND_UPSTREAM: 127.0.0.1:3000
+        BACKEND_UPSTREAM: 127.0.0.1:8000
+      resources:
+        requests:
+          cpu: "0.25"
+          memory: "512Mi"
+        limits:
+          cpu: "0.5"
+          memory: "1Gi"
+      readinessProbe:
+        port: 8080
+
+  endpoints:
+    - name: app
+      port: 8080
+      public: true
+
+capabilities:
+  securityContext:
+    executeAsCaller: false
+    enableCustomCredentials: true

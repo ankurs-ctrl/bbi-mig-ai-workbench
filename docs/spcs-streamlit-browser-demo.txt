@@ -1,0 +1,280 @@
+SPCS Streamlit Browser Demo
+===========================
+
+This guide is for a client demo where you want to show the deployment steps individually instead of using the one-shot wrapper scripts.
+
+The demo app is a small Streamlit UI that:
+
+- uses local externalbrowser auth during rehearsal
+- uses Snowflake ingress caller-rights auth after deployment
+- lists the databases, schemas, and tables the signed-in user can access
+
+The source lives in:
+
+- /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/demos/spcs-streamlit-browser/app.py
+- /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/demos/spcs-streamlit-browser/Dockerfile
+- /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/infra/snowflake/service-specs/spcs-streamlit-browser.yaml.tmpl
+
+1. Prepare the local deployment tools
+-------------------------------------
+
+cd /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench
+./scripts/bootstrap_client_spcs_tools.sh
+cp infra/snowflake/env/client.streamlit-demo.env.example infra/snowflake/env/client.streamlit-demo.env
+
+Fill in `infra/snowflake/env/client.streamlit-demo.env`.
+
+Then create or validate the Snow CLI connection:
+
+./scripts/configure_client_snow_connection.sh --env-file infra/snowflake/env/client.streamlit-demo.env
+
+This is the step where the client's externalbrowser flow is exercised.
+
+2. Rehearse the app locally before you containerize it
+------------------------------------------------------
+
+cd /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/demos/spcs-streamlit-browser
+cp .env.example .env
+
+Fill in `.env` with a user that can browse the target Snowflake objects.
+
+Then run:
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+set -a
+source .env
+set +a
+streamlit run app.py
+
+Use host Python for rehearsal. externalbrowser is much smoother there than inside docker run.
+
+3. Load the client deployment environment into your shell
+---------------------------------------------------------
+
+cd /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench
+set -a
+source infra/snowflake/env/client.streamlit-demo.env
+set +a
+SNOW_BIN=/Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/.client-tools-venv/bin/snow
+
+4. Create or verify the runtime schema objects
+----------------------------------------------
+
+You can show these one by one with snow sql.
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+CREATE SCHEMA IF NOT EXISTS ${SNOWFLAKE_DATABASE}.${SNOWFLAKE_SCHEMA};
+CREATE IMAGE REPOSITORY IF NOT EXISTS ${SNOWFLAKE_DATABASE}.${SNOWFLAKE_SCHEMA}.${SNOWFLAKE_IMAGE_REPOSITORY};
+CREATE STAGE IF NOT EXISTS ${SNOWFLAKE_DEPLOY_STAGE};
+"
+
+To show where the image repository lives:
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+SHOW IMAGE REPOSITORIES IN SCHEMA ${SNOWFLAKE_DATABASE}.${SNOWFLAKE_SCHEMA};
+"
+
+Snowflake's repository_url value is what backs the registry path. Snowflake documents image repositories and registry login in:
+
+- https://docs.snowflake.com/en/developer-guide/snowflake-cli/services/manage-images
+- https://docs.snowflake.com/en/developer-guide/snowflake-cli/command-reference/spcs-commands/image-registry-commands/login
+
+5. Create or verify the compute pool
+------------------------------------
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+CREATE COMPUTE POOL IF NOT EXISTS ${SNOWFLAKE_COMPUTE_POOL}
+  MIN_NODES = 1
+  MAX_NODES = 1
+  INSTANCE_FAMILY = CPU_X64_S
+  AUTO_RESUME = TRUE
+  AUTO_SUSPEND_SECS = 3600;
+"
+
+Then inspect it:
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "SHOW COMPUTE POOLS;"
+
+Snowflake compute pool guidance:
+
+- https://docs.snowflake.com/en/en/developer-guide/snowflake-cli/services/manage-compute-pools
+
+6. Create or verify egress integration
+--------------------------------------
+
+The app connects back to Snowflake from inside the container, so it needs egress to SNOWFLAKE_HOST:443.
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+CREATE OR REPLACE NETWORK RULE ${SNOWFLAKE_DATABASE}.${SNOWFLAKE_SCHEMA}.STREAMLIT_DEMO_EGRESS_RULE
+  TYPE = HOST_PORT
+  MODE = EGRESS
+  VALUE_LIST = ('${SNOWFLAKE_HOST}:443');
+"
+
+Then create the integration:
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+CREATE OR REPLACE EXTERNAL ACCESS INTEGRATION STREAMLIT_DEMO_EGRESS_INT
+  ALLOWED_NETWORK_RULES = (${SNOWFLAKE_DATABASE}.${SNOWFLAKE_SCHEMA}.STREAMLIT_DEMO_EGRESS_RULE)
+  ENABLED = TRUE;
+"
+
+This follows the same pattern as:
+
+- /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/infra/snowflake/setup-egress.sql
+
+7. Grant caller-rights prerequisites
+------------------------------------
+
+The service owner role needs caller grants and endpoint binding rights.
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+GRANT BIND SERVICE ENDPOINT ON ACCOUNT TO ROLE ${SNOWFLAKE_ROLE};
+GRANT CALLER USAGE ON DATABASE ${SNOWFLAKE_DATABASE} TO ROLE ${SNOWFLAKE_ROLE};
+GRANT CALLER USAGE ON SCHEMA ${SNOWFLAKE_DATABASE}.${SNOWFLAKE_SCHEMA} TO ROLE ${SNOWFLAKE_ROLE};
+GRANT CALLER USAGE ON WAREHOUSE ${SNOWFLAKE_WAREHOUSE} TO ROLE ${SNOWFLAKE_ROLE};
+"
+
+This is the same requirement described in:
+
+- /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/infra/snowflake/setup-caller-grants.sql
+- https://docs.snowflake.com/en/developer-guide/snowpark-container-services/spcs-execute-sql
+
+8. Build the Docker image
+-------------------------
+
+cd /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/demos/spcs-streamlit-browser
+docker build --platform linux/amd64 -t spcs-streamlit-browser:local .
+
+Snowflake requires linux/amd64 images for services.
+
+9. Log Docker into the Snowflake image registry
+-----------------------------------------------
+
+cd /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench
+"${SNOW_BIN}" spcs image-registry login -c "${SNOWFLAKE_CONNECTION}"
+
+10. Tag and push the image
+--------------------------
+
+cd /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench
+export SNOWFLAKE_DATABASE_LOWER="$(printf "%s" "${SNOWFLAKE_DATABASE}" | tr '[:upper:]' '[:lower:]')"
+export SNOWFLAKE_SCHEMA_LOWER="$(printf "%s" "${SNOWFLAKE_SCHEMA}" | tr '[:upper:]' '[:lower:]')"
+export SNOWFLAKE_IMAGE_REPOSITORY_LOWER="$(printf "%s" "${SNOWFLAKE_IMAGE_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+export IMAGE_TAG="${IMAGE_TAG:-demo-001}"
+REMOTE_IMAGE="${SNOWFLAKE_REGISTRY_HOST}/${SNOWFLAKE_DATABASE_LOWER}/${SNOWFLAKE_SCHEMA_LOWER}/${SNOWFLAKE_IMAGE_REPOSITORY_LOWER}/spcs-streamlit-browser:${IMAGE_TAG}"
+
+docker tag spcs-streamlit-browser:local "${REMOTE_IMAGE}"
+docker push "${REMOTE_IMAGE}"
+
+11. Render the service spec locally
+-----------------------------------
+
+cd /Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench
+mkdir -p artifacts/client-spcs-demo
+python3 scripts/render_spcs_spec.py \
+  --template infra/snowflake/service-specs/spcs-streamlit-browser.yaml.tmpl \
+  --output artifacts/client-spcs-demo/spcs-streamlit-browser.${IMAGE_TAG}.yaml
+
+This produces the service spec you can show to the client before it is uploaded.
+
+The spec uses:
+
+- public: true so Snowflake creates a public ingress endpoint
+- executeAsCaller: true so Snowflake injects caller context headers
+- a serviceRoles entry so you can grant endpoint access explicitly
+
+Relevant Snowflake references:
+
+- https://docs.snowflake.com/en/en/developer-guide/snowpark-container-services/specification-reference
+- https://docs.snowflake.com/en/developer-guide/snowpark-container-services/working-with-services
+
+12. Upload the service spec to a stage
+--------------------------------------
+
+This is the part you said you want to explain explicitly.
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+PUT 'file:///Users/ankurshome/Desktop/storage/Mr-Bucky/bbi-mig-ai-workbench/artifacts/client-spcs-demo/spcs-streamlit-browser.${IMAGE_TAG}.yaml'
+  @${SNOWFLAKE_DEPLOY_STAGE}
+  AUTO_COMPRESS=FALSE
+  OVERWRITE=TRUE;
+"
+
+After that, you can prove the spec is in Snowflake:
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "LIST @${SNOWFLAKE_DEPLOY_STAGE};"
+
+13. Create the service from the staged spec
+-------------------------------------------
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+CREATE SERVICE IF NOT EXISTS ${STREAMLIT_DEMO_SERVICE_NAME}
+  IN COMPUTE POOL ${SNOWFLAKE_COMPUTE_POOL}
+  FROM @${SNOWFLAKE_DEPLOY_STAGE}
+  SPECIFICATION_FILE='spcs-streamlit-browser.${IMAGE_TAG}.yaml'
+  EXTERNAL_ACCESS_INTEGRATIONS = (STREAMLIT_DEMO_EGRESS_INT)
+  MIN_INSTANCES = 1
+  MAX_INSTANCES = 1;
+"
+
+If you update the image or spec later:
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+ALTER SERVICE ${STREAMLIT_DEMO_SERVICE_NAME}
+  FROM @${SNOWFLAKE_DEPLOY_STAGE}
+  SPECIFICATION_FILE='spcs-streamlit-browser.${IMAGE_TAG}.yaml';
+"
+
+The stage-backed CREATE SERVICE ... FROM @stage SPECIFICATION_FILE='...' pattern is documented in:
+
+- https://docs.snowflake.com/en/sql-reference/sql/create-service
+
+14. Grant endpoint access to the user-facing role
+-------------------------------------------------
+
+Snowflake now enforces service-role-based endpoint access for public ingress.
+
+Grant schema visibility plus the endpoint service role:
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "
+GRANT USAGE ON DATABASE ${SNOWFLAKE_DATABASE} TO ROLE CLIENT_DEMO_ROLE;
+GRANT USAGE ON SCHEMA ${SNOWFLAKE_DATABASE}.${SNOWFLAKE_SCHEMA} TO ROLE CLIENT_DEMO_ROLE;
+GRANT SERVICE ROLE ${STREAMLIT_DEMO_SERVICE_NAME}!browser_access TO ROLE CLIENT_DEMO_ROLE;
+"
+
+If you want a broader grant, Snowflake also exposes ${STREAMLIT_DEMO_SERVICE_NAME}!all_endpoints_usage.
+
+Reference:
+
+- https://docs.snowflake.com/en/sql-reference/sql/grant-service-role
+
+15. Show status, endpoints, and the public URL
+----------------------------------------------
+
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "SHOW SERVICES IN SCHEMA ${SNOWFLAKE_DATABASE}.${SNOWFLAKE_SCHEMA};"
+"${SNOW_BIN}" sql -c "${SNOWFLAKE_CONNECTION}" -q "SHOW ENDPOINTS IN SERVICE ${STREAMLIT_DEMO_SERVICE_NAME};"
+
+Or with Snow CLI SPCS commands:
+
+"${SNOW_BIN}" spcs service status "${STREAMLIT_DEMO_SERVICE_NAME}" \
+  -c "${SNOWFLAKE_CONNECTION}" \
+  --database "${SNOWFLAKE_DATABASE}" \
+  --schema "${SNOWFLAKE_SCHEMA}"
+
+"${SNOW_BIN}" spcs service list-endpoints "${STREAMLIT_DEMO_SERVICE_NAME}" \
+  -c "${SNOWFLAKE_CONNECTION}" \
+  --database "${SNOWFLAKE_DATABASE}" \
+  --schema "${SNOWFLAKE_SCHEMA}"
+
+Open the public endpoint in a browser, sign in through the client's Snowflake or Okta flow, and the page should display the caller-visible databases, schemas, and tables.
+
+What to say during the demo
+---------------------------
+
+- Local rehearsal uses externalbrowser because that matches the client's local deployment posture.
+- The container image is ordinary Docker, but the runtime identity changes when Snowflake ingress is in front of it.
+- The public URL authenticates through Snowflake ingress, not through an app-managed login screen.
+- The app proves caller-rights behavior by showing object visibility for the signed-in user instead of a shared service account.

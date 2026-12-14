@@ -1,0 +1,87 @@
+{
+  "agent": "FFP_HDP_CRM_MIG_DB_DEV.SCH_STTM_METADATA.AGT_STTM_BUILDER",
+  "mode": "deployed_agent",
+  "semantic_registry": "FOCUS_DB_2.STTM_MCP.SEM_NATIVE_VIEWS",
+  "source_table": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION",
+  "cases": [
+    {
+      "case": "case",
+      "expression": "CASE WHEN src.CREATED_TIME IS NULL THEN 'missing' ELSE CAST(src.AUTO_CALCULATED AS VARCHAR) END",
+      "elapsed_seconds": 34.621,
+      "snowflake_explain_passed": true,
+      "fixture_rows_checked": 4,
+      "null_and_empty_string_behavior_passed": true,
+      "explanation_returned": true
+    },
+    {
+      "case": "coalesce",
+      "expression": "COALESCE(src.AUTO_CALCULATED, 'unknown')",
+      "elapsed_seconds": 28.216,
+      "snowflake_explain_passed": true,
+      "fixture_rows_checked": 4,
+      "null_and_empty_string_behavior_passed": true,
+      "explanation_returned": true
+    }
+  ],
+  "transformation_tool_trace": [
+    {
+      "event": "tool_use",
+      "name": "AGT_TRANSFORMATION_RULE",
+      "tool_use_id": "toolu_bdrk_018Ei8naAqSN7eUNR34pK7n3",
+      "status": null
+    },
+    {
+      "event": "tool_result",
+      "name": "AGT_TRANSFORMATION_RULE",
+      "tool_use_id": "toolu_bdrk_018Ei8naAqSN7eUNR34pK7n3",
+      "status": "success"
+    }
+  ],
+  "apply_flow": {
+    "proposal_count": 1,
+    "target": "CALCULATION_LABEL",
+    "applicable": true,
+    "preserved_until_apply": true,
+    "apply_reducer_passed": true,
+    "expression": "CASE WHEN src.CREATED_TIME IS NULL THEN 'missing' ELSE src.AUTO_CALCULATED END",
+    "validation": "Live structured response passed through frontend proposal builder, fresh-Values acceptance thunk and Apply reducer; no browser click or persisted mapping."
+  },
+  "structured_proposal": {
+    "contract_version": "1.0",
+    "request_id": "assistant-transformation-readonly",
+    "operation": "sttm.transform",
+    "context": {},
+    "data": {
+      "intent": "TRANSFORM",
+      "status": "completed",
+      "agent": "TRANSFORMATION_AGENT",
+      "result": {
+        "rules": [
+          {
+            "target_attribute": "BBI_STTM_TEST_DB.DW_OPS.LOAN_INCOME_AMOUNT_CALCULATION.CALCULATION_LABEL",
+            "rule": "CASE WHEN src.CREATED_TIME IS NULL THEN 'missing' ELSE src.AUTO_CALCULATED END",
+            "description": "Returns 'missing' when CREATED_TIME is NULL and AUTO_CALCULATED otherwise.",
+            "source_dependencies": [
+              "src.AUTO_CALCULATED",
+              "src.CREATED_TIME"
+            ],
+            "value_binding_ids": [],
+            "pattern_decision": "unresolved",
+            "precedent_decision": "accept_precedent",
+            "override_evidence": [],
+            "used_inference_ids": [],
+            "used_recommendation_ids": []
+          }
+        ],
+        "learning_evidence": [],
+        "pattern_source": "none"
+      },
+      "message": "Proposed rule for CALCULATION_LABEL is ready for review and Apply Changes. It has not been saved."
+    },
+    "warnings": [
+      "No learning context or target mapping patterns were provided, so this rule follows only the stated intent.",
+      "If CREATED_TIME is not NULL but AUTO_CALCULATED is NULL, the output will be NULL."
+    ],
+    "error": null
+  }
+}
