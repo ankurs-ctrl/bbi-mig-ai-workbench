@@ -4,7 +4,7 @@
 Tests the full flow:
 1. Upload SQL document (loan_income_amount_calculations.sql) → store in TBL_WORKBENCH_CLIENT_SQL_ASSETS
 2. Upload Excel mapping → store as mapping document
-3. Trigger FIR agent (SP_FIR_INVOKE_AGENT)
+3. Trigger FIR agent (SP_FIR_RUN_AGENT_NATIVE)
 4. Verify: AGENT_NOTES populated, inferences generated, recommendations created
 5. Verify: APP_USER_NOTIFICATION recommendation exists with DISPLAY_MESSAGE
 6. Test signal_response feedback loop
@@ -204,9 +204,9 @@ def step_trigger_fir(cursor, namespace: str) -> dict:
         }
     })
 
-    print("  Calling SP_FIR_INVOKE_AGENT... (this may take 30-120s)")
+    print("  Calling SP_FIR_RUN_AGENT_NATIVE... (this may take 30-120s)")
     start = time.time()
-    cursor.execute(f"CALL {namespace}.SP_FIR_INVOKE_AGENT(PARSE_JSON('{payload}'))")
+    cursor.execute(f"CALL {namespace}.SP_FIR_RUN_AGENT_NATIVE(PARSE_JSON('{payload}'))")
     result = cursor.fetchone()[0]
     elapsed = time.time() - start
 

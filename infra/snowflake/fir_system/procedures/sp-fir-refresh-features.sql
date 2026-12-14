@@ -223,29 +223,38 @@ def refresh_features(session, mode='freshness'):
                     SELECT COLUMN_NAME, DATA_TYPE, ATTRIBUTE_VIEW
                     FROM {SEM_NS}.LATEST_COLUMN_VIEWS
                     WHERE UPPER(DATABASE_NAME)=? AND UPPER(SCHEMA_NAME)=? AND UPPER(TABLE_NAME)=?
+                    ORDER BY COLUMN_NAME
                     LIMIT 50
                 """, [str(row['DATABASE_NAME']).upper(), str(row['SCHEMA_NAME']).upper(), str(row['TABLE_NAME']).upper()]).collect()
                 physical = _fqn(row['DATABASE_NAME'], row['SCHEMA_NAME'], row['TABLE_NAME'])
                 profiles = []
-                for column in column_rows:
-                    name = str(column['COLUMN_NAME'])
-                    try:
-                        metric = session.sql(f"""
-                            SELECT COUNT(*) AS ROW_COUNT,
-                                   COUNT_IF({_ident(name)} IS NULL) AS NULL_COUNT,
-                                   APPROX_COUNT_DISTINCT({_ident(name)}) AS DISTINCT_COUNT
-                            FROM {physical} SAMPLE BERNOULLI (10) LIMIT 100000
-                        """).collect()[0]
-                        profiles.append({
-                            'column': name,
+                if column_rows:
+                    names = [_ident(str(column['COLUMN_NAME'])) for column in column_rows]
+                    metrics = ['COUNT(*) AS ROW_COUNT']
+                    for index, name in enumerate(names):
+                        metrics.extend([
+                            f'COUNT_IF({name} IS NULL) AS NULL_COUNT_{index}',
+                            f'APPROX_COUNT_DISTINCT({name}) AS DISTINCT_COUNT_{index}',
+                        ])
+                    metric = session.sql(f"""
+                        SELECT {', '.join(metrics)}
+                        FROM (
+                            SELECT {', '.join(names)}
+                            FROM {physical} SAMPLE BERNOULLI (10)
+                            LIMIT 100000
+                        ) AS PROFILE_SAMPLE
+                    """).collect()[0]
+                    profiles = [
+                        {
+                            'column': str(column['COLUMN_NAME']),
                             'data_type': column['DATA_TYPE'],
                             'sample_row_count': metric['ROW_COUNT'],
-                            'null_count': metric['NULL_COUNT'],
-                            'approx_distinct_count': metric['DISTINCT_COUNT'],
+                            'null_count': metric[f'NULL_COUNT_{index}'],
+                            'approx_distinct_count': metric[f'DISTINCT_COUNT_{index}'],
                             'semantic': _json(column['ATTRIBUTE_VIEW'], {}),
-                        })
-                    except Exception as exc:
-                        profiles.append({'column': name, 'profile_error': str(exc)})
+                        }
+                        for index, column in enumerate(column_rows)
+                    ]
                 overlap_samples = [
                     _overlap_sample(session, candidate, catalog)
                     for candidate in _relationship_candidates(semantic)

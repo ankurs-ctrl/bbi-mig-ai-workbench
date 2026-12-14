@@ -3,7 +3,7 @@
 
 Reads credentials from services/sttm-builder/.env.local.
 Deploys: SP_FIR_READ_DOCUMENTS, SP_FIR_READ_PENDING_RECORDS, SP_FIR_STORE_INFERENCE,
-         SP_FIR_STORE_RECOMMENDATION, SP_FIR_INVOKE_AGENT, and AGT_FIR_SYSTEM.
+         SP_FIR_STORE_RECOMMENDATION, SP_FIR_RUN_AGENT_NATIVE, and AGT_FIR_SYSTEM.
 """
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ def main() -> None:
             ("SP_FIR_READ_PENDING_RECORDS", "infra/snowflake/fir_system/procedures/sp-fir-read-pending-records.sql"),
             ("SP_FIR_STORE_INFERENCE", "infra/snowflake/fir_system/procedures/sp-fir-store-inference.sql"),
             ("SP_FIR_STORE_RECOMMENDATION", "infra/snowflake/fir_system/procedures/sp-fir-store-recommendation.sql"),
-            ("SP_FIR_INVOKE_AGENT", "infra/snowflake/fir_system/procedures/sp-fir-invoke-agent.sql"),
+            ("SP_FIR_RUN_AGENT_NATIVE", "infra/snowflake/fir_system/procedures/sp-fir-run-agent-native.sql"),
             ("SP_FIR_PRECOMPUTE_PERMUTATIONS", "infra/snowflake/fir_system/procedures/sp-fir-precompute-permutations.sql"),
         ]
         for label, rel_path in proc_files:

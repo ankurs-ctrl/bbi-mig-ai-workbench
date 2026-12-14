@@ -997,7 +997,7 @@ def _run_fir_now(
         ),
         (
             "invoke_agent",
-            f"{namespace}.SP_FIR_INVOKE_AGENT",
+            f"{namespace}.SP_FIR_RUN_AGENT_NATIVE",
             (task_payload,),
         ),
         (

@@ -11,6 +11,7 @@ ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_ENRICH_CONTEXT SUSPEND;
 ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_PROCESS_BATCH SUSPEND;
 ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_PROMOTE_INDEX SUSPEND;
 ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_LEARNING_QUEUE SUSPEND;
+ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_STREAM_KEEPALIVE SUSPEND;
 
 -- SUSPEND_TASK_AFTER_NUM_FAILURES = 0 on every FIR task: a transient failure
 -- must never silently stop a stream consumer, because an unconsumed stream goes
@@ -66,11 +67,14 @@ CREATE OR REPLACE TASK __STTM_METADATA_NAMESPACE__.TSK_FIR_PROCESS_BATCH
     SUSPEND_TASK_AFTER_NUM_FAILURES = 0
     TASK_AUTO_RETRY_ATTEMPTS = 1
     USER_TASK_TIMEOUT_MS = 3600000
-    COMMENT = 'Independently gated AGT_FIR_SYSTEM catch-up; the procedure performs a second eligible-work and budget check.'
-WHEN
-    SYSTEM$STREAM_HAS_DATA('__STTM_METADATA_NAMESPACE__.STM_FIR_CONTEXT_EVIDENCE')
+    COMMENT = 'Metered native FIR catch-up over durable ready evidence, including any backlog from earlier batches.'
 AS
-CALL __STTM_METADATA_NAMESPACE__.SP_FIR_INVOKE_AGENT(
+EXECUTE IMMEDIATE $$
+DECLARE
+    fir_response VARIANT;
+    fir_agent_failed EXCEPTION (-20001, 'FIR native agent failed. See FIR run observability.');
+BEGIN
+CALL __STTM_METADATA_NAMESPACE__.SP_FIR_RUN_AGENT_NATIVE(
     OBJECT_CONSTRUCT(
         'task_type', 'stream_triggered',
         'batch_size', 10,
@@ -86,7 +90,12 @@ CALL __STTM_METADATA_NAMESPACE__.SP_FIR_INVOKE_AGENT(
             'parse_documents', TRUE
         )
     )
-);
+) INTO :fir_response;
+    IF (fir_response:status::VARCHAR IN ('agent_error', 'budget_ledger_unavailable')) THEN
+        RAISE fir_agent_failed;
+    END IF;
+END;
+$$;
 
 
 CREATE OR REPLACE TASK __STTM_METADATA_NAMESPACE__.TSK_FIR_PROMOTE_INDEX

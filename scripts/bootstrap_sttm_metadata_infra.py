@@ -92,7 +92,7 @@ FIR_SQL_FILES = [
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-precompute-from-semantic-view.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-precompute-permutations.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-score-recommendations.sql",
-    ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-invoke-agent.sql",
+    ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-run-agent-native.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-process-learning-queue.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-stream-keepalive.sql",
     ROOT_DIR / "infra/snowflake/fir_system/cortex_search/workbench_rag_search_service.sql",

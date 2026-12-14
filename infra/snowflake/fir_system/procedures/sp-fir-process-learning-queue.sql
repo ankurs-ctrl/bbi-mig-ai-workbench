@@ -261,7 +261,7 @@ def _run_agent(session, job_id, asset_id):
         UPDATE {NAMESPACE}.TBL_FIR_LEARNING_WORK_ITEMS
         SET STATUS = 'running',
             LEASE_OWNER = {_literal(owner)},
-            LEASE_EXPIRES_AT = DATEADD('second', 870, CURRENT_TIMESTAMP()),
+            LEASE_EXPIRES_AT = DATEADD('second', 960, CURRENT_TIMESTAMP()),
             ATTEMPT_COUNT = ATTEMPT_COUNT + 1,
             UPDATED_AT = CURRENT_TIMESTAMP()
         WHERE WORK_ITEM_ID = {_literal(item_id)}
@@ -304,9 +304,10 @@ def _run_agent(session, job_id, asset_id):
             """, params=[item_id, owner]).collect()
             return 'routine_enrichment_complete' if _changed(completed) else 'lease_lost'
         response = session.call(
-            f"{NAMESPACE}.SP_FIR_INVOKE_AGENT",
+            f"{NAMESPACE}.SP_FIR_RUN_AGENT_NATIVE",
             {
                 "task_type": "document_learning",
+                "learning_job_id": job_id,
                 "batch_size": 10,
                 "daily_request_limit": 50,
                 "daily_token_limit": 20000000,
@@ -357,6 +358,9 @@ def _run_agent(session, job_id, asset_id):
             """).collect()
             return status
         if status != "success" or not response.get("agent_invoked") or response.get("errors"):
+            errors = str(response.get("errors") or "").lower()
+            if "anaconda" in errors and ("sfdb" in errors or "snowflake database is not installed" in errors):
+                raise RuntimeError("fir_agent_package_unavailable")
             raise RuntimeError(f"Agent returned {status}.")
         completed = session.sql(f"""
             UPDATE {NAMESPACE}.TBL_FIR_LEARNING_WORK_ITEMS
@@ -375,9 +379,13 @@ def _run_agent(session, job_id, asset_id):
             return "lease_lost"
         return status
     except Exception as exc:
-        retry = attempts + 1 < 2
+        message = str(exc).lower()
+        package_blocked = "fir_agent_package_unavailable" in message or (
+            "anaconda" in message and ("sfdb" in message or "snowflake database is not installed" in message)
+        )
+        retry = not package_blocked and attempts + 1 < 2
         error = json.dumps({
-            "category": "transient" if retry else "permanent",
+            "category": "fir_agent_package_unavailable" if package_blocked else "transient" if retry else "permanent",
             "message": str(exc),
             "work_item_type": "agent_semantic_enrichment",
             "attempt_count": attempts + 1,

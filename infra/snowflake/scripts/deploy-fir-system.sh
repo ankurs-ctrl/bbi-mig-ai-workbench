@@ -112,33 +112,27 @@ SNOW_BIN="$(command -v snow || true)"
 SNOWSQL_BIN="$(command -v snowsql || true)"
 PYTHON_BIN="${SCRIPT_DIR}/../../../services/sttm-builder/.venv/bin/python"
 SQL_RUNNER="${SCRIPT_DIR}/../../../scripts/run_snowflake_sql.py"
-if [[ ! -x "${PYTHON_BIN}" && -z "${SNOW_BIN}" && -z "${SNOWSQL_BIN}" ]]; then
+if [[ "${DRY_RUN}" == "false" && ! -x "${PYTHON_BIN}" && -z "${SNOW_BIN}" && -z "${SNOWSQL_BIN}" ]]; then
   echo "ERROR: neither a Snow CLI connection nor SnowSQL is available." >&2
   exit 1
 fi
 
 # ── Render + run ────────────────────────────────────────────────────────────────
 render() {
-  # Substitute __PLACEHOLDER__ tokens with env var values
-  local file="$1"
-  if [[ "${RECREATE_STREAMS}" == "true" && "${file}" == *"/streams/fir_streams.sql" ]]; then
-    sed \
-      -e "s|__STTM_METADATA_NAMESPACE__|${NS}|g" \
-      -e "s|__WAREHOUSE_NAME__|${SNOWFLAKE_WAREHOUSE}|g" \
-      -e "s|__SERVICE_OWNER_ROLE__|${SNOWFLAKE_ROLE}|g" \
-      -e "s|__DATABASE__|${SNOWFLAKE_DATABASE}|g" \
-      -e "s|__SEMANTIC_REGISTRY_NAMESPACE__|${SEMANTIC_NS}|g" \
-      -e "s|^CREATE STREAM IF NOT EXISTS |CREATE OR REPLACE STREAM |" \
-      "${file}"
-    return
+  local -a substitutions=(
+    -e "s|__STTM_METADATA_NAMESPACE__|${NS}|g"
+    -e "s|__WAREHOUSE_NAME__|${SNOWFLAKE_WAREHOUSE}|g"
+    -e "s|__SERVICE_OWNER_ROLE__|${SNOWFLAKE_ROLE}|g"
+    -e "s|__DATABASE__|${SNOWFLAKE_DATABASE}|g"
+    -e "s|__SEMANTIC_REGISTRY_NAMESPACE__|${SEMANTIC_NS}|g"
+    -e "s|__SEMANTIC_TABLE_VIEWS_OBJECT__|${SNOWFLAKE_SEMANTIC_TABLE_VIEWS_TABLE:-LATEST_TABLE_VIEWS}|g"
+    -e "s|__SEMANTIC_COLUMN_VIEWS_OBJECT__|${SNOWFLAKE_SEMANTIC_COLUMN_VIEWS_TABLE:-LATEST_COLUMN_VIEWS}|g"
+    -e "s|__SEMANTIC_NATIVE_VIEWS_OBJECT__|${SNOWFLAKE_SEMANTIC_NATIVE_VIEWS_TABLE:-LATEST_NATIVE_VIEWS}|g"
+  )
+  if [[ "${RECREATE_STREAMS}" == "true" && "${file}" == */streams/fir_streams.sql ]]; then
+    substitutions+=(-e 's|^CREATE STREAM IF NOT EXISTS |CREATE OR REPLACE STREAM |')
   fi
-  sed \
-    -e "s|__STTM_METADATA_NAMESPACE__|${NS}|g" \
-    -e "s|__WAREHOUSE_NAME__|${SNOWFLAKE_WAREHOUSE}|g" \
-    -e "s|__SERVICE_OWNER_ROLE__|${SNOWFLAKE_ROLE}|g" \
-    -e "s|__DATABASE__|${SNOWFLAKE_DATABASE}|g" \
-    -e "s|__SEMANTIC_REGISTRY_NAMESPACE__|${SEMANTIC_NS}|g" \
-    "${file}"
+  sed "${substitutions[@]}" "${file}"
 }
 
 run_sql_file() {
@@ -155,8 +149,7 @@ run_sql_file() {
     return
   fi
 
-  # Write rendered SQL to a temp file so SnowSQL uses -f (file mode).
-  # -q (inline query) cannot handle $$-delimited procedure bodies.
+  # File mode preserves the dollar-quoted Snowflake Scripting bodies.
   local tmpfile
   tmpfile="$(mktemp "${TMPDIR:-/tmp}/fir_deploy.XXXXXXXX")"
   printf '%s' "${rendered}" > "${tmpfile}"
@@ -166,11 +159,11 @@ run_sql_file() {
   if [[ -n "${SNOW_BIN}" && -n "${SNOWFLAKE_CONNECTION:-}" ]]; then
     # Prefer the configured Snow CLI connection so external-browser SSO and
     # key-pair profiles do not need a dummy SNOWFLAKE_PASSWORD.
-    "${SNOW_BIN}" sql --silent -c "${SNOWFLAKE_CONNECTION}" -q "${rendered}" || status=$?
+    "${SNOW_BIN}" sql --silent -c "${SNOWFLAKE_CONNECTION}" -f "${tmpfile}" || status=$?
   elif [[ -x "${PYTHON_BIN}" && -f "${SQL_RUNNER}" ]]; then
     "${PYTHON_BIN}" "${SQL_RUNNER}" --file "${tmpfile}" || status=$?
   elif [[ -n "${SNOW_BIN}" ]]; then
-    "${SNOW_BIN}" sql --silent -q "${rendered}" || status=$?
+    "${SNOW_BIN}" sql --silent -f "${tmpfile}" || status=$?
   else
     if [[ -z "${SNOWFLAKE_PASSWORD:-}" ]]; then
       echo "ERROR: SNOWFLAKE_PASSWORD is required when SnowSQL is the only available client." >&2
@@ -221,8 +214,9 @@ deploy_procedures() {
   run_sql_file "SP_FIR_PRECOMPUTE_FROM_SEMANTIC_VIEW" "${FIR_DIR}/procedures/sp-fir-precompute-from-semantic-view.sql"
   run_sql_file "SP_FIR_PRECOMPUTE_PERMUTATIONS"       "${FIR_DIR}/procedures/sp-fir-precompute-permutations.sql"
   run_sql_file "SP_FIR_SCORE_RECOMMENDATIONS"         "${FIR_DIR}/procedures/sp-fir-score-recommendations.sql"
-  run_sql_file "SP_FIR_INVOKE_AGENT"                  "${FIR_DIR}/procedures/sp-fir-invoke-agent.sql"
+  run_sql_file "SP_FIR_RUN_AGENT_NATIVE"                  "${FIR_DIR}/procedures/sp-fir-run-agent-native.sql"
   run_sql_file "SP_FIR_PROCESS_LEARNING_QUEUE"        "${FIR_DIR}/procedures/sp-fir-process-learning-queue.sql"
+  run_sql_file "SP_FIR_STREAM_KEEPALIVE"              "${FIR_DIR}/procedures/sp-fir-stream-keepalive.sql"
 }
 
 if [[ "${SCHEMA_ONLY}" == "true" ]]; then
@@ -285,6 +279,12 @@ if [[ "${GET_AGENT_RECOMMENDATIONS_ONLY}" == "true" ]]; then
   exit 0
 fi
 
+# Resuming requires grants on the just-created tasks and their dependencies.
+if [[ "${RESUME_TASKS}" == "true" && ( "${SKIP_TASKS}" == "true" || "${SKIP_GRANTS}" == "true" ) ]]; then
+  echo "ERROR: --resume-tasks requires task creation and grants." >&2
+  exit 1
+fi
+
 if [[ "${TASKS_ONLY}" == "true" ]]; then
   if [[ "${SKIP_TASKS}" == "true" ]]; then
     echo "ERROR: --tasks-only cannot be combined with --skip-tasks." >&2
@@ -295,6 +295,7 @@ if [[ "${TASKS_ONLY}" == "true" ]]; then
   echo "=========================================="
   run_sql_file "FIR Tasks" "${FIR_DIR}/tasks/fir_tasks.sql"
   if [[ "${RESUME_TASKS}" == "true" ]]; then
+    run_sql_file "FIR Grants" "${FIR_DIR}/grants/fir_grants.sql"
     run_sql_file "Resume FIR task graph" "${FIR_DIR}/tasks/fir_tasks_resume.sql"
   fi
   exit 0
@@ -350,9 +351,7 @@ if [[ "${SKIP_TASKS}" == "false" ]]; then
   echo "[ 6/7 ] Tasks"
   run_sql_file "FIR Tasks" "${FIR_DIR}/tasks/fir_tasks.sql"
 
-  if [[ "${RESUME_TASKS}" == "true" ]]; then
-    run_sql_file "Resume FIR task graph" "${FIR_DIR}/tasks/fir_tasks_resume.sql"
-  else
+  if [[ "${RESUME_TASKS}" == "false" ]]; then
     echo ""
     echo "NOTE: Tasks are created in SUSPENDED state."
     echo "      Re-run with --resume-tasks after verification to activate the graph."
@@ -368,6 +367,10 @@ if [[ "${SKIP_GRANTS}" == "false" ]]; then
   run_sql_file "FIR Grants" "${FIR_DIR}/grants/fir_grants.sql"
 else
   echo "[ 7/7 ] Grants — SKIPPED (--skip-grants)"
+fi
+
+if [[ "${RESUME_TASKS}" == "true" ]]; then
+  run_sql_file "Resume FIR task graph" "${FIR_DIR}/tasks/fir_tasks_resume.sql"
 fi
 
 # ── Verification hint ───────────────────────────────────────────────────────────
