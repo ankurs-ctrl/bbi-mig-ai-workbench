@@ -55,6 +55,8 @@ export interface JoinConfig {
   leftTableId?: string;
   rightTableId?: string;
   constraintName?: string;
+  leftRelationOverride?: string;
+  rightRelationOverride?: string;
   /** LEARNED: confirmed in a published mapping, validated SQL upload or an accepted join. */
   source?: "FOREIGN_KEY" | "USER_DEFINED" | "SEMANTIC_VIEW" | "LEARNED";
   locked?: boolean;
@@ -104,6 +106,7 @@ export interface DerivedSource {
   isSelected?: boolean;
   derivedSourceIds?: string[];
   parentDerivedSourceIds?: string[];
+  definitionSourceId?: string;
   sqlText?: string;
   definitionSql?: string;
   queryScope?: Record<string, unknown>;
@@ -583,6 +586,7 @@ export type ParsedSqlWorkspaceApplyPayload = {
   sourceInstances?: Array<{ relationId: string; qualifiedName: string; sqlAlias: string }>;
   /** Source identifiers that could not be qualified to DATABASE.SCHEMA.TABLE. */
   unresolvedSourceTables?: string[];
+  unresolvedSourceIdentities?: string[];
   targetTableFqn?: string | null;
   /** Relation id (physical FQN or derived-source id) of the SQL's outer FROM. */
   drivingTableId?: string | null;
@@ -590,6 +594,7 @@ export type ParsedSqlWorkspaceApplyPayload = {
   mappings: MappingState[];
   derivedSources: Array<{
     preserveExistingDefinition?: boolean;
+    definitionSourceId?: string;
     id?: string;
     name: string;
     isSelected?: boolean;

@@ -109,9 +109,6 @@ def test_normalized_draft_roundtrip_preserves_exact_content_and_ownership(bulk, 
     service._table_columns = lambda _: set()
     service._column_type = lambda *_: "VARCHAR"
     service._actor_column_values = lambda *_: {}
-    service._quote_text_for_column = lambda _, __, text: service._quote_literal(text)
-    legacy = []
-    service._insert_existing_columns = lambda _, values: legacy.append(values)
     row = {"id": "draft", "target_column": "NAME", "target_type": "VARCHAR", "source_columns": ['"src"."Name"'],
         "source_dependencies": ['"src"."Name"', "missing.ID"], "expression": expression, "rule": "Custom",
         "proposed_sql_source": 'SELECT "Name" FROM "src"', "natural_language_rule": "Exact original rule",
@@ -133,10 +130,11 @@ def test_normalized_draft_roundtrip_preserves_exact_content_and_ownership(bulk, 
         logic = record["transformation_logic"]
         assert record["is_draft"] is True
     else:
-        encoded = legacy[0]["CONDITION"]
-        condition = json.loads(encoded[len("PARSE_JSON('"):-len("')")].replace("''", "'").replace("\\\\", "\\"))
-        logic = expression or "Exact original rule"
-        assert legacy[0]["IS_DRAFT"] == "TRUE"
+        insert, params = session.calls[-1]
+        condition = json.loads(params[6])
+        logic = params[4]
+        assert "IS_DRAFT" in insert and "TRUE" in insert
+        assert "PARSE_JSON(?)" in insert and logic not in insert
     assert "published" not in condition and "accepted" not in condition
     persisted = {"ATTRIBUTE_NAME": "NAME", "DATA_TYPE": "VARCHAR", "TRANSFORMATION_LOGIC": logic,
         "CONDITION": json.dumps(condition), "SOURCE_COLUMN": "truncated"}

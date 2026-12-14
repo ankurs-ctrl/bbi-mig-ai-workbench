@@ -14,6 +14,7 @@ export type SqlUploadResult = {
   project_id?: string;
   filename?: string;
   learning_job_id?: string | null;
+  reference_enrichment?: { status: string };
   parsed_summary?: {
     source_tables?: string[];
     source_datasets?: string[];
@@ -24,6 +25,8 @@ export type SqlUploadResult = {
     driving_physical_table?: string | null;
     outer_relation_aliases?: Record<string, string>;
     outer_where_sql?: string | null;
+    bound_where_sql?: string | null;
+    source_clause_diagnostics?: Array<{clause: string; identifier: string; reason: string}>;
     outer_group_by_sql?: string | null;
     outer_order_by_sql?: string | null;
     target_tables?: string[];
@@ -277,6 +280,7 @@ export function SqlBundleReviewPanel({
   selectedProjectValueNames = [],
   onProjectValueSelectionChange,
   onReferencesChange,
+  onReferenceChecksUnavailable,
   onUploadStatusChange,
 }: {
   result: SqlUploadResult;
@@ -284,7 +288,11 @@ export function SqlBundleReviewPanel({
   selectedProjectValueNames?: string[];
   onProjectValueSelectionChange?: (names: string[]) => void;
   onUploadStatusChange?: (result: SqlUploadResult) => void;
-  onReferencesChange?: (assetId: string, references: Array<Record<string, unknown>>) => void;
+  onReferenceChecksUnavailable?: (assetId: string, requestId?: string) => void;
+  onReferencesChange?: (
+    assetId: string, requestId: string | undefined, references: Array<Record<string, unknown>>,
+    binding?: Partial<NonNullable<SqlUploadResult["parsed_summary"]>>,
+  ) => void;
 }) {
   const [section, setSection] = useState<ReviewSection>("Tables");
   const explanations = result.explanations;
@@ -295,6 +303,8 @@ export function SqlBundleReviewPanel({
   const projectId = result.project_id ?? result.bundle_context?.project_id;
   const onReferencesChangeRef = useRef(onReferencesChange);
   onReferencesChangeRef.current = onReferencesChange;
+  const onReferenceChecksUnavailableRef = useRef(onReferenceChecksUnavailable);
+  onReferenceChecksUnavailableRef.current = onReferenceChecksUnavailable;
   const onUploadStatusChangeRef = useRef(onUploadStatusChange);
   onUploadStatusChangeRef.current = onUploadStatusChange;
 
@@ -309,10 +319,16 @@ export function SqlBundleReviewPanel({
     let attempts = 0;
     let referencesReady = false;
     const deadline = Date.now() + 60000;
+    const markUnavailable = (message: string) => {
+      if (controller.signal.aborted) return;
+      setReferenceWarning(message);
+      onReferenceChecksUnavailableRef.current?.(result.asset_id, result.upload_request_id);
+    };
+    const delayed = "Source checks are taking longer than expected. Reopen this saved upload to continue checking.";
     const deadlineTimer = setTimeout(() => {
-      setReferenceWarning('Background status observation timed out. Your preview and verified references are retained; reopen to resume.');
+      markUnavailable(delayed);
       controller.abort();
-    },60000);
+    }, 60000);
     const refresh = async () => {
       attempts += 1;
       try {
@@ -326,11 +342,14 @@ export function SqlBundleReviewPanel({
               const receipt = await statusResponse.json();
               receiptTerminal = ["completed","failed","needs_reupload"].includes(receipt.status);
               if (controller.signal.aborted) return;
-              if (receipt.result?.asset_id === result.asset_id && receipt.result?.upload_request_id === result.upload_request_id)
-                onUploadStatusChangeRef.current?.(receipt.result);
+              if (receipt.result?.asset_id === result.asset_id && receipt.result?.upload_request_id === result.upload_request_id) {
+                const enrichment = receipt.result.reference_enrichment;
+                onUploadStatusChangeRef.current?.({ ...receipt.result, reference_enrichment:
+                  receiptTerminal && enrichment?.status === "queued" ? { status: "incomplete" } : enrichment });
+              }
             }
             if ([401,403,404,409].includes(statusResponse.status)) {
-              setReferenceWarning('Upload status is unavailable to this session. Existing results are retained; sign in or reopen this upload.');
+              markUnavailable("Upload status is unavailable to this session. Sign in or reopen this saved upload.");
               clearTimeout(deadlineTimer); return;
             }
           } catch {
@@ -347,16 +366,18 @@ export function SqlBundleReviewPanel({
           if (controller.signal.aborted) return;
           if (!response.ok && response.status < 500) {
             clearTimeout(deadlineTimer);
-            setReferenceWarning(`Reference checks are unavailable (${response.status}). Check that the frontend and backend use the same version. Initial verified results are retained.`);
+            markUnavailable(`Reference checks are unavailable (HTTP ${response.status}). Reopen this saved upload to retry.`);
             return;
           }
           if (!response.ok) throw new Error(`Reference lookup failed (${response.status})`);
           const body = await response.json();
           if (controller.signal.aborted) return;
-          if (Array.isArray(body.table_references) && body.table_references.length) {
-            setReferenceWarning(null);
-            setTableReferences(body.table_references);
-            onReferencesChangeRef.current?.(result.asset_id, body.table_references);
+          if (Array.isArray(body.table_references)) {
+            if (body.table_references.length) {
+              setReferenceWarning(null);
+              setTableReferences(body.table_references);
+              onReferencesChangeRef.current?.(result.asset_id, result.upload_request_id, body.table_references, body.source_where_binding);
+            }
             if (body.status === "ready") {
               referencesReady = true;
               if (receiptTerminal) { clearTimeout(deadlineTimer); return; }
@@ -367,7 +388,10 @@ export function SqlBundleReviewPanel({
         if (controller.signal.aborted) return;
       }
       if (attempts < 20 && Date.now() < deadline) timer = setTimeout(refresh, 1500);
-      else setReferenceWarning("Background identity and semantic checks have not completed. The initial verified results are retained; no missing-semantics conclusion was made.");
+      else {
+        clearTimeout(deadlineTimer);
+        markUnavailable(delayed);
+      }
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(deadlineTimer); if (timer) clearTimeout(timer); };

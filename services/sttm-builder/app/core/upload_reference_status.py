@@ -26,6 +26,7 @@ class UploadLookupContext:
     deadline: float = field(default_factory=lambda: time.monotonic() + _LOOKUP_BUDGET_SECONDS)
     calls: int = 0
     catalog: dict[tuple[str, ...], str | None] = field(default_factory=dict)
+    columns: dict[tuple[str, ...], list[str]] = field(default_factory=dict)
     attempted: set[tuple[str, ...]] = field(default_factory=set)
 
     def next_pass(self):
@@ -59,8 +60,9 @@ class UploadLookupContext:
             logger.warning("Upload metadata check unavailable (%s)", reason)
             return None, reason
 
-    def describe(self, parts: tuple[str, ...], *, reserve_calls: int = 0) -> str | None:
-        if parts not in self.catalog:
+    def describe(self, parts: tuple[str, ...], *, reserve_calls: int = 0, require_columns: bool = False) -> str | None:
+        known_identity = parts in self.catalog and self.catalog[parts] is None
+        if parts not in self.catalog or (require_columns and known_identity and parts not in self.columns):
             # Leave capacity for the two independent semantic registries.
             if self.calls >= _MAX_LOOKUP_CALLS - 2:
                 return 'call_limit'
@@ -71,7 +73,13 @@ class UploadLookupContext:
             )
             # An empty DESCRIBE is not proof of absence (normally an object has
             # columns or raises an access/absence error).
-            self.catalog[parts] = reason if rows is None else None if rows else "lookup_failed"
+            if not known_identity:
+                self.catalog[parts] = reason if rows is None else None if rows else "lookup_failed"
+            if rows:
+                records = [row.as_dict() if hasattr(row, "as_dict") else row for row in rows]
+                names = [record.get("name") or record.get("NAME") for record in records if isinstance(record, dict)]
+                if names and all(names) and len(names) == len(rows):
+                    self.columns[parts] = names
         return self.catalog[parts]
 
 
@@ -124,7 +132,7 @@ def _failure_reason(exc: Exception) -> str:
 
 def inspect_upload_references(
     session: Any, settings: Any, references: list[dict[str, Any]], *,
-    lookup_context: UploadLookupContext | None = None,
+    lookup_context: UploadLookupContext | None = None, require_columns: bool = False,
 ) -> list[dict[str, Any]]:
     """Verify only requested identities, preserving UNKNOWN on incomplete checks.
 
@@ -146,6 +154,8 @@ def inspect_upload_references(
         parts = identifier_parts(str(item.get('resolved_fqn') or ''))
         if item.get('catalog_status') == 'available':
             context.catalog[parts] = None
+            if item.get('catalog_columns'):
+                context.columns[parts] = item['catalog_columns']
         if item.get('catalog_attempted'):
             context.attempted.add(parts)
         if item.get('semantic_status') in {'active','missing','stale'}:
@@ -154,7 +164,7 @@ def inspect_upload_references(
     # Preserve already verified identities even when later qualification expands
     # the candidate set past the reference cap.
     requested_list = sorted(requested, key=lambda parts: (
-        parts in context.catalog and context.catalog[parts] is None,
+        parts in context.catalog and context.catalog[parts] is None and (not require_columns or parts in context.columns),
         parts in context.attempted, parts in prior_semantics, parts,
     ))[:_MAX_UNIQUE_REFERENCES]
     selected = set(requested_list)
@@ -163,7 +173,7 @@ def inspect_upload_references(
     semantic_errors: dict[tuple[str, ...], str] = {}
     collect = context.collect
     for index, parts in enumerate(requested_list):
-        reason = context.describe(parts, reserve_calls=len(requested_list) - index - 1)
+        reason = context.describe(parts, reserve_calls=len(requested_list) - index - 1, require_columns=require_columns)
         if reason is None:
             visible.add(parts)
         else:
@@ -226,6 +236,8 @@ def inspect_upload_references(
             item["resolved_fqn"] = qualified_identifier(parts)
             if parts in visible:
                 item["catalog_status"] = "available"
+                if parts in context.columns and item.get("reference_role") == "source":
+                    item["catalog_columns"] = context.columns[parts]
                 item["resolution_status"] = "resolved"
                 item["resolution_confidence"] = 1.0
                 item.pop('resolution_error', None)

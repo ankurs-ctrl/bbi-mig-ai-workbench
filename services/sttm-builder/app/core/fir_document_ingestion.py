@@ -202,10 +202,13 @@ def enqueue_fir_document_event(
         event_id = 'upload_' + hashlib.sha256(json.dumps([project_id, asset_id,
             processing_generation, event_type], separators=(',', ':')).encode()).hexdigest()[:40]
         session.sql(f"""MERGE INTO {table} target USING (SELECT ? EVENT_ID) source
-            ON target.EVENT_ID=source.EVENT_ID WHEN NOT MATCHED THEN INSERT (
+            ON target.EVENT_ID=source.EVENT_ID
+            WHEN MATCHED AND ? AND NOT COALESCE(target.EVENT_PAYLOAD:priority::BOOLEAN, FALSE)
+            THEN UPDATE SET EVENT_PAYLOAD=OBJECT_INSERT(target.EVENT_PAYLOAD, 'priority', TRUE, TRUE)
+            WHEN NOT MATCHED THEN INSERT (
               EVENT_ID,EVENT_TYPE,PAGE,SURFACE,ENTITY_TYPE,ENTITY_IDS,EVENT_PAYLOAD,MILESTONE)
             VALUES(source.EVENT_ID,?,'upload','DOCUMENT','sql_asset',PARSE_JSON(?),PARSE_JSON(?),'document_resolved')""",
-            [event_id,event_type,json.dumps([asset_id]),json.dumps(payload)]).collect()
+            [event_id,priority,event_type,json.dumps([asset_id]),json.dumps(payload)]).collect()
     else:
         session.sql(
             f"""

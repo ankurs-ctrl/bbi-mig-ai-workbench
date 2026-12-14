@@ -72,6 +72,7 @@ import {
   resolveSelectedSourceTables,
   resolveSelectedTargetTable,
 } from "@/features/sttm/shared/sttm-selection-utils";
+import { selectedDerivedRelations } from "@/features/sttm/shared/derived-source-closure";
 import { hydrateDerivedColumns } from "@/features/sttm/shared/derived-source-columns";
 import {
   buildWorkbenchContextSnapshot,
@@ -87,6 +88,7 @@ import {
   computeAuthoredSqlSemanticKey,
 } from "@/features/sttm/mapping/authored-sql-key";
 import { normalizeCompilerContextHash, savedCompilerSemanticContext } from "@/features/sttm/mapping/mapping-sql-artifact";
+import { derivedDefinitionSql, derivedSqlAlias } from "@/features/sttm/mapping/mapping-utils";
 import { missingTargetMappings, savedMappingEvidence } from "@/features/sttm/shared/mapping-row-recovery";
 
 export {
@@ -209,6 +211,8 @@ function normalizeSnapshotRelationships(
       rightTableId,
       joinType,
       constraintName: String(item.constraint_name ?? item.constraintName ?? "") || undefined,
+      leftRelationOverride: String(item.left_relation_override ?? item.leftRelationOverride ?? "") || undefined,
+      rightRelationOverride: String(item.right_relation_override ?? item.rightRelationOverride ?? "") || undefined,
       source: String(item.source ?? "USER_DEFINED").toUpperCase() === "FOREIGN_KEY"
         ? "FOREIGN_KEY"
         : "USER_DEFINED",
@@ -222,6 +226,7 @@ function normalizeSnapshotRelationships(
 function normalizedRelationshipSignature(relationship: JoinConfig): string {
   if (relationship.sqlPredicate) return JSON.stringify([
     relationship.leftTableId, relationship.rightTableId, relationship.joinType ?? "INNER", relationship.sqlPredicate,
+    relationship.leftRelationOverride ?? null, relationship.rightRelationOverride ?? null,
   ]);
   const leftTable = String(relationship.leftTableId ?? "").trim().toUpperCase();
   const rightTable = String(relationship.rightTableId ?? "").trim().toUpperCase();
@@ -250,7 +255,10 @@ function normalizedRelationshipSignature(relationship: JoinConfig): string {
     ? renderedConditions
     : [...renderedConditions].sort()
   ).join("&");
-  return `${firstTable}|${secondTable}|${joinType}|${conditions}`;
+  const overrides = reverse
+    ? [relationship.rightRelationOverride, relationship.leftRelationOverride]
+    : [relationship.leftRelationOverride, relationship.rightRelationOverride];
+  return `${firstTable}|${secondTable}|${joinType}|${conditions}|${JSON.stringify(overrides)}`;
 }
 
 export function deduplicateRelationships(relationships: JoinConfig[]): JoinConfig[] {
@@ -345,6 +353,8 @@ function buildRelationshipPayload(joins: JoinConfig[]) {
         left_table: makeTableRef(join.leftTableId as string),
         right_table: makeTableRef(join.rightTableId as string),
         constraint_name: join.constraintName ?? null,
+        ...(join.leftRelationOverride ? { left_relation_override: join.leftRelationOverride } : {}),
+        ...(join.rightRelationOverride ? { right_relation_override: join.rightRelationOverride } : {}),
         join_type: join.joinType ?? "INNER",
         sql_predicate: join.sqlPredicate ?? null,
         source: join.source ?? "USER_DEFINED",
@@ -374,7 +384,7 @@ function buildRelationGraph(
   projectAttributes: ProjectAttributeRecord[] = [],
   queryModifiers: Record<string, string> = {},
 ): RelationGraphContext {
-  const selectedDerived = derivedSources.filter((source) => source.isSelected);
+  const selectedDerived = selectedDerivedRelations(derivedSources);
   const nodes: RelationGraphContext["nodes"] = [
     ...sourceTables.map((table) => ({
       relation_id: table.tableId.startsWith("sql-instance:") ? table.tableId : table.qualifiedName,
@@ -390,11 +400,12 @@ function buildRelationGraph(
     ...selectedDerived.map((source) => ({
       relation_id: source.id,
       kind: "DERIVED_SOURCE" as const,
-      alias: relationAliasFor(source.id, source.sourceName),
+      alias: derivedSqlAlias(source),
       derived_source_id: source.id,
+      ...(source.definitionSourceId ? { definition_relation_id: source.definitionSourceId } : {}),
       physical_view_name: source.physicalViewName ?? null,
-      sql_text: source.sqlText ?? null,
-      original_cte_name: source.id.startsWith('sql-cte:') ? String(source.queryScope?.name_sql ?? source.queryScope?.name ?? source.sourceName) : null,
+      sql_text: derivedDefinitionSql(source) || null,
+      original_cte_name: String(source.queryScope?.name_sql ?? source.queryScope?.name ?? source.sourceName),
       output_columns: source.outputColumns ?? source.previewColumns?.map((column) => ({
         name: column.name,
         data_type: column.dataType,
@@ -424,6 +435,8 @@ function buildRelationGraph(
       edge_id: join.id ?? `relation-edge-${index + 1}`,
       left_relation_id: join.leftTableId as string,
       right_relation_id: join.rightTableId as string,
+      ...(join.leftRelationOverride ? { left_relation_override: join.leftRelationOverride } : {}),
+      ...(join.rightRelationOverride ? { right_relation_override: join.rightRelationOverride } : {}),
       join_type: join.joinType ?? "INNER",
       provenance: join.source ?? "USER_DEFINED",
       validation_status: join.locked ? "validated" : "selected",
@@ -2155,6 +2168,7 @@ function mergeDerivedSourceLists(
 ): DerivedSource[] {
   const incomingById = new Map(incoming.map((source) => [source.id, source]));
   const existingIds = new Set(existing.map((source) => source.id));
+  const workspaceIds = new Set(selectedDerivedRelations(existing).map(source => source.id));
   // Selected derived sources belong to the open workspace snapshot: a catalog
   // refresh must not rewrite their SQL, columns, or order, otherwise simply
   // opening a mapping looks like an edit. Unselected entries take the newer
@@ -2162,11 +2176,13 @@ function mergeDerivedSourceLists(
   const merged = existing.map((current) => {
     const catalog = incomingById.get(current.id);
     if (!catalog) return current;
-    if (current.isSelected) {
+    if (workspaceIds.has(current.id)) {
       // A legacy snapshot may lack the derived SQL; only then borrow it.
-      return current.sqlText?.trim() || current.physicalViewName?.trim()
+      // The catalog still owns the project shown in the library.
+      const kept = current.sqlText?.trim() || current.physicalViewName?.trim() || current.definitionSourceId
         ? current
-        : { ...catalog, ...current, sqlText: catalog.sqlText, physicalViewName: current.physicalViewName || catalog.physicalViewName, isSelected: true };
+        : { ...catalog, ...current, sqlText: catalog.sqlText, physicalViewName: current.physicalViewName || catalog.physicalViewName };
+      return { ...kept, projectId: kept.projectId || catalog.projectId || null };
     }
     return { ...catalog, isSelected: current.isSelected ?? catalog.isSelected ?? false };
   });
@@ -5098,7 +5114,11 @@ export const sttmBuilderSlice = createSlice({
           ...action.payload,
           isSelected: wasSelected,
         };
-        if (wasSelected) {
+        state.derivedSources = hydrateDerivedColumns(state.derivedSources, state.sourceAttributeGroups ?? []);
+        if (wasSelected || state.derivedSources.some(source => source.isSelected && source.definitionSourceId === action.payload.id)) {
+          state.sqlValidatedSignature = null;
+          state.sourceValidation = null;
+          state.validationValuesSignature = null;
           state.agentThreadId = null;
           state.agentPhysicalThreadSegment = null;
           state.agentParentMessageId = null;
@@ -5129,6 +5149,7 @@ export const sttmBuilderSlice = createSlice({
     },
 
     removeDerivedSource: (state, action: PayloadAction<{ id: string }>) => {
+      if (state.derivedSources.some(source => source.isSelected && source.definitionSourceId === action.payload.id)) return;
       state.derivedSources = state.derivedSources.filter((s) => s.id !== action.payload.id);
       if (state.drivingTableId === action.payload.id) state.drivingTableId = null;
       state.compiledMappingReady = false;
@@ -5922,6 +5943,7 @@ export const sttmBuilderSlice = createSlice({
           sourceName: item.name,
           isSelected: item.isSelected ?? true,
           sqlText: item.sqlText ?? undefined,
+          definitionSourceId: item.definitionSourceId,
           definitionSql: item.definitionSql ?? undefined,
           queryScope: item.queryScope,
           parentDerivedSourceIds: item.parentDerivedSourceIds ?? [],
@@ -7237,7 +7259,7 @@ export const sttmBuilderSlice = createSlice({
           : null;
 
         const existingDerivedById = new Map(state.derivedSources.map((source) => [source.id, source]));
-        state.derivedSources = snapshotDerivedSources.map((item, index) => {
+        state.derivedSources = hydrateDerivedColumns(snapshotDerivedSources.map((item, index) => {
           const id = String(item.id ?? item.derived_source_id ?? `derived-${index}`);
           const existing = existingDerivedById.get(id);
           // The snapshot owns the mapping's derived SQL; the in-memory catalog
@@ -7251,6 +7273,7 @@ export const sttmBuilderSlice = createSlice({
             sourceName: String(item.name ?? item.source_name ?? '') || existing?.sourceName || id,
             isSelected: item.is_selected !== false,
             sqlText: snapshotSqlText || existing?.sqlText || '',
+            definitionSourceId: String(item.definition_source_id ?? graphNode?.definition_relation_id ?? '') || undefined,
             definitionSql: String(item.definition_sql ?? '') || undefined,
             queryScope: (item.query_scope ?? {}) as Record<string, unknown>,
             parentDerivedSourceIds: Array.isArray(item.parent_derived_source_ids)
@@ -7298,7 +7321,7 @@ export const sttmBuilderSlice = createSlice({
             filters: Array.isArray(item.filters) ? item.filters as RuleGroup[] : (existing?.filters ?? []),
             columns: Array.isArray(item.columns) ? item.columns as Column[] : (existing?.columns ?? []),
           } satisfies DerivedSource;
-        });
+        }), state.sourceAttributeGroups);
         const graphEdges = snapshotRelationGraph?.edges;
         if (Array.isArray(graphEdges)) {
           const relationLabels = new Map<string, string>();
@@ -7307,7 +7330,18 @@ export const sttmBuilderSlice = createSlice({
             // identity; DERIVED.<name> is display text only.
             relationLabels.set(source.id, source.id);
           }
-          state.relationships = normalizeSnapshotRelationships(graphEdges, relationLabels);
+          const savedRelationships = state.relationships;
+          state.relationships = normalizeSnapshotRelationships(graphEdges, relationLabels).map(edge => {
+            const matching = savedRelationships.filter(saved =>
+              saved.leftTableId === edge.leftTableId && saved.rightTableId === edge.rightTableId && saved.joinType === edge.joinType);
+            const original = savedRelationships.find(saved => saved.id === edge.id)
+              ?? (matching.length === 1 ? matching[0] : undefined);
+            return {
+              ...edge,
+              leftRelationOverride: edge.leftRelationOverride ?? original?.leftRelationOverride,
+              rightRelationOverride: edge.rightRelationOverride ?? original?.rightRelationOverride,
+            };
+          });
         }
 
         // The driving relation may be a derived source, which has no TableRef.

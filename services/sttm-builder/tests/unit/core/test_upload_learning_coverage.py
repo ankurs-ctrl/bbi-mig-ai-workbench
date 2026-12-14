@@ -451,3 +451,39 @@ def test_worker_rolls_back_on_its_own_thread_before_propagating_persistence_erro
     assert len({thread for _, thread in calls}) == 1
     assert calls[0][1] != loop_thread
     assert not tasks.tasks
+
+def test_offline_submission_reuses_failed_upload_job_and_reports_its_state(monkeypatch):
+    import asyncio
+    from unittest.mock import Mock
+    from fastapi import BackgroundTasks
+    from app.routers import upload
+    from app.schema.fir_patterns import FIRLearningJobResponse
+
+    job = FIRLearningJobResponse(learning_job_id='job', status='failed', readiness='failed',
+                                asset_id='asset', project_id='project', failed_work_item_count=1)
+    receipt = {'PROCESSING_ID': 'generation', 'RESULT_PAYLOAD': {'asset_id': 'asset', 'learning_job_id': 'job'}}
+    job_store = Mock()
+    job_store.get.return_value = receipt
+    monkeypatch.setattr(upload, 'SqlUploadJobs', Mock(return_value=job_store))
+    patterns = Mock()
+    patterns.get_job.return_value = job
+    monkeypatch.setattr(upload, 'TargetMappingPatternService', Mock(return_value=patterns))
+    session = Mock()
+    session.sql.return_value.collect.return_value = [{'SQL_ASSET_ID': 'asset'}]
+    references = Mock()
+    references.load_resolved.return_value = [{'raw_identifier': 'D.S.T'}]
+    monkeypatch.setattr(upload, 'FIRAssetTableResolver', Mock(return_value=references))
+    enqueue = Mock()
+    monkeypatch.setattr(upload, 'enqueue_fir_document_event', enqueue)
+    background = BackgroundTasks()
+    payload = asyncio.run(upload.trigger_learning(
+        background, SimpleNamespace(session=session), SimpleNamespace(session=session),
+        SimpleNamespace(fir_durable_jobs_v2=True, fir_target_mapping_patterns_v2=True),
+        asset_id='asset', project_id='project', approved_project_values='', upload_request_id='request',
+        session_lease=Mock(),
+    ))
+    assert payload['accepted'] is True and payload['status'] == 'failed'
+    assert payload['learning_job']['failed_work_item_count'] == 1
+    assert not background.tasks and not patterns.create_learning_job.called
+    assert enqueue.call_args.kwargs['processing_generation'] == 'generation'
+    assert enqueue.call_args.kwargs['event_type'] == 'document.sql_upload'

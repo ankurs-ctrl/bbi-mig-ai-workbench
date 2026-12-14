@@ -10,7 +10,7 @@ import {
   type SourceHierarchyDatabase,
 } from '@/features/sttm/shared/source-hierarchy-utils';
 import { sqlIdentifierParts } from '@/features/sttm/shared/sql-identifiers';
-import { relationAliasFor } from './relation-alias';
+import { derivedSqlAlias } from './mapping-utils';
 import { CloseRoundedIcon } from '@/utils/icons';
 import { formatSqlType, getDerivedDisplayColumns, derivedColumnReference, manualSourceScopeWarning } from './mapping-utils';
 
@@ -95,7 +95,7 @@ function buildDerivedHierarchy(derivedSources: DerivedSource[]): SourceHierarchy
         schemaId: 'derived',
         schemaName: 'cte',
         tables: selected.map((source) => {
-          const alias = relationAliasFor(source.id, source.sourceName);
+          const alias = derivedSqlAlias(source);
           return {
             tableId: source.id,
             tableName: source.sourceName || alias,

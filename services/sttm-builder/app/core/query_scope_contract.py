@@ -141,19 +141,23 @@ def query_scope_contract(query: exp.Expression, statement_id: str) -> dict[str, 
         expression = original_nodes[id(scope.expression)]
         cte = expression.parent if isinstance(expression.parent, exp.CTE) else None
         relations: list[dict[str, Any]] = []
+        from_clause = expression.args.get("from_")
+        owned_relations = ([from_clause.this] if from_clause is not None else []) + [
+            join.this for join in expression.args.get("joins") or []
+        ]
+        ast_relations = {binding_nodes[id(relation)].alias_or_name: relation for relation in owned_relations}
+        positions = {id(relation): ordinal for ordinal, relation in enumerate(owned_relations)}
+        relation_positions: dict[str, int] = {}
         for index, (binding_alias, (binding_node, source)) in enumerate(scope.selected_sources.items()):
             node = original_nodes[id(binding_node)]
             physical = original_nodes[id(source)] if isinstance(source, exp.Table) else None
             source_expression = original_nodes[id(source.expression)] if isinstance(source, Scope) else None
-            from_clause = expression.args.get("from_")
-            owned_relations = ([from_clause.this] if from_clause is not None else []) + [
-                join.this for join in expression.args.get("joins") or []
-            ]
-            source_node = next((relation for relation in owned_relations
-                                if binding_nodes[id(relation)].alias_or_name == binding_alias), node)
+            source_node = ast_relations.get(binding_alias, node)
             alias = source_node.alias_or_name
+            instance_id = f"{scope_id}/relation:{index}"
+            relation_positions[instance_id] = positions.get(id(source_node), len(positions))
             relations.append({
-                "relation_instance_id": f"{scope_id}/relation:{index}",
+                "relation_instance_id": instance_id,
                 "alias": alias,
                 "alias_quoted": bool((source_node.args.get("alias").this if source_node.args.get("alias") else node.this if isinstance(node, exp.Table) else exp.Identifier()).args.get("quoted")),
                 "alias_sql": _sql(source_node.args.get("alias").this) if source_node.args.get("alias") else _sql(node.this) if isinstance(node, exp.Table) else alias,
@@ -169,6 +173,7 @@ def query_scope_contract(query: exp.Expression, statement_id: str) -> dict[str, 
                     for part in physical.parts
                 ] if physical is not None else [],
             })
+        relations.sort(key=lambda relation: relation_positions[relation["relation_instance_id"]])
         aliases = {item["alias"] if item["alias_quoted"] else item["alias"].upper(): item["relation_instance_id"] for item in relations}
         def alias_key(identifier: exp.Expression | None) -> str | None:
             return binding_nodes[id(identifier)].name if identifier is not None else None

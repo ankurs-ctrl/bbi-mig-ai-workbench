@@ -34,6 +34,7 @@ import {
   parseSourceColumns,
 } from './mapping-utils';
 import { sqlIdentifierParts } from '@/features/sttm/shared/sql-identifiers';
+import { derivedSqlAlias } from './mapping-utils';
 import { relationAliasFor } from './relation-alias';
 import {
   sttmSidebarBodyTextSx,
@@ -147,7 +148,7 @@ function buildDerivedColumnGroups(derivedSources: DerivedSource[]): PreProcessCo
     .map((source) => {
       const normalize = (value: string | null | undefined) =>
         String(value ?? '').trim().replace(/\s+/g, '_');
-      const alias = relationAliasFor(source.id, source.sourceName);
+      const alias = derivedSqlAlias(source);
       return {
         table: alias,
         derivedSource: source,

@@ -1,3 +1,4 @@
+import { selectedDerivedRelations } from "../shared/derived-source-closure";
 import type {
   DerivedSource,
   JoinConfig,
@@ -66,9 +67,8 @@ function authoredSqlKey(input: AuthoredSqlKeyInput): string {
     .filter((table) => table.isSelected)
     .map((table) => upper(table.qualifiedName))
     .sort();
-  const derived = input.derivedSources
-    .filter((source) => source.isSelected)
-    .map((source) => [text(source.id), sqlText(source.sqlText)])
+  const derived = selectedDerivedRelations(input.derivedSources)
+    .map((source) => [text(source.id), sqlText(source.sqlText), ...(source.definitionSourceId ? [source.definitionSourceId] : [])])
     .sort(([left], [right]) => left.localeCompare(right));
   const relationships = input.relationships
     .filter((join) => !join.reviewRequired)
@@ -88,6 +88,9 @@ function authoredSqlKey(input: AuthoredSqlKeyInput): string {
         return rendered.some((item) => item.endsWith("|OR")) ? rendered : [...rendered].sort();
       })(),
       ...(join.sqlPredicate ? [join.sqlPredicate] : []),
+      ...(join.leftRelationOverride || join.rightRelationOverride
+        ? [[join.leftRelationOverride ?? null, join.rightRelationOverride ?? null]]
+        : []),
     ])
     .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
   const mappings = input.mappings

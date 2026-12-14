@@ -127,3 +127,24 @@ def test_semantic_change_streams_use_raw_metadata_registry_tables() -> None:
     assert "FROM PENDING;" in streams
     assert "USE SHOW STREAMS IN SCHEMA" in streams
     assert "DROP STREAM IF EXISTS __STTM_METADATA_NAMESPACE__.STM_FIR_INFERENCES" in streams
+
+def test_both_fir_workers_and_scheduled_batch_use_the_native_runner() -> None:
+    sql = _read("infra/snowflake/fir_system/procedures/sp-fir-run-agent-native.sql")
+    tasks = _read("infra/snowflake/fir_system/tasks/fir_tasks.sql")
+    app = _read("services/sttm-builder/app/core/target_mapping_patterns.py")
+    queue = _read("infra/snowflake/fir_system/procedures/sp-fir-process-learning-queue.sql")
+    deploy = _read("infra/snowflake/scripts/deploy-fir-system.sh")
+    assert "LANGUAGE SQL" in sql and "DATA_AGENT_RUN" in sql and "PACKAGES" not in sql
+    for runtime in (app, tasks, queue, deploy):
+        assert "SP_FIR_RUN_AGENT_NATIVE" in runtime
+        assert "SP_FIR_INVOKE_AGENT" not in runtime
+    assert '"LEARNING_JOB_ID": JOB_ID' in app and '"LEARNING_JOB_ID": JOB_ID' in queue
+    assert "TBL_AGENT_FIR_360" in sql and "TBL_FIR_CONTEXT_EVIDENCE" in sql
+    assert sql.index("UPDATE __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_ADMISSION") < sql.index("V_COUNT_REQUESTS, :V_COUNT_TOKENS, :V_ACTIVE")
+    assert sql.index("COMMIT;") < sql.index("SELECT TRY_PARSE_JSON(SNOWFLAKE.CORTEX.DATA_AGENT_RUN")
+    assert "OBSERVABILITY_RUN_ID" in sql and "V_RESPONSE:WARNINGS" in sql
+    assert "TOOL:STATUS::VARCHAR" in sql
+    assert "PAYLOAD:STATUS::VARCHAR" in sql
+    assert "RETURNED_VALUE:STATUS::VARCHAR" in sql
+    assert "'REJECTED', 'DENIED'" in sql
+    assert sql.index("IF (ARRAY_SIZE(V_FAILED_TOOLS) > 0)") < sql.index("V_STATUS := 'SUCCESS'")

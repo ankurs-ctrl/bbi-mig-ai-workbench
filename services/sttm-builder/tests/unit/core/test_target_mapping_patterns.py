@@ -366,3 +366,78 @@ def test_published_pattern_status_survives_deterministic_enrichment():
     service._session = SimpleNamespace(sql=execute)
     service._process_work_item("semantic_enrichment", {"pattern_id": "pattern"})
     assert '"validation_status": "published"' in statements[-1]
+
+def test_dead_letter_job_reports_stage_failure_without_claiming_overall_readiness():
+    native = "SQL compilation error: Snowflake database is not installed for this account. Anaconda shared repository validation requires SFDB. private details"
+    stages = ['document_parse', 'semantic_enrichment', 'pattern_conflict_analysis', 'agent_semantic_enrichment',
+              'recommendation_generation', 'search_index_promotion']
+    items = [dict(WORK_ITEM_TYPE=stage, STATUS=status, ERROR={'message': native} if status == 'dead_letter' else None)
+             for stage, status in zip(stages, ['completed', 'completed', 'completed', 'dead_letter', 'pending', 'pending'])]
+    class Row(dict):
+        def as_dict(self):
+            return self
+    result_sets = iter([[Row(LEARNING_JOB_ID='job', STATUS='failed', DISCOVERED_PATTERN_COUNT=1,
+                            COMPLETED_PATTERN_COUNT=1, FAILED_PATTERN_COUNT=0)], [Row(item) for item in items]])
+    service = _service()
+    service._session = SimpleNamespace(sql=lambda *args: SimpleNamespace(collect=lambda: next(result_sets)))
+    job = service.get_job('job')
+    assert job.status == job.readiness == 'failed'
+    assert job.pattern_progress == 1 and job.progress == 0.5
+    assert job.failed_pattern_count == 0 and job.failed_work_item_count == 1
+    assert job.failures[0].code == 'fir_agent_package_unavailable'
+    assert job.failures[0].stage == 'agent_semantic_enrichment'
+    assert job.failures[0].retryable is False
+    assert 'private details' not in job.model_dump_json()
+
+def test_search_readiness_requires_the_persisted_recommendation_id_in_the_index():
+    service = _service()
+    service._settings = SimpleNamespace(qualify_metadata_object_name=lambda name: name)
+    seen = []
+    def execute(sql, params=None):
+        seen.append((sql, params))
+        if 'SEARCH_PREVIEW' in sql:
+            assert params is None and 'KNOWLEDGE_ID' in sql and 'project' in sql
+            return SimpleNamespace(collect=lambda **_: [{'RESULT': {'results': hits}}])
+        assert params[:3] == ['asset', 'project', 'firrun_current']
+        assert 'r.AGENT_PAYLOAD:fir_run_id::VARCHAR' in sql
+        assert 'r.CREATED_AT BETWEEN invocation.STARTED_AT AND invocation.COMPLETED_AT' in sql
+        return SimpleNamespace(collect=lambda **_: [{'KNOWLEDGE_ID': 'recommendation', 'SEARCH_TEXT': 'scope text'}])
+    service._session = SimpleNamespace(sql=execute)
+    hits = [{'KNOWLEDGE_ID': 'other'}]
+    assert service._learning_output_status('asset', 'project', [], run_id=None) == (None, 'unverified')
+    assert service._learning_output_status('asset', 'project', [], run_id='firrun_current') == (1, 'pending')
+    hits.append({'KNOWLEDGE_ID': 'recommendation'})
+    assert service._learning_output_status('asset', 'project', [], run_id='firrun_current') == (1, 'verified')
+    assert len(seen) == 4
+
+def test_scoped_agent_enrichment_uses_native_runner_and_preserves_receipt():
+    from unittest.mock import Mock
+
+    class Row(dict):
+        def as_dict(self):
+            return self
+
+    service = _service()
+    service._settings = SimpleNamespace(
+        fir_agent_processing_enabled=True,
+        fir_agent_max_patterns_per_batch=10,
+        fir_agent_daily_request_limit=50,
+        fir_agent_daily_token_limit=20_000_000,
+        fir_agent_max_concurrency=2,
+        snowflake_target_mapping_patterns_table='PATTERNS',
+        snowflake_fir_learning_work_items_table='ITEMS',
+        qualify_table_name=lambda name: name,
+        qualify_metadata_object_name=lambda name: f'DB.SCHEMA.{name}',
+    )
+    session = Mock()
+    session.sql.return_value.collect.return_value = [Row(PATTERN_COUNT=1, ESCALATION_COUNT=1)]
+    session.call.return_value = {'status': 'success', 'agent_invoked': True, 'errors': [], 'observability_run_id': 'firrun_1'}
+    service._session = session
+    result = service._process_work_item('agent_semantic_enrichment',
+                                        {'learning_job_id': 'job', 'asset_id': 'asset', 'pattern_count': 1})
+    name, payload = session.call.call_args.args
+    assert name == 'DB.SCHEMA.SP_FIR_RUN_AGENT_NATIVE'
+    assert payload['learning_job_id'] == 'job'
+    assert payload['processing_options']['priority_asset_id'] == 'asset'
+    assert result['observability_run_id'] == 'firrun_1'
+    assert result['persisted_agent_outcomes_verified'] is False

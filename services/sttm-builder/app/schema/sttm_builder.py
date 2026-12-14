@@ -129,6 +129,8 @@ class RelationshipContextItem(BaseModel):
     sql_predicate: str | None = None
     left_table: TableRef = Field(description="Source/left side table in the relationship.")
     right_table: TableRef = Field(description="Referenced/right side table in the relationship.")
+    left_relation_override: str | None = None
+    right_relation_override: str | None = None
     constraint_name: str | None = Field(
         default=None,
         description="Optional Snowflake foreign-key constraint name.",
@@ -162,6 +164,7 @@ class RelationNode(BaseModel):
     alias: str
     table: TableRef | None = None
     derived_source_id: str | None = None
+    definition_relation_id: str | None = None
     physical_view_name: str | None = None
     sql_text: str | None = None
     original_cte_name: str | None = None
@@ -182,6 +185,8 @@ class RelationEdge(BaseModel):
     edge_id: str
     left_relation_id: str
     right_relation_id: str
+    left_relation_override: str | None = None
+    right_relation_override: str | None = None
     join_type: str = "INNER"
     conditions: list[RelationshipConditionItem] = Field(default_factory=list)
     additional_predicate: str | None = None

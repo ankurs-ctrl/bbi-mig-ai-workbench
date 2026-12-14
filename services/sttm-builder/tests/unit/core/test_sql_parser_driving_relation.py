@@ -118,3 +118,21 @@ def test_union_uses_first_branch_for_driving_relation() -> None:
 
     assert parsed.driving_relation == "DB.S.A"
     assert parsed.driving_physical_table == "DB.S.A"
+
+def test_inline_notes_driver_and_scoped_lineage_follow_from_before_join():
+    parsed = parse_sql_document('''SELECT Core.Legacy_Id__c, Core.Title__c
+        FROM (SELECT n.ID AS Legacy_Id__c, n.TITLE AS Title__c FROM D.S.NOTES n) Core
+        LEFT JOIN D.S.LINK link ON link.ID = Core.Legacy_Id__c''')
+    assert parsed.driving_relation == 'Core'
+    assert parsed.driving_physical_table == 'D.S.NOTES'
+    assert [row.physical_source_columns for row in parsed.column_mappings] == [['D.S.NOTES.ID'], ['D.S.NOTES.TITLE']]
+    assert all(not row.unresolved_references for row in parsed.column_mappings)
+
+
+def test_alias_dependencies_inside_window_expressions_keep_known_lineage():
+    parsed = parse_sql_document('''SELECT a.ID AS LEGACY_ID, a.REVISION AS VERSION_NO,
+       CONCAT(LEGACY_ID, ROW_NUMBER() OVER (PARTITION BY LEGACY_ID ORDER BY VERSION_NO)) AS LEGACY_KEY
+       FROM D.S.AGREEMENTS a''')
+    mapping = next(row for row in parsed.column_mappings if row.target_alias == 'LEGACY_KEY')
+    assert set(mapping.physical_source_columns) == {'D.S.AGREEMENTS.ID', 'D.S.AGREEMENTS.REVISION'}
+    assert 'ROW_NUMBER()' in mapping.transformation

@@ -1,3 +1,4 @@
+import { selectedDerivedRelations } from '../shared/derived-source-closure';
 import { hasMappingDefinition, storedRuleExpression } from '../shared/row-validation-state';
 import type { ColumnGroup, DerivedSource, MappingMode, MappingState } from '@/features/sttm/types/sttm.types';
 import type { RelationGraphContext, RelationshipContextItem, SemanticContextItem, TableRef } from '@/types/api-contract';
@@ -21,11 +22,20 @@ export function derivedOutputSqlName(source: DerivedSource, name: string): strin
   const output = matches.length === 1 ? matches[0] : undefined;
   const alias = String(output?.sql ?? '').match(/\bAS\s+("(?:""|[^"])*"|[A-Za-z_][A-Za-z0-9_$]*)\s*$/i)?.[1];
   const direct = output?.direct_column as Record<string, unknown> | undefined;
-  return alias ?? (direct?.name === name ? String(direct.name_sql || name) : name);
+  const contractName = source.outputColumns?.find(column => column.name === name)?.sql_name;
+  return alias ?? (direct?.name === name ? String(direct.name_sql || name) : String(contractName ?? name));
 }
 
 export function derivedColumnReference(source: DerivedSource, name: string): string {
-  return `${relationAliasFor(source.id, source.sourceName)}.${derivedOutputSqlName(source, name)}`;
+  return `${derivedSqlAlias(source)}.${derivedOutputSqlName(source, name)}`;
+}
+
+export function derivedSqlAlias(source: Pick<DerivedSource, "id" | "sourceName">): string {
+  return relationAliasFor(source.id, source.sourceName);
+}
+
+export function derivedDefinitionSql(source: Pick<DerivedSource, "id" | "sqlText">): string {
+  return (source.sqlText ?? "").trim().replace(/;\s*$/, "");
 }
 
 /** Resolve only a unique owned CTE identity; never modify literals or nested queries. */
@@ -97,7 +107,7 @@ export function buildCompilerRelationGraph(params: {
   queryModifiers?: Record<string, string>;
 }): RelationGraphContext {
   const { sourceTables, sourceColumnsByTable = {}, derivedSources, relationships, mappings } = params;
-  const selectedDerived = derivedSources.filter((source) => source.isSelected);
+  const selectedDerived = selectedDerivedRelations(derivedSources);
   const nodes: RelationGraphContext['nodes'] = [
     ...sourceTables.map((table) => {
       const relationId = table.relation_id ?? qualifiedTableName(table);
@@ -118,6 +128,7 @@ export function buildCompilerRelationGraph(params: {
       kind: 'DERIVED_SOURCE' as const,
       alias: relationAliasFor(source.id, source.sourceName),
       derived_source_id: source.id,
+      ...(source.definitionSourceId ? { definition_relation_id: source.definitionSourceId } : {}),
       physical_view_name: source.physicalViewName ?? null,
       sql_text: source.sqlText ?? null,
       definition_sql: source.definitionSql ?? null,
@@ -149,6 +160,8 @@ export function buildCompilerRelationGraph(params: {
       edge_id: join.id ?? `relation-edge-${index + 1}`,
       left_relation_id: String(join.leftTableId),
       right_relation_id: String(join.rightTableId),
+      ...(join.leftRelationOverride ? { left_relation_override: join.leftRelationOverride } : {}),
+      ...(join.rightRelationOverride ? { right_relation_override: join.rightRelationOverride } : {}),
       join_type: join.joinType ?? 'INNER',
       provenance: join.source ?? 'USER_DEFINED',
       validation_status: join.locked ? 'validated' : 'selected',
@@ -1029,9 +1042,14 @@ export function buildCteDraft(params: CteDraftParams): CteDraftResult | null {
   const pending = [...graph.edges];
   const joins: string[] = [];
   const issues: string[] = [];
-  const render = (node: typeof driver) => node.sql_text?.trim()
-    ? `${node.alias} AS ${node.alias}`
-    : node.table ? `${qualifiedTableName(node.table)} AS ${node.alias}` : null;
+  const definitionFor = (node: typeof driver) => node.definition_relation_id
+    ? graph.nodes.find(candidate => candidate.relation_id === node.definition_relation_id) : node;
+  const render = (node: typeof driver) => {
+    const definition = definitionFor(node);
+    if (definition?.sql_text?.trim()) return `${definition.alias} AS ${node.alias}`;
+    if (definition?.physical_view_name) return `${definition.physical_view_name} AS ${node.alias}`;
+    return node.table ? `${qualifiedTableName(node.table)} AS ${node.alias}` : null;
+  };
   while (pending.length) {
     const index = pending.findIndex(edge => connected.has(edge.left_relation_id) !== connected.has(edge.right_relation_id));
     if (index < 0) { issues.push('The prepared joins need graph review.'); break; }
@@ -1112,9 +1130,12 @@ export function buildCteDraft(params: CteDraftParams): CteDraftResult | null {
   }
   if (issues.length) return blocked(issues);
   if (!selections.length) return blocked([mappedCount ? 'No mapped projections can be shown safely.' : 'Map a target column to see SQL here.']);
-  const definitions = graph.nodes.filter(node => connected.has(node.relation_id) && node.sql_text?.trim())
+  const includedDefinitions = new Set(graph.nodes.filter(node => connected.has(node.relation_id))
+    .map(node => definitionFor(node)?.relation_id));
+  const definitions = graph.nodes.filter(node => includedDefinitions.has(node.relation_id) && node.sql_text?.trim())
     .map(node => `${node.alias} AS (\n${node.sql_text!.trim().replace(/;\s*$/, '')}\n)`);
-  if (graph.nodes.some(node => connected.has(node.relation_id) && (node.parent_relation_ids ?? []).length)) {
+  if (graph.nodes.some(node => includedDefinitions.has(node.relation_id) && (node.parent_relation_ids ?? []).length
+    && !(node.relation_id.startsWith('sql-cte:') && /^WITH\b/i.test(node.sql_text?.trim() ?? '')))) {
     return blocked(['This CTE has external derived dependencies. Compile to resolve their scoped definitions.']);
   }
   if (!definitions.length || !render(driver)) return blocked(['The CTE driver needs its SQL definition.']);

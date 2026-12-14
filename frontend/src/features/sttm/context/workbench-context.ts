@@ -1,4 +1,4 @@
-import { semanticGrainForTable } from '../mapping/mapping-utils';
+import { derivedDefinitionSql, derivedSqlAlias, semanticGrainForTable } from '../mapping/mapping-utils';
 import { rowMappingStatus } from '../shared/row-validation-state';
 import { sqlTableReference } from '@/features/sttm/shared/sql-identifiers';
 import type {
@@ -20,7 +20,7 @@ import type {
 } from "@/features/sttm/types/sttm.types";
 import { relationAliasFor } from "@/features/sttm/mapping/relation-alias";
 import { MAPPING_SQL_VALIDATION_KIND } from "@/features/sttm/shared/mapping-validation";
-import { selectedDerivedClosure } from "@/features/sttm/shared/derived-source-closure";
+import { selectedDerivedClosure, selectedDerivedRelations } from "@/features/sttm/shared/derived-source-closure";
 import { joinConnectorPayload } from "@/features/sttm/source-target/join-predicate";
 
 export type WorkbenchCheckpoint =
@@ -171,6 +171,8 @@ function relationshipItems(relationships: JoinConfig[] = []): RelationshipContex
       left_table: leftTable,
       right_table: rightTable,
       join_type: relationship.joinType,
+      ...(relationship.leftRelationOverride ? { left_relation_override: relationship.leftRelationOverride } : {}),
+      ...(relationship.rightRelationOverride ? { right_relation_override: relationship.rightRelationOverride } : {}),
       sql_predicate: relationship.sqlPredicate ?? null,
       constraint_name: relationship.constraintName,
       source: relationship.source,
@@ -215,10 +217,11 @@ function relationGraph(
     ...derivedSources.map((source) => ({
       relation_id: source.id,
       kind: "DERIVED_SOURCE" as const,
-      alias: relationAliasFor(source.id, source.sourceName),
+      alias: derivedSqlAlias(source),
       derived_source_id: source.id,
+      ...(source.definitionSourceId ? { definition_relation_id: source.definitionSourceId } : {}),
       physical_view_name: source.physicalViewName ?? null,
-      sql_text: source.sqlText ?? null,
+      sql_text: derivedDefinitionSql(source) || null,
       definition_sql: source.definitionSql ?? null,
       query_scope: source.queryScope ?? null,
       original_cte_name: source.id.startsWith('sql-cte:') ? String(source.queryScope?.name_sql ?? source.queryScope?.name ?? source.sourceName) : null,
@@ -244,6 +247,8 @@ function relationGraph(
         edge_id: relationship.id ?? `relation-edge-${index + 1}`,
         left_relation_id: leftId,
         right_relation_id: rightId,
+        ...(relationship.leftRelationOverride ? { left_relation_override: relationship.leftRelationOverride } : {}),
+        ...(relationship.rightRelationOverride ? { right_relation_override: relationship.rightRelationOverride } : {}),
         join_type: relationship.joinType ?? "INNER",
         provenance: relationship.source ?? "USER_DEFINED",
         validation_status: relationship.locked ? "validated" : "selected",
@@ -287,7 +292,7 @@ export function buildWorkbenchContextSnapshot(
         `${right.database}.${right.schema}.${right.table}`,
       ),
     );
-  const selectedDerived = (input.derivedSources ?? []).filter((source) => source.isSelected);
+  const selectedDerived = selectedDerivedRelations(input.derivedSources ?? []);
   const persistedDerived = selectedDerivedClosure(input.derivedSources ?? []);
   const relationships = relationshipItems(input.relationships);
   const unifiedRelationGraph = relationGraph(
@@ -337,6 +342,7 @@ export function buildWorkbenchContextSnapshot(
       id: source.id,
       name: source.sourceName,
       is_selected: Boolean(source.isSelected),
+      ...(source.definitionSourceId ? { definition_source_id: source.definitionSourceId } : {}),
       driving_table_id: source.drivingTableId ?? null,
       sql_text: source.sqlText ?? null,
       definition_sql: source.definitionSql ?? null,

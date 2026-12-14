@@ -142,6 +142,7 @@ class WorkspaceDerivedSourceRef(BaseModel):
     id: str
     name: str | None = None
     is_selected: bool = True
+    definition_source_id: str | None = None
     sql_hash: str | None = None
     sql_text: str | None = None
     table_ids: list[str] = Field(default_factory=list)

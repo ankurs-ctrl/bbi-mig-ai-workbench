@@ -24,6 +24,7 @@ export function selectedDerivedClosure(sources: DerivedSource[]): DerivedSource[
 export function workspaceDerivedSources(sources: DerivedSource[]) {
   return selectedDerivedClosure(sources).map(source => ({
     id: source.id, name: source.sourceName, is_selected: Boolean(source.isSelected),
+    ...(source.definitionSourceId ? { definition_source_id: source.definitionSourceId } : {}),
     sql_text: source.sqlText, table_ids: source.tableIds ?? [],
     base_source_tables: source.baseSourceTables ?? [],
     parent_derived_source_ids: source.parentDerivedSourceIds ?? source.derivedSourceIds ?? [],
@@ -34,4 +35,10 @@ export function workspaceDerivedSources(sources: DerivedSource[]) {
     grain: source.grain, keys: source.keys ?? [],
     selected_columns_by_table: source.selectedColumnsByTable ?? {}, filters: source.filters ?? [],
   }));
+}
+/** Include shared definitions in compiler graphs without selecting them as outer joins. */
+export function selectedDerivedRelations(sources: DerivedSource[]): DerivedSource[] {
+  const selected = sources.filter(source => source.isSelected);
+  const requiredIds = new Set(selected.flatMap(source => source.definitionSourceId ? [source.definitionSourceId] : []));
+  return sources.filter(source => source.isSelected || requiredIds.has(source.id));
 }

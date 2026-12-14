@@ -15,17 +15,21 @@ async function probe(mode){
   if(mode==='server')return {ok:false,status:500};
   return {ok:true,status:200,json:async()=>({status:'ready',table_references:[{catalog_status:'available'}]})};
  };
- const m=new Module(file,module);m._compile(ts.transpileModule(`module.exports = c => {const {projectId,result,AbortController,AbortSignal,Date,setTimeout,clearTimeout,fetch,resolveApiBaseUrl,API_ROUTES,setReferenceWarning,setTableReferences,onReferencesChangeRef,onUploadStatusChangeRef}=c; return (${effect})();};`,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,file);
+ const m=new Module(file,module);m._compile(ts.transpileModule(`module.exports = c => {const {projectId,result,AbortController,AbortSignal,Date,setTimeout,clearTimeout,fetch,resolveApiBaseUrl,API_ROUTES,setReferenceWarning,setTableReferences,onReferencesChangeRef,onUploadStatusChangeRef,onReferenceChecksUnavailableRef}=c; return (${effect})();};`,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,file);
  const cleanup=m.exports({projectId:'501',result:{asset_id:'asset',upload_request_id:'request'},AbortController,
   AbortSignal:{any:AbortSignal.any.bind(AbortSignal),timeout},Date:{now:()=>now},setTimeout:later,clearTimeout:key=>timers.delete(key),fetch,
-  resolveApiBaseUrl:()=>'',API_ROUTES:{upload:{sqlReferences:()=>'/references'}},setReferenceWarning:x=>warnings.push(x),setTableReferences:x=>results.push(x),onReferencesChangeRef:{current:()=>{}},onUploadStatusChangeRef:{current:x=>receipts.push(x)}});
+  resolveApiBaseUrl:()=>'',API_ROUTES:{upload:{sqlReferences:()=>'/references'}},setReferenceWarning:x=>warnings.push(x),setTableReferences:x=>results.push(x),onReferencesChangeRef:{current:()=>{}},onUploadStatusChangeRef:{current:x=>receipts.push(x)},onReferenceChecksUnavailableRef:{current:()=>{}}});
  const settle=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};await settle();
  if(mode==='unmount'){cleanup();await settle();assert.equal(results.length,1);return;}
  for(let i=0;i<100&&timers.size;i++){
   const [key,timer]=[...timers].sort((a,b)=>a[1].time-b[1].time)[0];timers.delete(key);now=timer.time;timer.fn();await settle();
   if(now>=60000)break;
  }
- if(['references-hang','server'].includes(mode))assert.ok(warnings.some(x=>x&&/timed out|not completed/.test(x)),mode);
+ if(['references-hang','server'].includes(mode)){
+  assert.ok(refs>1,'Transient failures must be retried');
+  assert.equal(warnings.filter(Boolean).length,1);
+  assert.match(warnings.find(Boolean),/taking longer.*saved upload/);
+ }
  if(mode==='status-hang')assert.ok(refs>0,'A stalled status call cannot suppress exact reference reads');
  if(mode==='auth')assert.equal(refs,0);
  if(mode==='receipt-completes'){assert.equal(refs,1);assert.equal(receipts.at(-1).extracted_pattern_count,49);assert.equal(status,3);}

@@ -156,9 +156,13 @@ class ProjectService:
         return value
 
     @staticmethod
-    def _json_literal(value: Any) -> str:
+    def _json_payload(value: Any) -> str:
         normalized = ProjectService._normalize_json_value(value)
-        payload = json.dumps(normalized, default=str, allow_nan=False).replace("$$", "$ $")
+        return json.dumps(normalized, default=str, allow_nan=False)
+
+    @staticmethod
+    def _json_literal(value: Any) -> str:
+        payload = ProjectService._json_payload(value).replace("$$", "$ $")
         return f"$${payload}$$"
 
     @staticmethod
@@ -383,14 +387,14 @@ class ProjectService:
         self._table_columns(table_name)
         return self._table_column_type_cache.get(table_name, {}).get(column.upper(), "")
 
-    def _quote_text_for_column(self, table_name: str, column: str, value: Any) -> str:
-        """Fit legacy display text without truncating authoritative JSON state."""
+    def _fit_text_for_column(self, table_name: str, column: str, value: Any) -> str:
+        """Fit legacy display text while retaining the complete value in JSON."""
         text = str(value or "")
-        column_type = self._column_type(table_name, column)
-        size_match = re.search(r"(?:VAR)?CHAR\s*\(\s*(\d+)\s*\)", column_type)
-        if size_match:
-            text = text[: int(size_match.group(1))]
-        return self._quote_literal(text)
+        size_match = re.search(r"(?:VAR)?CHAR\s*\(\s*(\d+)\s*\)", self._column_type(table_name, column))
+        return text[: int(size_match.group(1))] if size_match else text
+
+    def _quote_text_for_column(self, table_name: str, column: str, value: Any) -> str:
+        return self._quote_literal(self._fit_text_for_column(table_name, column, value))
 
     def _actor_column_values(self, table_name: str, user_id: str | None) -> dict[str, str]:
         """Persist string identities without breaking older numeric metadata schemas."""
@@ -3588,24 +3592,22 @@ class ProjectService:
             attribute_name = item.get("attribute_name")
             from app.core.mapping_contracts import mapping_transformation_text
             transformation_logic = mapping_transformation_text(item)
-            self._insert_existing_columns(
+            self._insert_existing_columns_bound(
                 self._attributes_table,
                 {
-                    "STTM_ID": self._quote_literal(sttm_id),
-                    "ATTRIBUTE_NAME": self._quote_literal(str(item.get("target_column") or "")),
+                    "STTM_ID": ("?", [sttm_id]),
+                    "ATTRIBUTE_NAME": ("?", [str(item.get("target_column") or "")]),
                     "ATTRIBUTE_TYPE": self._quote_literal("TRANSFORMED" if transformation_logic else "RAW"),
                     # Legacy environments may define SOURCE_COLUMN as a short
                     # VARCHAR. The complete list remains authoritative in
                     # CONDITION.source_columns below.
-                    "SOURCE_COLUMN": self._quote_text_for_column(
-                        self._attributes_table,
-                        "SOURCE_COLUMN",
-                        source_column_text,
-                    ),
-                    "DATA_TYPE": self._quote_literal(str(item.get("target_type") or item.get("target_data_type") or "")),
-                    "TRANSFORMATION_LOGIC": self._quote_literal(str(transformation_logic)),
-                    "DESCRIPTION": self._quote_literal(item.get("description") or ""),
-                    "CONDITION": "PARSE_JSON(" + self._quote_literal(json.dumps(self._normalize_json_value({
+                    "SOURCE_COLUMN": ("?", [self._fit_text_for_column(
+                        self._attributes_table, "SOURCE_COLUMN", source_column_text,
+                    )]),
+                    "DATA_TYPE": ("?", [str(item.get("target_type") or item.get("target_data_type") or "")]),
+                    "TRANSFORMATION_LOGIC": ("?", [str(transformation_logic)]),
+                    "DESCRIPTION": ("?", [str(item.get("description") or "")]),
+                    "CONDITION": ("PARSE_JSON(?)", [json.dumps(self._normalize_json_value({
                         "mapping_row_id": str(item.get("id") or item.get("mapping_row_id") or uuid.uuid4()),
                         "project_id": project_id,
                         "session_id": session_id or "",
@@ -3633,10 +3635,10 @@ class ProjectService:
                         "semantic_bundle_hash": semantic_bundle_hash or "",
                         "fir_context_key": item.get("fir_context_key") or "",
                         **self._draft_row_metadata(item),
-                    }), default=str, allow_nan=False).replace("\\", "\\\\")) + ")",
-                    "CALCULATION": "PARSE_JSON(" + self._json_literal(item.get("calculation") or {}) + ")",
-                    "MEASURE": "PARSE_JSON(" + self._json_literal(item.get("measure") or {}) + ")",
-                    "AGGREGATION": "PARSE_JSON(" + self._json_literal(item.get("aggregation") or {}) + ")",
+                    }), default=str, allow_nan=False)]),
+                    "CALCULATION": ("PARSE_JSON(?)", [self._json_payload(item.get("calculation") or {})]),
+                    "MEASURE": ("PARSE_JSON(?)", [self._json_payload(item.get("measure") or {})]),
+                    "AGGREGATION": ("PARSE_JSON(?)", [self._json_payload(item.get("aggregation") or {})]),
                     "IS_DRAFT": "TRUE",
                     **self._actor_column_values(self._attributes_table, user_id),
                 },
@@ -4290,6 +4292,7 @@ class ProjectService:
                     asset_id=asset_id,
                     project_id=project_id,
                     patterns=patterns,
+                    sttm_id=sttm_id,
                 )
             return count
         except Exception as exc:  # FIR learning must never block user saves.

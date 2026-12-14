@@ -49,6 +49,8 @@ export type RelationshipContextItem = {
   sql_predicate?: string | null;
   left_table: TableRef;
   right_table: TableRef;
+  left_relation_override?: string | null;
+  right_relation_override?: string | null;
   constraint_name?: string | null;
   join_type?: "INNER" | "LEFT" | "RIGHT" | "FULL" | string;
   source?: "FOREIGN_KEY" | "USER_DEFINED" | string | null;
@@ -82,6 +84,7 @@ export type RelationNode = {
   alias: string;
   table?: TableRef | null;
   derived_source_id?: string | null;
+  definition_relation_id?: string;
   physical_view_name?: string | null;
   sql_text?: string | null;
   original_cte_name?: string | null;
@@ -100,6 +103,8 @@ export type RelationEdge = {
   edge_id: string;
   left_relation_id: string;
   right_relation_id: string;
+  left_relation_override?: string | null;
+  right_relation_override?: string | null;
   join_type?: string;
   conditions?: RelationshipContextItem["conditions"];
   additional_predicate?: string | null;

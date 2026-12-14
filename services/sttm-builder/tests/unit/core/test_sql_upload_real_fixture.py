@@ -249,9 +249,11 @@ def test_resolved_project_value_keeps_its_literal_quotes():
     result = run_frontend(dict(asset_id='project-value', parsed_summary=parsed))
     row = result['state']['mappings'][0]
     assert row['mappingMode'] == 'attribute'
-    assert row['constantValue'] == "'Current Client'"
+    assert row['constantValue'].upper() == '$FIRM'
+    assert parsed['variable_bindings'][0]['resolved_value'] == "'Current Client'"
     assert row['attributeName'].upper() == 'FIRM'
-    assert result['expressions']['FIRM'] == "'''Current Client'''"
+    assert result['expressions']['FIRM'].upper() == '$FIRM'
+    assert "Current Client" in parsed['preview_sql']
 
 
 @pytest.mark.parametrize('catalog_status,resolution_status', [
@@ -494,3 +496,73 @@ def test_reserved_text_literals_remain_exact_expressions_through_upload(literal,
     item=tree.expressions[0].this
     assert isinstance(item,exp.Literal) and item.is_string and item.this==value
     assert compiled.ready and not compiled.unresolved_placeholders
+
+def test_repeated_cte_references_keep_their_aliases_and_single_definition():
+    sql = '''WITH UserMaster AS (SELECT ID, NAME FROM D.S.USERS)
+SELECT mu.NAME AS OWNER_NAME, "createUser".NAME AS CREATOR_NAME
+FROM D.S.CALLS calls
+LEFT JOIN UserMaster mu ON calls.OWNER_ID = mu.ID
+LEFT JOIN UserMaster "createUser" ON calls.CREATOR_ID = "createUser".ID
+   AND ("createUser".NAME <> 'Old' OR "createUser".NAME IS NULL)'''
+    parsed = parse_sql_document(sql).to_dict()
+    result = run_frontend(dict(asset_id='calls', parsed_summary=parsed, import_preview={'sql': sql}))
+    sources = result['snapshot']['derived_sources']
+    definition, = [source for source in sources if not source['is_selected']]
+    occurrences = [source for source in sources if source['is_selected']]
+    assert len(occurrences) == 2
+    assert len({source['id'] for source in occurrences}) == 2
+    assert {source['definition_source_id'] for source in occurrences} == {definition['id']}
+    assert result['workspace']['sql'] == sql
+    compiled = compile_frontend_rows(result)
+    assert compiled.ready
+    tree = parse_one(compiled.preview_sql, read='snowflake')
+    cte, = tree.args['with_'].expressions
+    joins = tree.args['joins']
+    assert all(join.side == 'LEFT' and join.this.name == cte.alias for join in joins)
+    assert [join.this.alias for join in joins] == ['mu', 'createUser']
+    assert [item.this.table for item in tree.expressions] == ['mu', 'createUser']
+    assert joins[1].args['on'].find(exp.Or) is not None
+    snapshot = result['snapshot']
+    snapshot.update(target_table={'database': 'D', 'schema': 'S', 'table': 'CALL_TARGET'},
+                    raw_mapping_sql=sql, mapping_sql=sql, mapping_preview_sql=sql)
+    from types import SimpleNamespace
+    service = MappingSqlService(session=SimpleNamespace(sql=lambda _: SimpleNamespace(collect=lambda: [])), analyst_client=None)
+    assert service.validate_publication(snapshot, project_attributes=[], project_id='test')['preview_sql']
+
+
+def test_upload_where_alias_uses_confirmed_input_precedence_and_preserves_authored_sql():
+    from app.core.sql_parser import bind_upload_where
+
+    sql = '''SELECT COALESCE(hh.CRM, account.CRM) AS "Household__c", ct.CRM AS "Contact__c"
+FROM D.S.SOURCE src LEFT JOIN D.S.CONTACT ct ON src.ID = ct.ID
+LEFT JOIN D.S.HH hh ON src.ID = hh.ID LEFT JOIN D.S.ACR account ON ct.ID = account.ID
+WHERE "Household__c" IS NOT NULL OR "Contact__c" IS NOT NULL'''
+    parsed = parse_sql_document(sql).to_dict()
+    references = [dict(raw_identifier=table, resolved_fqn=table, resolution_status='resolved',
+                       reference_role='source', catalog_status='available', catalog_columns=['ID', 'CRM'])
+                  for table in parsed['source_tables']]
+    pending = bind_upload_where(parsed, references[:-1])
+    assert {item['reason'] for item in pending['source_clause_diagnostics']} == {'input_columns_unavailable'}
+    bound = bind_upload_where(parsed, references)
+    assert 'COALESCE(HH.CRM, ACCOUNT.CRM)' in bound['bound_where_sql']
+    assert '(CT.CRM)' in bound['bound_where_sql']
+    result = run_frontend(dict(asset_id='aliases', parsed_summary={**parsed, **bound},
+                               import_preview={'sql': sql, 'table_references': references}))
+    assert result['workspace']['sql'] == sql
+    assert 'Household__c' not in result['workspace']['filterSql']
+    assert 'COALESCE(' in result['workspace']['filterSql']
+    from types import SimpleNamespace
+    def execute(statement, params=None):
+        if statement.startswith('DESCRIBE TABLE'):
+            return SimpleNamespace(collect=lambda **_: [{'name': name} for name in ['ID', 'CRM']])
+        assert statement.startswith('EXPLAIN USING TEXT ')
+        return SimpleNamespace(collect=lambda: [])
+    snapshot = result['snapshot']
+    snapshot.update(target_table={'database': 'D', 'schema': 'S', 'table': 'CONTACT_TARGET'},
+                    raw_mapping_sql=sql, mapping_sql=sql, mapping_preview_sql=sql)
+    service = MappingSqlService(session=SimpleNamespace(sql=execute), analyst_client=None)
+    assert service.validate_publication(snapshot, project_attributes=[], project_id='test')['preview_sql']
+    references[0]['catalog_columns'].append('Household__c')
+    assert 'SRC."Household__c"' in bind_upload_where(parsed, references)['bound_where_sql']
+    references[1]['catalog_columns'].append('Household__c')
+    assert bind_upload_where(parsed, references)['source_clause_diagnostics'][0]['reason'] == 'ambiguous_input_column'

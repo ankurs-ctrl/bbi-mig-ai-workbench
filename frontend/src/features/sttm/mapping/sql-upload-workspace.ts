@@ -60,6 +60,11 @@ export function buildSqlUploadWorkspace(
   options?: { approvedProjectValueNames?: string[]; existingDerivedSources?: DerivedSource[] },
 ): ParsedSqlWorkspaceApplyPayload {
   const parsed = uploaded.parsed_summary;
+  const clauseDiagnostics = parsed?.source_clause_diagnostics ?? [];
+  if (clauseDiagnostics.length) {
+    const identifiers = [...new Set(clauseDiagnostics.map(item => item.identifier))].join(", ");
+    throw new Error(`Review WHERE: ${identifiers}. Verify source columns or use the original expression in View SQL.`);
+  }
   const scope = String(uploaded.asset_id ?? "").slice(0, 12) || "upload";
   const sqlVariables = Object.fromEntries(
     Object.entries(parsed?.variables ?? {}).map(([name, value]) => [
@@ -111,13 +116,29 @@ export function buildSqlUploadWorkspace(
   const outerScopes = (parsed?.query_scopes ?? []).filter((item) => !item.parent_scope_id);
   if (outerScopes.length > 1) throw new Error("Select one query before applying SQL to the builder; multiple query scopes cannot be merged safely.");
   if (outerScopes.some((item) => item.query_kind !== "select")) throw new Error("Set-operation SQL is retained in SQL mode; its branches cannot be flattened into one mapping graph.");
-  for (const queryScope of outerScopes) {
-    const relations = (queryScope.relations ?? []) as Array<Record<string, unknown>>;
-    const identities = relations.map((item) => String(item.source_scope_id ?? normalizeIdentifier(item.relation_name)));
-    // Repeated CTE occurrences still need independent derived-source instances.
-    if (relations.some((item, index) => item.source_scope_id && identities.indexOf(identities[index]) !== index))
-      throw new Error("Repeated derived sources require separate relation-instance controls. SQL is unchanged; no partial graph was applied.");
+  const outerRelations = (outerScopes[0]?.relations ?? []) as Array<Record<string, unknown>>;
+  const cteOccurrences = new Map<string, number>();
+  for (const relation of outerRelations) {
+    if (!relation.source_scope_id) continue;
+    const key = String(relation.source_scope_id);
+    cteOccurrences.set(key, (cteOccurrences.get(key) ?? 0) + 1);
   }
+  const authoredAlias = (relation: Record<string, unknown>) => String(relation.alias_sql ?? (relation.alias_quoted
+    ? `"${String(relation.alias).replaceAll('"', '""')}"` : relation.alias));
+  const derivedInstances = outerRelations.flatMap(relation => {
+    const key = String(relation.source_scope_id ?? "");
+    const definitionSourceId = cteIdByScope.get(key);
+    if (!definitionSourceId) return [];
+    const alias = authoredAlias(relation);
+    const existing = (options?.existingDerivedSources ?? []).find(source =>
+      source.definitionSourceId === definitionSourceId && sqlIdentifierKey(relationAliasFor(source.id, source.sourceName)) === sqlIdentifierKey(alias));
+    if (!existing && (cteOccurrences.get(key) ?? 0) < 2) return [];
+    const id = existing?.id ?? `sql-cte-instance:${encodeURIComponent(definitionSourceId)}:${encodeURIComponent(alias)}`;
+    return [{
+      id, name: String(relation.alias ?? alias), definitionSourceId, isSelected: true,
+      parentDerivedSourceIds: [definitionSourceId], instanceId: String(relation.relation_instance_id),
+    }];
+  });
   const outerCteScopes = new Set(outerScopes.flatMap((item) => (item.relations as Array<Record<string, unknown>> ?? [])
     .map((relation) => String(relation.source_scope_id ?? ""))));
   if (ctes.length && !outerScopes.length) {
@@ -138,11 +159,16 @@ export function buildSqlUploadWorkspace(
   const hasCatalogEvidence = uploaded.import_preview?.table_references !== undefined;
   // Apply retains identities, not execution authorization. An exact FQN does
   // not need a successful metadata lookup; unavailable catalog checks stay warnings.
+  const accessDenied = (reference: Record<string, unknown>) =>
+    ((reference.metadata_warnings ?? []) as Array<{scope?: string; reason?: string}>).some(warning =>
+      warning.scope === "catalog" && warning.reason === "permission_denied");
   const isResolvedReference = (reference: Record<string, unknown>) =>
-    reference.resolution_status === "resolved"
-    && sqlIdentifierParts(reference.resolved_fqn).length === 3;
+    sqlIdentifierParts(reference.resolved_fqn).length === 3 && !accessDenied(reference)
+    && (reference.resolution_status === "resolved" || (reference.resolution_status === "lookup_failed"
+      && (normalizeIdentifier(reference.raw_identifier) === normalizeIdentifier(reference.resolved_fqn)
+        || reference.resolution_method === "use_context")));
   const rejectedIdentifiers = new Set(references
-    .filter((reference) => !isResolvedReference(reference) && reference.resolution_status !== "lookup_failed")
+    .filter((reference) => !isResolvedReference(reference) && (accessDenied(reference) || reference.resolution_status !== "lookup_failed"))
     .flatMap((reference) => [reference.raw_identifier, reference.resolved_fqn])
     .filter(Boolean).map(normalizeIdentifier));
   const resolvedByIdentifier = new Map<string, string>();
@@ -182,7 +208,7 @@ export function buildSqlUploadWorkspace(
     if (relation.source_scope_id) {
       const id = cteIdByScope.get(String(relation.source_scope_id));
       if (!id) throw new Error(`The SQL relation scope ${relation.source_scope_id} is unavailable. The original SQL is preserved; no partial graph was applied.`);
-      return id;
+      return derivedInstances.find(instance => instance.instanceId === String(relation.relation_instance_id))?.id ?? id;
     }
     return sourceInstances.find(instance => instance.parserInstanceId === String(relation.relation_instance_id))?.relationId
       ?? resolvePhysical(relation.relation_name);
@@ -243,7 +269,10 @@ export function buildSqlUploadWorkspace(
   if (hasCatalogEvidence && unresolvedIdentities.length) {
     // The workspace has an unresolved-name list, but no unresolved relation
     // nodes that could safely carry these edges. Do not create a partial graph.
-    throw new Error(`Resolve these SQL source identities before continuing: ${unresolvedIdentities.join(", ")}. Catalog verification is unavailable or qualification is incomplete; the original SQL is preserved and no partial graph was applied.`);
+    const denied = references.filter(reference => accessDenied(reference) && reference.reference_role === "source")
+      .map(reference => String(reference.raw_identifier ?? reference.resolved_fqn));
+    if (denied.length) throw new Error(`Snowflake could not verify access to these sources: ${denied.join(", ")}. Check the current role and table names.`);
+    throw new Error(`Resolve these SQL source identities before continuing: ${unresolvedIdentities.join(", ")}. Check for ambiguous or unqualified table names in View SQL.`);
   }
 
   // Outer-query relations and SQL alias -> workspace alias rewrites.
@@ -262,7 +291,7 @@ export function buildSqlUploadWorkspace(
     qualifierRewrites.set(sqlIdentifierKey(sqlAlias), workspaceAliasFor(relationId));
     if (!outerRelationIds.includes(relationId)) outerRelationIds.push(relationId);
   }
-  const drivingTableId = resolveRelation(parsed?.driving_relation)
+  const drivingTableId = (outerRelations[0] ? resolveScopedRelation(outerRelations[0]) : resolveRelation(parsed?.driving_relation))
     ?? outerRelationIds[0]
     ?? sourceTableFqns[0]
     ?? null;
@@ -273,17 +302,13 @@ export function buildSqlUploadWorkspace(
     ? workspaceAliasFor(outerRelationIds[0])
     : null;
   const selectedCteIds = new Set(outerRelationIds.filter((id) => id.startsWith("sql-cte:")));
-  for (const scopeId of outerCteScopes) {
-    const id = cteIdByScope.get(scopeId);
-    if (id) selectedCteIds.add(id);
-  }
 
   const variableBindings = new Map((parsed?.variable_bindings ?? [])
     .map((binding) => [binding.name.toUpperCase(), binding]));
   const inlineVariables = (sql: string) => sql.replace(
     /'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\r\n]*|\/\*[\s\S]*?\*\/|\$\$[\s\S]*?\$\$|\$([A-Za-z_][A-Za-z0-9_]*)/g,
     (match, name: string | undefined) => {
-      if (!name) return match;
+      if (!name || approvedProjectValueKeys?.has(name.toUpperCase())) return match;
       const binding = variableBindings.get(name.toUpperCase());
       if (!binding || binding.resolved_value == null) return match;
       const value = String(binding.resolved_value);
@@ -369,7 +394,7 @@ export function buildSqlUploadWorkspace(
       mappingMode: literalNeedsExpression ? "source" : isProjectAttribute ? "attribute" : isConstant ? "constant" : "source",
       constantValue:
         literalNeedsExpression ? null : isProjectAttribute
-          ? resolvedVariableValue
+          ? rawConstantValue
           : isConstant
             ? resolvedVariableValue ?? uploadedConstantValue(rawConstantValue)
             : null,
@@ -442,6 +467,7 @@ export function buildSqlUploadWorkspace(
 
   const prettyCteSql = new Map((uploaded.import_preview?.cte_summary ?? [])
     .map((item) => [String(item.name ?? "").toUpperCase(), String(item.sql_text ?? "")]));
+  const declaredTarget = parsed?.target_table ?? parsed?.target_tables?.[0] ?? "";
   const resolvedTarget = references.find((item) =>
     String(item.reference_role ?? "") === "target"
     && String(item.resolution_status ?? "") === "resolved"
@@ -455,13 +481,16 @@ export function buildSqlUploadWorkspace(
       .filter(([key, value]) => ['having', 'qualify', 'distinct', 'limit', 'offset'].includes(key) && value)
       .map(([key, value]) => [key, toWorkspaceSql(value)])),
     unresolvedSourceTables,
+    unresolvedSourceIdentities: unresolvedIdentities,
+    // An unqualified parser hint is not a selected destination. It cannot be
+    // stored as a TableRef, and would make the upload's SQL key stale on reopen.
     targetTableFqn: resolvedTarget
       ? String(resolvedTarget.resolved_fqn)
-      : parsed?.target_table ?? parsed?.target_tables?.[0] ?? null,
+      : sqlIdentifierParts(declaredTarget).length === 3 ? String(declaredTarget) : null,
     drivingTableId,
     relationships,
     mappings,
-    derivedSources: retainedCtes.map((item) => {
+    derivedSources: [...retainedCtes.map((item) => {
       const existing = matchedSource(item);
       const name = existing?.sourceName ?? String(item.name ?? "derived_source");
       const id = canonicalCteId(item);
@@ -553,8 +582,8 @@ export function buildSqlUploadWorkspace(
           ? item.derived_source_reasons.map(String)
           : [],
       };
-    }),
-    filterSql: parsed?.outer_where_sql ? toWorkspaceSql(parsed.outer_where_sql) : "",
+    }), ...derivedInstances.map(({instanceId: _instanceId, ...instance}) => instance)],
+    filterSql: toWorkspaceSql(parsed?.bound_where_sql ?? parsed?.outer_where_sql),
     groupBySql: parsed?.outer_group_by_sql ? toWorkspaceSql(parsed.outer_group_by_sql) : "",
     orderBySql: parsed?.outer_order_by_sql ? toWorkspaceSql(parsed.outer_order_by_sql) : "",
     sql: uploaded.import_preview?.sql ?? parsed?.preview_sql ?? "",

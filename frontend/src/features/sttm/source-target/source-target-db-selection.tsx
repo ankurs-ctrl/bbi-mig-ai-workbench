@@ -754,7 +754,7 @@ export default function DataSelectionPanel() {
                   onClick={(event) => {
                     event.stopPropagation();
                     event.preventDefault();
-                    setDuplicatingDerivedSource(source);
+                    setDuplicatingDerivedSource(derivedSources.find(item => item.id === source.definitionSourceId) ?? source);
                   }}
                   onDragStart={(event) => { event.stopPropagation(); event.preventDefault(); }}
                   sx={{ flexShrink: 0, width: 28, height: 28, color: "#64748b" }}
@@ -773,10 +773,11 @@ export default function DataSelectionPanel() {
                   onClick={(event) => {
                     event.stopPropagation();
                     event.preventDefault();
-                    if (source.projectId && source.projectId !== activeProjectId) {
-                      setDuplicatingDerivedSource(source);
+                    const definition = derivedSources.find(item => item.id === source.definitionSourceId) ?? source;
+                    if (definition.projectId && definition.projectId !== activeProjectId) {
+                      setDuplicatingDerivedSource(definition);
                     } else {
-                      setEditingDerivedSource(source);
+                      setEditingDerivedSource(definition);
                     }
                   }}
                   onDragStart={(event) => {

@@ -22,8 +22,13 @@ def test_task_updates_preserve_identity_and_refuse_unknown_properties():
     count = 0
     for statement, _ in split_statements(io.StringIO(path.read_text(encoding="utf-8")), remove_comments=True):
         if "CREATE OR REPLACE TASK" not in statement:
+            assert statement.lstrip().startswith("ALTER TASK"), statement
             continue
         updates = task_update_statements(statement, exists=True)
+        if ".TSK_FIR_PROCESS_BATCH " in updates[-1]:
+            assert "EXECUTE IMMEDIATE $$" in updates[-1]
+            assert "RAISE fir_agent_failed;" in updates[-1]
+            assert updates[-1].rstrip(";").endswith("END;\n$$")
         assert all(sql.startswith("ALTER TASK") for sql in updates)
         assert "MODIFY AS" in updates[-1]
         assert task_update_statements(statement, exists=False)[0].startswith("CREATE TASK")

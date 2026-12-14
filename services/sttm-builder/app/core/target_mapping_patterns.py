@@ -17,6 +17,7 @@ from app.core.config import Settings
 from app.core.mapping_contracts import column_identity, optional_identifier, published_expression, relationship_signature
 from app.core.performance import increment, observe
 from app.schema.fir_patterns import (
+    FIRLearningFailure,
     FIRLearningJobResponse,
     TargetMappingPatternCandidate,
     TargetMappingPatternV2,
@@ -109,6 +110,31 @@ def compact_candidate_for_agent(candidate: dict[str, Any]) -> dict[str, Any]:
 
 class _FIRWorkDeferred(RuntimeError):
     """Work remains queued because a feature or daily budget gate is closed."""
+
+
+class _FIRAgentPackageUnavailable(RuntimeError):
+    """The agent procedure cannot validate the account's package repository."""
+
+
+def _agent_package_unavailable(value: Any) -> bool:
+    detail = str(value).lower()
+    return "fir_agent_package_unavailable" in detail or (
+        "anaconda" in detail and ("sfdb" in detail or "snowflake database is not installed" in detail)
+    )
+
+
+def _public_work_failure(stage: str, error: dict[str, Any]) -> FIRLearningFailure:
+    if stage == "agent_semantic_enrichment" and _agent_package_unavailable(error):
+        return FIRLearningFailure(
+            stage=stage, code="fir_agent_package_unavailable", retryable=False,
+            message="Snowflake could not validate the Anaconda package repository for the FIR agent.",
+            action="Ask a Snowflake administrator to verify access for the FIR execution role, then retry this job.",
+        )
+    return FIRLearningFailure(
+        stage=stage, code="fir_work_item_failed", retryable=False,
+        message="A required FIR step stopped before completion.",
+        action="Ask a Workbench administrator to inspect this job and retry it after resolving the cause.",
+    )
 
 
 def _stable_hash(value: Any) -> str:
@@ -988,6 +1014,7 @@ class TargetMappingPatternService:
         project_id: str,
         patterns: list[TargetMappingPatternV2],
         processing_generation: str | None = None,
+        sttm_id: str | None = None,
     ) -> FIRLearningJobResponse:
         patterns = self._persisted_job_patterns(patterns)
         # A re-upload of identical evidence must resume the same durable job,
@@ -1048,7 +1075,7 @@ class TargetMappingPatternService:
             (
                 "agent_semantic_enrichment",
                 asset_id,
-                {"asset_id": asset_id, "pattern_count": len(patterns)},
+                {"asset_id": asset_id, "pattern_count": len(patterns), **({"sttm_id": sttm_id} if sttm_id else {})},
             ),
             (
                 "pattern_conflict_analysis",
@@ -1112,7 +1139,7 @@ class TargetMappingPatternService:
             discovered_pattern_count=len(patterns),
             completed_pattern_count=0,
             stage="semantic_enrichment",
-            progress=0.0 if patterns else 1.0,
+            progress=0.0,
         )
 
     def process_learning_job(
@@ -1206,7 +1233,7 @@ class TargetMappingPatternService:
                     LEASE_OWNER = {self._quote(worker)},
                     LEASE_EXPIRES_AT = DATEADD(
                         second,
-                        {int(self._settings.fir_agent_request_timeout_seconds) + 30},
+                        {max(960, int(self._settings.fir_agent_request_timeout_seconds) + 30)},
                         CURRENT_TIMESTAMP()
                     ),
                     ATTEMPT_COUNT = ATTEMPT_COUNT + 1,
@@ -1239,6 +1266,8 @@ class TargetMappingPatternService:
             ):
                 continue
             try:
+                if item_type == "agent_semantic_enrichment":
+                    payload = {**payload, "learning_job_id": job_id}
                 result = self._process_work_item(item_type, payload)
                 completed = self._session.sql(
                     f"""
@@ -1279,12 +1308,15 @@ class TargetMappingPatternService:
                 ).collect()
                 break
             except Exception as exc:
-                retry = self._is_transient_failure(exc) and (
+                package_blocked = item_type == "agent_semantic_enrichment" and (
+                    isinstance(exc, _FIRAgentPackageUnavailable) or _agent_package_unavailable(exc)
+                )
+                retry = not package_blocked and self._is_transient_failure(exc) and (
                     (attempts + 1) < int(self._settings.fir_agent_retry_limit)
                 )
                 error_payload = {
                     "message": str(exc),
-                    "category": "transient" if retry else "permanent",
+                    "category": "fir_agent_package_unavailable" if package_blocked else "transient" if retry else "permanent",
                     "work_item_type": item_type,
                     "attempt_count": attempts + 1,
                     "action": (
@@ -1465,31 +1497,27 @@ class TargetMappingPatternService:
             if not self._settings.fir_agent_processing_enabled:
                 raise _FIRWorkDeferred("FIR agent processing is disabled.")
             asset_id = str(payload.get("asset_id") or "")
-            escalation_rows = self._session.sql(
-                f"""
-                SELECT COUNT_IF(
-                    COALESCE(CONTRADICTION_COUNT, 0) > 0
-                    OR LOWER(COALESCE(
-                        PATTERN_PAYLOAD:mapping_recipe:mode::STRING, ''
-                    )) = 'complex'
-                    OR COALESCE(ARRAY_SIZE(
-                        PATTERN_PAYLOAD:relationship_dependencies
-                    ), 0) > 0
-                    OR COALESCE(ARRAY_SIZE(
-                        PATTERN_PAYLOAD:derived_dependencies
-                    ), 0) > 0
+            job_id = payload.get("learning_job_id")
+            expected = int(payload.get("pattern_count") or 0)
+            escalation_rows = self._session.sql(f"""
+                SELECT COUNT(DISTINCT p.PATTERN_ID) AS PATTERN_COUNT, COUNT_IF(
+                    COALESCE(p.CONTRADICTION_COUNT, 0) > 0
+                    OR LOWER(COALESCE(p.PATTERN_PAYLOAD:mapping_recipe:mode::STRING, '')) = 'complex'
+                    OR COALESCE(ARRAY_SIZE(p.PATTERN_PAYLOAD:relationship_dependencies), 0) > 0
+                    OR COALESCE(ARRAY_SIZE(p.PATTERN_PAYLOAD:derived_dependencies), 0) > 0
                 ) AS ESCALATION_COUNT
-                FROM {self._patterns_table}
-                WHERE STATUS = 'active'
-                  AND PATTERN_PAYLOAD:provenance:asset_id::STRING = {self._quote(asset_id)}
-                """
-            ).collect()
+                FROM {self._patterns_table} p
+                JOIN {self._items_table} i ON i.PAYLOAD:pattern_id::STRING = p.PATTERN_ID
+                WHERE i.LEARNING_JOB_ID = ? AND i.WORK_ITEM_TYPE = 'semantic_enrichment'
+                  AND i.STATUS = 'completed' AND p.STATUS = 'active'
+            """, params=[job_id]).collect()
             if not escalation_rows:
                 raise RuntimeError("FIR escalation requirements could not be verified.")
-            escalation_count = int(
-                escalation_rows[0].as_dict().get("ESCALATION_COUNT") or 0
-            )
-            if escalation_count == 0:
+            evidence = escalation_rows[0].as_dict()
+            if int(evidence.get("PATTERN_COUNT") or 0) != expected:
+                raise RuntimeError("Canonical pattern inventory is incomplete; enrichment cannot be skipped.")
+            escalation_count = int(evidence.get("ESCALATION_COUNT") or 0)
+            if expected and not escalation_count:
                 return {
                     "asset_id": asset_id,
                     "status": "routine_enrichment_complete",
@@ -1497,12 +1525,13 @@ class TargetMappingPatternService:
                     "reason": "No ambiguous, complex, derived, relational, or contradictory pattern requires escalation.",
                 }
             procedure = self._settings.qualify_metadata_object_name(
-                "SP_FIR_INVOKE_AGENT"
+                "SP_FIR_RUN_AGENT_NATIVE"
             )
             response = self._session.call(
                 procedure,
                 {
                     "task_type": "document_learning",
+                    "learning_job_id": job_id,
                     "batch_size": self._settings.fir_agent_max_patterns_per_batch,
                     "daily_request_limit": self._settings.fir_agent_daily_request_limit,
                     "daily_token_limit": self._settings.fir_agent_daily_token_limit,
@@ -1525,7 +1554,11 @@ class TargetMappingPatternService:
                     response = json.loads(response)
                 except json.JSONDecodeError:
                     response = {"status": "unknown", "response": response}
-            status = str((response or {}).get("status") or "").lower()
+            if not isinstance(response, dict):
+                response = {}
+            if _agent_package_unavailable(response.get("errors")):
+                raise _FIRAgentPackageUnavailable("Snowflake package repository validation failed.")
+            status = str(response.get("status") or "").lower()
             if status in {
                 "budget_exhausted",
                 "budget_ledger_unavailable",
@@ -1535,6 +1568,8 @@ class TargetMappingPatternService:
                     f"FIR agent work deferred: {status.replace('_', ' ')}."
                 )
             if status != "success" or not response.get("agent_invoked") or response.get("errors"):
+                if self._is_transient_failure(RuntimeError(str(response.get("errors") or ""))):
+                    raise TimeoutError("The native FIR agent encountered a transient dependency failure.")
                 raise RuntimeError(
                     f"FIR agent enrichment failed with status {status or 'unknown'}."
                 )
@@ -1542,6 +1577,7 @@ class TargetMappingPatternService:
                 "asset_id": payload.get("asset_id"),
                 "status": "agent_response_received",
                 "persisted_agent_outcomes_verified": False,
+                "observability_run_id": response.get("observability_run_id"),
                 "agent_result": response,
             }
 
@@ -1646,7 +1682,7 @@ class TargetMappingPatternService:
             raise ValueError(f"FIR learning job {job_id} disappeared during refresh")
         return refreshed
 
-    def get_job(self, job_id: str) -> FIRLearningJobResponse | None:
+    def get_job(self, job_id: str, *, verify_outputs: bool = False) -> FIRLearningJobResponse | None:
         rows = self._session.sql(
             f"""
             SELECT LEARNING_JOB_ID, ASSET_ID, PROJECT_ID, STATUS, STAGE,
@@ -1665,7 +1701,7 @@ class TargetMappingPatternService:
         failed = int(data.get("FAILED_PATTERN_COUNT") or 0)
         progress_rows = self._session.sql(
             f"""
-            SELECT WORK_ITEM_TYPE, STATUS, PAYLOAD, ATTEMPT_COUNT
+            SELECT WORK_ITEM_TYPE, STATUS, PAYLOAD, ATTEMPT_COUNT, ERROR, RESULT
             FROM {self._items_table}
             WHERE LEARNING_JOB_ID = {self._quote(job_id)}
             ORDER BY CREATED_AT
@@ -1674,6 +1710,17 @@ class TargetMappingPatternService:
         by_status: dict[str, int] = {}
         by_type: dict[str, dict[str, int]] = {}
         target_progress: list[dict[str, Any]] = []
+        failures: dict[tuple[str, str], FIRLearningFailure] = {}
+        agent_result: dict[str, Any] = {}
+
+        def object_value(value: Any) -> dict[str, Any]:
+            if isinstance(value, str):
+                try:
+                    value = json.loads(value)
+                except json.JSONDecodeError:
+                    return {}
+            return value if isinstance(value, dict) else {}
+
         for progress_row in progress_rows:
             item = progress_row.as_dict()
             item_type = str(item.get("WORK_ITEM_TYPE") or "unknown")
@@ -1681,14 +1728,14 @@ class TargetMappingPatternService:
             by_status[item_status] = by_status.get(item_status, 0) + 1
             type_counts = by_type.setdefault(item_type, {})
             type_counts[item_status] = type_counts.get(item_status, 0) + 1
+            if item_status == "dead_letter":
+                failure = _public_work_failure(item_type, object_value(item.get("ERROR")))
+                failures[(failure.stage, failure.code)] = failure
+            if item_type == "agent_semantic_enrichment" and item_status == "completed":
+                agent_result = object_value(item.get("RESULT"))
             if item_type != "semantic_enrichment":
                 continue
-            payload = item.get("PAYLOAD")
-            if isinstance(payload, str):
-                try:
-                    payload = json.loads(payload)
-                except json.JSONDecodeError:
-                    payload = {}
+            payload = object_value(item.get("PAYLOAD"))
             pattern_id = str((payload or {}).get("pattern_id") or "")
             target_progress.append(
                 {
@@ -1719,20 +1766,112 @@ class TargetMappingPatternService:
                     identity = identities.get(item["pattern_id"], {})
                     item["target_table"] = identity.get("TARGET_TABLE")
                     item["target_column"] = identity.get("TARGET_COLUMN")
+        status = str(data.get("STATUS") or "unknown")
+        dead_letters = by_status.get("dead_letter", 0)
+        readiness = "failed" if status == "failed" or dead_letters else "paused" if status == "paused" else "processing"
+        recommendations = None
+        visibility = "pending"
+        if status == "completed" and not dead_letters:
+            if agent_result.get("status") == "routine_enrichment_complete":
+                readiness, recommendations, visibility = "ready", 0, "not_applicable"
+            else:
+                if verify_outputs:
+                    recommendations, visibility = self._learning_output_status(
+                        data.get("ASSET_ID"), data.get("PROJECT_ID"), target_progress,
+                        run_id=agent_result.get("observability_run_id"),
+                    )
+                readiness = "ready" if visibility == "verified" else "verification_pending"
+
+        completed_stages = 0
+        for stage, expected in (("document_parse", 1), ("semantic_enrichment", discovered),
+                                ("pattern_conflict_analysis", 1), ("agent_semantic_enrichment", 1)):
+            counts = by_type.get(stage, {})
+            if counts.get("completed", 0) == expected and sum(counts.values()) == expected:
+                completed_stages += 1
+        completed_stages += int(recommendations is not None)
+        completed_stages += int(visibility in {"verified", "not_applicable"})
+        if status == "failed" and not failures:
+            failure = _public_work_failure(str(data.get("STAGE") or "learning"), {})
+            failures[(failure.stage, failure.code)] = failure
         return FIRLearningJobResponse(
             learning_job_id=str(data.get("LEARNING_JOB_ID")),
-            status=str(data.get("STATUS") or "unknown"),
+            status="failed" if dead_letters else status,
             asset_id=data.get("ASSET_ID"),
             project_id=data.get("PROJECT_ID"),
             discovered_pattern_count=discovered,
             completed_pattern_count=completed,
             failed_pattern_count=failed,
             stage=data.get("STAGE"),
-            progress=(completed + failed) / max(discovered, 1),
+            progress=completed_stages / 6,
+            pattern_progress=completed / discovered if discovered else 0.0,
+            failed_work_item_count=dead_letters,
+            readiness=readiness,
+            recommendations_generated=recommendations,
+            search_visibility=visibility,
+            failures=list(failures.values()),
+            warnings=[failure.message for failure in failures.values()],
             work_items_by_status=by_status,
             work_items_by_type=by_type,
             target_column_progress=target_progress,
         )
+
+    def _learning_output_status(self, asset_id: str | None, project_id: str | None,
+                                target_progress: list[dict[str, Any]], *, run_id: str | None) -> tuple[int | None, str]:
+        """Check only recommendations created by this completed invocation."""
+        if not asset_id or not project_id or not run_id:
+            return None, "unverified"
+        qualify = self._settings.qualify_metadata_object_name
+        patterns = [item["pattern_id"] for item in target_progress if item["pattern_id"]]
+        try:
+            rows = self._session.sql(f"""
+                SELECT r.AGENT_RECOMMENDATION_ID AS KNOWLEDGE_ID, v.SEARCH_TEXT
+                FROM {qualify('TBL_FIR_AGENT_RECOMMENDATIONS')} r
+                JOIN {qualify('TBL_FIR_RUN_OBSERVABILITY')} invocation
+                  ON invocation.RUN_ID = r.AGENT_PAYLOAD:fir_run_id::VARCHAR
+                 AND invocation.STATUS = 'success'
+                 AND invocation.ASSET_ID = ? AND invocation.PROJECT_ID = ?
+                 AND invocation.RUN_ID = ?
+                 AND r.CREATED_AT BETWEEN invocation.STARTED_AT AND invocation.COMPLETED_AT
+                LEFT JOIN {qualify('TBL_AGENT_FIR_360')} d ON r.FIR_RECORD_ID = d.FIR_RECORD_ID
+                LEFT JOIN {qualify('VW_FIR_KNOWLEDGE_SEARCH')} v
+                  ON v.KNOWLEDGE_ID = r.AGENT_RECOMMENDATION_ID AND v.KNOWLEDGE_TYPE = 'recommendation'
+                WHERE r.STATUS = 'active'
+                  AND COALESCE(NULLIF(r.PROJECT_ID, ''), r.APPLICABLE_PROJECTS[0]::VARCHAR, d.PROJECT_ID) = ?
+                  AND (d.FEEDBACK_PAYLOAD:sql_asset_id::VARCHAR = ?
+                       OR ARRAY_CONTAINS(TO_VARIANT(?::VARCHAR), COALESCE(r.EVIDENCE_IDS::ARRAY, ARRAY_CONSTRUCT()))
+                       OR ARRAYS_OVERLAP(COALESCE(r.EVIDENCE_IDS::ARRAY, ARRAY_CONSTRUCT()), PARSE_JSON(?)::ARRAY))
+            """, [asset_id, str(project_id), run_id, str(project_id), asset_id, asset_id, json.dumps(patterns)]).collect(
+                statement_params={"STATEMENT_TIMEOUT_IN_SECONDS": 3})
+            outcomes = {str(row["KNOWLEDGE_ID"]): str(row["SEARCH_TEXT"] or "") for row in rows}
+        except Exception:
+            logger.warning("Unable to verify persisted FIR recommendation outcomes", exc_info=True)
+            return None, "unverified"
+        if not outcomes:
+            return None, "unverified"
+        if len(outcomes) > 100 or not all(text.strip() for text in outcomes.values()):
+            return len(outcomes), "pending"
+        filters = [{"@eq": {"KNOWLEDGE_ID": item_id}} for item_id in outcomes]
+        indexed_ids = filters[0] if len(filters) == 1 else {"@or": filters}
+        payload = {
+            "query": next(iter(outcomes.values())).strip()[:200], "columns": ["KNOWLEDGE_ID"],
+            "filter": {"@and": [{"@eq": {"PROJECT_ID": str(project_id)}}, indexed_ids]},
+            "limit": len(outcomes),
+        }
+        try:
+            # SEARCH_PREVIEW requires literals and is used here only as an index probe.
+            service = self._quote(qualify("CSS_FIR_KNOWLEDGE"))
+            request = self._quote(json.dumps(payload))
+            replies = self._session.sql(
+                f"SELECT SNOWFLAKE.CORTEX.SEARCH_PREVIEW({service}, {request}) AS RESULT",
+            ).collect(statement_params={"STATEMENT_TIMEOUT_IN_SECONDS": 3})
+            result = replies[0]["RESULT"] if replies else {}
+            if isinstance(result, str):
+                result = json.loads(result)
+            found = {str(hit.get("KNOWLEDGE_ID")) for hit in result.get("results", [])}
+            return len(outcomes), "verified" if outcomes.keys() <= found else "pending"
+        except Exception:
+            logger.warning("Unable to verify FIR Cortex Search visibility", exc_info=True)
+            return len(outcomes), "unverified"
 
     def list_jobs(
         self,

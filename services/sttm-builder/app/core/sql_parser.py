@@ -845,7 +845,6 @@ def _parse_with_sqlglot(sql_text: str) -> ParsedSqlDocument:
             statement_query = stmt
         if statement_query is not None:
             result.preview_sql = _render_sql(statement_query)
-            _attach_driving_context(statement_query, cte_names, result)
         target_names: set[str] = set()
         target_expr = None
         if isinstance(stmt, (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Create)):
@@ -875,6 +874,8 @@ def _parse_with_sqlglot(sql_text: str) -> ParsedSqlDocument:
         from app.core.query_scope_contract import query_scope_contract
         scope_contract = query_scope_contract(stmt, f"statement:{statement_index}")
         result.query_scopes.extend(scope_contract["scopes"])
+        if statement_query is not None:
+            _attach_driving_context(statement_query, scope_contract["scopes"], result)
         ctes = list(stmt.find_all(exp.CTE))
         for cte_index, cte in enumerate(ctes):
             cte_name = str(cte.alias or "")
@@ -1132,28 +1133,30 @@ def _from_relation(select: Any) -> str | None:
 
 
 def _attach_driving_context(
-    query: Any, cte_names: set[str], result: ParsedSqlDocument
+    query: Any, scopes: list[dict[str, Any]], result: ParsedSqlDocument
 ) -> None:
     select = _top_level_select(query)
     if select is None:
         return
-    driving = _from_relation(select)
-    result.driving_relation = driving
-    cte_selects: dict[str, Any] = {}
-    for cte in query.find_all(exp.CTE):
-        alias = str(cte.alias or "").upper()
-        cte_select = _top_level_select(cte.this)
-        if alias and cte_select is not None:
-            cte_selects[alias] = cte_select
-    physical = driving
-    visited: set[str] = set()
-    while physical and physical.upper() in cte_names and physical.upper() not in visited:
-        visited.add(physical.upper())
-        cte_select = cte_selects.get(physical.upper())
-        physical = _from_relation(cte_select) if cte_select is not None else None
-    result.driving_physical_table = (
-        physical if physical and physical.upper() not in cte_names else None
-    )
+    result.driving_relation = _from_relation(select)
+    result.driving_physical_table = None
+    scope = next((item for item in scopes if not item.get("parent_scope_id")), None)
+    while scope and scope["query_kind"] in {"union", "intersect", "except"}:
+        scope = next((item for item in scopes if item.get("parent_scope_id") == scope["scope_id"]), None)
+    by_id = {item["scope_id"]: item for item in scopes}
+    visited = set()
+    while scope and scope["query_kind"] == "select" and scope["scope_id"] not in visited:
+        visited.add(scope["scope_id"])
+        relations = scope["relations"]
+        if not relations:
+            break
+        driver = relations[0]
+        if not result.driving_relation:
+            result.driving_relation = driver["relation_name"]
+        if driver["identifier_parts"]:
+            result.driving_physical_table = driver["relation_name"]
+            break
+        scope = by_id.get(driver.get("source_scope_id"))
     result.source_query_sql = _source_query_sql(query, select)
     result.outer_relation_aliases = _scope_relations(select)[0]
     where = select.args.get("where")
@@ -1170,6 +1173,113 @@ def _attach_driving_context(
         if order is not None and order.expressions
         else None
     )
+
+
+def bind_upload_where(parsed: dict[str, Any], references: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bind outer WHERE aliases for the graph while retaining the authored query."""
+    if not parsed.get("outer_where_sql") or not parsed.get("preview_sql"):
+        return {}
+    from app.core.upload_reference_status import identifier_parts
+    from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
+    from sqlglot.optimizer.scope import Scope, build_scope
+
+    try:
+        query = sqlglot.parse_one(parsed["preview_sql"], read="snowflake")
+    except sqlglot.errors.ParseError:
+        return {}
+    if not isinstance(query, exp.Select) or query.args.get("where") is None:
+        return {}
+    working = normalize_identifiers(query.copy(), dialect="snowflake")
+    scope = build_scope(working)
+    if scope is None:
+        return {}
+
+    table_columns: dict[tuple[str, ...], set[str]] = {}
+    for reference in references:
+        names = reference.get("catalog_columns")
+        if not names or reference.get("reference_role") != "source" or reference.get("catalog_status") != "available":
+            continue
+        for identifier in (reference.get("raw_identifier"), reference.get("resolved_fqn")):
+            parts = identifier_parts(str(identifier or ""))
+            if parts:
+                table_columns[parts] = set(names)
+
+    def output_count(source, key: str, seen: frozenset[int] = frozenset()) -> int | None:
+        if not isinstance(source, Scope):
+            columns = table_columns.get(identifier_parts(_qualified_table_name(source)))
+            return int(key in columns) if columns is not None else None
+        if id(source) in seen or not isinstance(source.expression, exp.Select):
+            return None
+        if source.outer_columns:
+            return source.outer_columns.count(key)
+        count = 0
+        for item in source.expression.expressions:
+            if not item.is_star:
+                count += item.alias_or_name == key
+                continue
+            star = item.this if isinstance(item, exp.Column) else item
+            if any(star.args.values()):
+                return None
+            inputs = ([source.selected_sources[item.table]] if isinstance(item, exp.Column) and item.table in source.selected_sources
+                      else list(source.selected_sources.values()) if isinstance(item, exp.Star) else [])
+            if not inputs:
+                return None
+            for _, child in inputs:
+                child_count = output_count(child, key, seen | {id(source)})
+                if child_count is None:
+                    return None
+                count += child_count
+        return count
+
+    where = working.args["where"].this
+    projections: dict[str, list[Any]] = {}
+    for item in working.expressions:
+        if isinstance(item, exp.Alias):
+            projections.setdefault(item.alias, []).append(item.this)
+    diagnostics = []
+    replacements = []
+    # Reuse only expressions that can be safely evaluated again in WHERE.
+    deterministic_functions = (exp.Coalesce, exp.Cast, exp.TryCast, exp.If, exp.Case,
+                               exp.Upper, exp.Lower, exp.Trim, exp.Concat, exp.ConcatWs)
+    for column in where.walk(prune=lambda node: isinstance(node, exp.Query)):
+        if not isinstance(column, exp.Column) or column.table or column.name not in projections:
+            continue
+        key = column.name
+        counts = {alias: output_count(source, key) for alias, (_, source) in scope.selected_sources.items()}
+        known = sum(count for count in counts.values() if count is not None)
+        choices = projections[key]
+        reason = "ambiguous_input_column"
+        if known <= 1 and any(count is None for count in counts.values()):
+            reason = "input_columns_unavailable"
+        elif known == 1:
+            alias = next(alias for alias, count in counts.items() if count == 1)
+            source_node = next(
+                relation for relation in [working.args["from_"].this, *(join.this for join in working.args.get("joins", []))]
+                if relation.alias_or_name == alias
+            )
+            identifier = source_node.args["alias"].this if source_node.args.get("alias") else source_node.this
+            replacements.append((column, exp.Column(this=column.this.copy(), table=identifier.copy())))
+            continue
+        elif known == 0 and len(choices) == 1:
+            expression = choices[0]
+            if not any(isinstance(node, (exp.Query, exp.Window, exp.AggFunc)) or
+                       (isinstance(node, exp.Func) and not isinstance(node, deterministic_functions)) or
+                       (isinstance(node, exp.Column) and not node.table and node.name in projections)
+                       for node in expression.walk()):
+                replacements.append((column, exp.Paren(this=expression.copy())))
+                continue
+            reason = "unsupported_alias_expression"
+        elif known == 0:
+            reason = "duplicate_select_alias"
+        diagnostics.append({"clause": "WHERE", "identifier": _render_sql(column), "reason": reason})
+    if diagnostics:
+        return {"source_clause_diagnostics": list({(item['identifier'], item['reason']): item for item in diagnostics}.values())}
+    if not replacements:
+        return {"source_clause_diagnostics": []}
+    for old, new in replacements:
+        old.replace(new)
+    return {"source_clause_diagnostics": [], "bound_where_sql": _render_sql(working.args["where"].this),
+            "source_query_sql": _source_query_sql(working, working)}
 
 
 def _source_query_sql(query: Any, select: Any) -> str | None:
@@ -1349,7 +1459,11 @@ def _derived_candidate_reasons(select: Any) -> list[str]:
 
 def _projection_outputs(select: Any, scope=None) -> list[dict[str, Any]]:
     aliases, relations = _scope_relations(select)
+    if scope:
+        for alias, (_, source) in scope.selected_sources.items():
+            aliases.setdefault(alias.upper(), _qualified_table_name(source) if isinstance(source, exp.Table) else alias)
     outputs: list[dict[str, Any]] = []
+    prior_outputs: dict[str, list[dict[str, Any]]] = {}
     for index, expression in enumerate(select.expressions):
         inner = expression.this if isinstance(expression, exp.Alias) else expression
         output_name = str(getattr(expression, "alias", "") or "")
@@ -1386,11 +1500,13 @@ def _projection_outputs(select: Any, scope=None) -> list[dict[str, Any]]:
                             matching_aliases.append(name)
                 if len(matching_aliases) == 1:
                     binding_alias = matching_aliases[0]
-            relation = aliases.get(qualifier) if qualifier else None
-            if not relation and not qualifier and len(relations) == 1:
+            relation = aliases.get(binding_alias.upper()) if qualifier and binding_alias else None
+            key = column.name if column.this.args.get('quoted') else column.name.upper()
+            if not relation and not qualifier and scope and len(scope.selected_sources) == 1 and key not in prior_outputs:
+                binding_alias = next(iter(scope.selected_sources))
+                relation = aliases.get(binding_alias.upper(), binding_alias)
+            elif not relation and not qualifier and not scope and len(relations) == 1:
                 relation = relations[0]
-                if scope and len(scope.selected_sources) == 1:
-                    binding_alias = next(iter(scope.selected_sources))
             if not relation and not qualifier and scope is not None:
                 # Scope.selected_sources resolves nested/shadowed CTEs correctly.
                 # Only explicit projected outputs provide positive ownership evidence.
@@ -1410,7 +1526,15 @@ def _projection_outputs(select: Any, scope=None) -> list[dict[str, Any]]:
                 if len(owners) == 1:
                     binding_alias, relation = owners[0]
             if not relation:
+                earlier = prior_outputs.get(key, []) if not qualifier and _nearest_select(column) is select else []
+                if len(earlier) == 1:
+                    # Keep evidence from the prior expression. A physical input with
+                    # the same name can still take precedence when its schema is unknown.
+                    references.extend(earlier[0]["source_references"])
+                    unresolved.extend(earlier[0]["unresolved_references"])
                 unresolved.append(_render_sql(column))
+                if earlier:
+                    continue
             if binding_alias and not qualifier and _nearest_select(column) is select and scope:
                 source_node = scope.selected_sources[binding_alias][0]
                 table_alias = source_node.args.get('alias')
@@ -1437,6 +1561,10 @@ def _projection_outputs(select: Any, scope=None) -> list[dict[str, Any]]:
                 "ordinal": index,
             }
         )
+        identifier = expression.args.get("alias")
+        if isinstance(identifier, exp.Identifier):
+            key = identifier.name if identifier.args.get("quoted") else identifier.name.upper()
+            prior_outputs.setdefault(key, []).append(outputs[-1])
     return outputs
 
 
@@ -1451,32 +1579,30 @@ def _enrich_lineage_v3(
     from sqlglot.optimizer.scope import traverse_scope
     scopes = {id(scope.expression):scope for scope in traverse_scope(stmt)}
     cte_nodes = list(stmt.find_all(exp.CTE))
-    cte_by_name = {
-        str(cte.alias or "").strip().upper(): cte for cte in cte_nodes if cte.alias
-    }
-    definitions_by_name = {
-        definition.name.upper(): definition for definition in cte_definitions
-    }
-    outputs_by_cte: dict[str, dict[str, dict[str, Any]]] = {}
+    name_counts: dict[str, int] = {}
+    for definition in cte_definitions:
+        key = definition.name.upper()
+        name_counts[key] = name_counts.get(key, 0) + 1
+    definitions_by_name = {definition.name.upper(): definition for definition in cte_definitions
+                           if name_counts[definition.name.upper()] == 1}
+    output_cache: dict[int, list[dict[str, Any]]] = {}
 
-    for name, cte in cte_by_name.items():
-        cte_select = cte.this.find(exp.Select)
+    def scope_projection(scope):
+        if scope is None:
+            return []
+        identity = id(scope.expression)
+        if identity not in output_cache:
+            output_cache[identity] = _projection_outputs(scope.expression, scope)
+        return output_cache[identity]
+
+    for cte, definition in zip(cte_nodes, cte_definitions):
+        cte_select = _top_level_select(cte.this)
         if cte_select is None:
             continue
-        outputs = _projection_outputs(cte_select, scopes.get(id(cte_select)))
-        outputs_by_cte[name] = {
-            str(item.get("name") or "").upper(): item for item in outputs
-        }
-        definition = definitions_by_name.get(name)
-        if definition is not None:
-            definition.output_columns = outputs
-            definition.grain_evidence = _grain_evidence(cte_select)
-            definition.derived_source_reasons = _derived_candidate_reasons(
-                cte_select
-            )
-            definition.derived_source_candidate = bool(
-                definition.derived_source_reasons
-            )
+        definition.output_columns = scope_projection(scopes.get(id(cte_select)))
+        definition.grain_evidence = _grain_evidence(cte_select)
+        definition.derived_source_reasons = _derived_candidate_reasons(cte_select)
+        definition.derived_source_candidate = bool(definition.derived_source_reasons)
 
     for consumer_name, definition in definitions_by_name.items():
         for dependency in definition.dependencies:
@@ -1512,7 +1638,7 @@ def _enrich_lineage_v3(
         identity = (id(owner), identifier_key(column))
         if identity in stack:
             return [], [], [f"cyclic_lineage:{column}"]
-        outputs = _projection_outputs(owner.expression, owner)
+        outputs = scope_projection(owner)
         matches = [output for output in outputs if output.get('sql_name') and identifier_key(output['sql_name']) == identity[1]]
         if len(matches) != 1:
             return [], [], [f"unresolved_cte_output:{alias}.{column}"]
@@ -1523,7 +1649,7 @@ def _enrich_lineage_v3(
             leaves.extend(child_leaves); path.extend(child_path); unresolved.extend(child_unresolved)
         return list(dict.fromkeys(leaves)), path, list(dict.fromkeys(unresolved))
 
-    outer_outputs = _projection_outputs(outer_select, scopes.get(id(outer_select)))
+    outer_outputs = scope_projection(scopes.get(id(outer_select))) or _projection_outputs(outer_select)
     for mapping, output in zip(mappings, outer_outputs):
         leaves: list[str] = []
         lineage_path: list[dict[str, Any]] = [

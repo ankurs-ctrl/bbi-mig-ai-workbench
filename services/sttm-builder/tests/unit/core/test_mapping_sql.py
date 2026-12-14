@@ -2361,3 +2361,40 @@ def test_text_constants_preserve_authored_empty_and_whitespace(value):
     from sqlglot import parse_one,exp
     expression=parse_one(MappingSqlService._compile_constant(value,'VARCHAR'),read='snowflake')
     assert isinstance(expression,exp.Literal) and expression.is_string and expression.this==value
+
+def test_household_date_try_cast_roundtrip_preserves_meaningful_comparisons():
+    authored = "SELECT TRY_TO_DATE('1900-01-01') AS START_DATE"
+    artifact = MappingSqlService._artifact_tree
+    assert artifact(authored) == artifact("SELECT TRY_CAST('1900-01-01' AS DATE) AS START_DATE")
+    for changed in (
+        "SELECT CAST('1900-01-01' AS DATE) AS START_DATE",
+        "SELECT TRY_CAST('1900-01-02' AS DATE) AS START_DATE",
+        "SELECT TRY_TO_DATE('1900-01-01', 'YYYY-MM-DD') AS START_DATE",
+        "SELECT TRY_CAST('1900-01-01' AS TIMESTAMP) AS START_DATE",
+        "SELECT TRY_CAST('1900-01-01' AS DATE) AS START_DATE WHERE FALSE",
+    ):
+        assert artifact(authored) != artifact(changed)
+
+def test_rebuild_insert_uses_approved_query_for_single_line_and_cte_inputs():
+    from sqlglot import exp, parse_one
+
+    approved = "WITH picked AS (SELECT 92 AS ID) SELECT ID FROM picked"
+    for saved in ("INSERT INTO DB.S.T (ID) SELECT 1 AS ID", "INSERT INTO DB.S.T (ID)\nSELECT 1 AS ID",
+                  "WITH stale AS (SELECT 1 ID) INSERT INTO DB.S.T (ID) SELECT ID FROM stale"):
+        rebuilt = parse_one(MappingSqlService._rebuild_insert_sql(saved, approved), read="snowflake")
+        assert isinstance(rebuilt, exp.Insert)
+        assert rebuilt.this.sql(dialect="snowflake") == "DB.S.T (ID)"
+        assert rebuilt.expression == parse_one(approved, read="snowflake")
+        assert rebuilt.args.get("with_") is None
+
+
+def test_relationship_overrides_round_trip_in_context_and_compiler_graph():
+    from app.schema.sttm_builder import RelationshipContextItem, RelationEdge
+
+    overrides = {"left_relation_override": "owner-instance", "right_relation_override": "creator-instance"}
+    table = {"database": "D", "schema": "S", "table": "USERS"}
+    context = RelationshipContextItem.model_validate(dict(left_table=table, right_table=table, **overrides))
+    edge = RelationEdge.model_validate(dict(edge_id="e", left_relation_id="l", right_relation_id="r", **overrides))
+    for model in (context, edge):
+        restored = type(model).model_validate_json(model.model_dump_json())
+        assert {name: getattr(restored, name) for name in overrides} == overrides

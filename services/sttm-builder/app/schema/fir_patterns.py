@@ -73,6 +73,14 @@ class TargetMappingPatternCandidate(BaseModel):
     prepare_source_action: dict[str, Any] | None = None
 
 
+class FIRLearningFailure(BaseModel):
+    stage: str
+    code: str
+    message: str
+    retryable: bool
+    action: str
+
+
 class FIRLearningJobResponse(BaseModel):
     learning_job_id: str
     status: str
@@ -83,6 +91,12 @@ class FIRLearningJobResponse(BaseModel):
     failed_pattern_count: int = 0
     stage: str | None = None
     progress: float = 0.0
+    pattern_progress: float = 0.0
+    failed_work_item_count: int = 0
+    readiness: str = "processing"
+    recommendations_generated: int | None = None
+    search_visibility: str = "pending"
+    failures: list[FIRLearningFailure] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     work_items_by_status: dict[str, int] = Field(default_factory=dict)
     work_items_by_type: dict[str, dict[str, int]] = Field(default_factory=dict)

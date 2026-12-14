@@ -84,18 +84,21 @@ predicateModule._compile(ts.transpileModule(source.statements
 const restoredPredicate = predicateModule.exports.normalizeSnapshotRelationships([{
   edge_id:'edge-preserved',left_relation_id:'D.S.A',right_relation_id:'D.S.B',join_type:'LEFT',conditions:[],
   additional_predicate:'a.ID = b.ID OR b.ID IS NULL',
+  left_relation_override:'"Primary Contact"', right_relation_override:'SECONDARY_CONTACT',
 }]);
 assert.equal(restoredPredicate[0].sqlPredicate,'a.ID = b.ID OR b.ID IS NULL');
 assert.equal(restoredPredicate[0].id,'edge-preserved');
+assert.equal(restoredPredicate[0].leftRelationOverride,'"Primary Contact"');
+assert.equal(restoredPredicate[0].rightRelationOverride,'SECONDARY_CONTACT');
+assert.equal(predicateModule.exports.deduplicateRelationships([
+  restoredPredicate[0],{...restoredPredicate[0],rightRelationOverride:'ALTERNATE_CONTACT'},
+]).length,2);
 assert.equal(predicateModule.exports.deduplicateRelationships([
   restoredPredicate[0],{...restoredPredicate[0],sqlPredicate:'a.ID = b.ID AND b.ID IS NOT NULL'},
 ]).length,2);
 console.log('Snapshot reopen and deduplication retain full join predicates.');
 const authoredFile = path.resolve(__dirname, '../src/features/sttm/mapping/authored-sql-key.ts');
-const authoredModule = new Module(authoredFile,module);
-authoredModule._compile(ts.transpileModule(fs.readFileSync(authoredFile,'utf8'), {
-  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020},
-}).outputText,authoredFile);
+const authoredModule = { exports: loadPure(authoredFile) };
 const authoredState = {sources:[],derivedSources:[],relationships:restoredPredicate,mappings:[]};
 const authoredKey = authoredModule.exports.computeAuthoredSqlSemanticKey(authoredState);
 assert.notEqual(authoredKey, authoredModule.exports.computeAuthoredSqlSemanticKey({...authoredState,

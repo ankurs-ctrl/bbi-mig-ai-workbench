@@ -39,6 +39,7 @@ import { resolveSelectedSourceTables } from "@/features/sttm/shared/sttm-selecti
 import type { Column, DerivedSource, JoinConfig, RuleCondition, RuleGroup, TableMeta } from "@/features/sttm/types/sttm.types";
 import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
 import { relationAliasFor } from "@/features/sttm/mapping/relation-alias";
+import { derivedDefinitionSql, derivedSqlAlias } from "@/features/sttm/mapping/mapping-utils";
 import api from "@/api/axiosInstance";
 import { buildSqlUploadWorkspace } from "@/features/sttm/mapping/sql-upload-workspace";
 import { renderSqlIdentifier, sqlIdentifierSuffixMatches } from "@/features/sttm/shared/sql-identifiers";
@@ -689,7 +690,9 @@ export default function SttmTableRelationshipFlow({
         onEdit:
           allowDerivedEditing && table.schema === "DERIVED"
             ? () => {
-                const source = derivedSources.find((item) => item.id === table.id);
+                const occurrence = derivedSources.find((item) => item.id === table.id);
+                const source = occurrence?.definitionSourceId
+                  ? derivedSources.find(item => item.id === occurrence.definitionSourceId) : occurrence;
                 if (source) {
                   setEditingDerivedSource(source);
                   setIsDerivedModalOpen(true);
@@ -945,46 +948,49 @@ export default function SttmTableRelationshipFlow({
     () => new Map((derivedSources ?? []).filter((source) => source.isSelected).map((source) => [source.id, source])),
     [derivedSources],
   );
-  const unresolvedDerived = [...selectedDerivedById.values()].find(
-    (source) => !source.sqlText?.trim() && !source.physicalViewName?.trim(),
-  );
+  const definitionById = useMemo(() => new Map(derivedSources.map(source => [source.id, source])), [derivedSources]);
+  const unresolvedDerived = [...selectedDerivedById.values()].find(occurrence => {
+    const definition = occurrence.definitionSourceId ? definitionById.get(occurrence.definitionSourceId) : occurrence;
+    return !definition?.sqlText?.trim() && !definition?.physicalViewName?.trim();
+  });
   const previewRelations = activeTables.map((table) => {
     const derived = selectedDerivedById.get(table.id as string);
     const identity = derived?.id ?? (String(table.id).startsWith('sql-instance:') ? String(table.id) : renderSqlTableReference(table));
-    return { identity, alias: relationAliasFor(identity, derived?.sourceName), displaySeed: derived?.sourceName };
+    return { identity, alias: derived ? derivedSqlAlias(derived) : relationAliasFor(identity), displaySeed: derived?.sourceName };
   });
   const relationshipQueryPreviewSql = useMemo(() => {
     return buildRelationshipQuery(activeTables, currentJoins, effectiveDrivingTableId, (table) => {
       const derived = selectedDerivedById.get(table.id as string);
       const source = derived?.physicalViewName?.trim() || renderSqlTableReference(table);
-      return { source, alias: relationAliasFor(derived?.id ?? (String(table.id).startsWith('sql-instance:') ? String(table.id) : source), derived?.sourceName) };
+      return { source, alias: derived ? derivedSqlAlias(derived) : relationAliasFor(String(table.id).startsWith('sql-instance:') ? String(table.id) : source) };
     }, Boolean(sourceQueryModifiers?.distinct));
   }, [activeTables, currentJoins, effectiveDrivingTableId, selectedDerivedById, sourceQueryModifiers]);
 
   const expandedPreview = useMemo(() => {
-    const selectedDerived = (derivedSources ?? []).filter(
-      (source) => source.isSelected && source.sqlText?.trim() && activeTables.some((table) => table.id === source.id),
-    );
+    const occurrences = [...selectedDerivedById.values()].filter(source => activeTables.some(table => table.id === source.id));
+    const ids = new Set(occurrences.map(source => source.definitionSourceId ?? source.id));
+    const selectedDerived = derivedSources.filter(source => ids.has(source.id) && source.sqlText?.trim());
     if (!selectedDerived.length) return null;
     const aliases = new Map<string, string>();
     for (const source of selectedDerived) {
-      aliases.set(source.id, relationAliasFor(source.id, source.sourceName));
+      aliases.set(source.id, derivedSqlAlias(source));
     }
     const query = buildRelationshipQuery(
       activeTables,
       currentJoins,
       effectiveDrivingTableId,
       (table) => {
-        const derivedAlias = aliases.get(table.id as string);
-        if (derivedAlias) return { source: derivedAlias, alias: derivedAlias };
         const derived = selectedDerivedById.get(table.id as string);
-        const source = derived?.physicalViewName?.trim() || renderSqlTableReference(table);
-        return { source, alias: relationAliasFor(derived?.id ?? (String(table.id).startsWith('sql-instance:') ? String(table.id) : source), derived?.sourceName) };
+        const definition = derived?.definitionSourceId ? definitionById.get(derived.definitionSourceId) : derived;
+        const derivedAlias = definition ? aliases.get(definition.id) : undefined;
+        if (derived && derivedAlias) return { source: derivedAlias, alias: derivedSqlAlias(derived) };
+        const source = definition?.physicalViewName?.trim() || renderSqlTableReference(table);
+        return { source, alias: derived ? derivedSqlAlias(derived) : relationAliasFor(String(table.id).startsWith('sql-instance:') ? String(table.id) : source) };
       },
       Boolean(sourceQueryModifiers?.distinct),
     );
     const ctes = selectedDerived.map((source) => {
-      const sql = (source.sqlText ?? "").trim().replace(/;\s*$/, "");
+      const sql = derivedDefinitionSql(source);
       return `${aliases.get(source.id)} AS (\n${sql.split("\n").map((line) => `  ${line}`).join("\n")}\n)`;
     });
     const replacements = Object.fromEntries(
@@ -994,7 +1000,7 @@ export default function SttmTableRelationshipFlow({
       ]),
     );
     return { sql: `WITH\n${ctes.join(",\n")}\n${query}`, replacements };
-  }, [activeTables, currentJoins, derivedSources, effectiveDrivingTableId, selectedDerivedById, sourceQueryModifiers]);
+  }, [activeTables, currentJoins, definitionById, derivedSources, effectiveDrivingTableId, selectedDerivedById, sourceQueryModifiers]);
 
   // Inline derived SQL/CTEs in the default runtime query. A synthetic
   // CTE.CTE reference is a canvas identity, not an executable object.

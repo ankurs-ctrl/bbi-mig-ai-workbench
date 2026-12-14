@@ -43,6 +43,13 @@ export function hydrateDerivedColumns(sources: DerivedSource[], groups: ColumnGr
     if (resolved.has(source.id)) return resolved.get(source.id)!;
     if (visiting.has(source.id)) return null;
     visiting.add(source.id);
+    if (source.definitionSourceId) {
+      const definition = byId.get(source.definitionSourceId);
+      const columns = definition ? resolve(definition) : null;
+      visiting.delete(source.id);
+      resolved.set(source.id, columns);
+      return columns;
+    }
     const outputs = source.queryScope?.outputs as Array<Record<string, unknown>> | undefined;
     const relations = (source.queryScope?.relations ?? []) as Array<Record<string, unknown>>;
     let columns: Column[] | null;
@@ -83,7 +90,8 @@ export function hydrateDerivedColumns(sources: DerivedSource[], groups: ColumnGr
     if (!columns?.length) return source;
     const owned = columns.map(column => ({...column, tableId:source.id, tableName:source.sourceName}));
     const outputColumns = owned.map(column => ({
-      ...(source.outputColumns?.find(item => item.name === column.name) ?? {}),
+      ...((source.definitionSourceId ? byId.get(source.definitionSourceId)?.outputColumns : source.outputColumns)
+        ?.find(item => item.name === column.name) ?? {}),
       name:column.name, data_type:column.type ?? 'TEXT',
     }));
     return JSON.stringify(owned) === JSON.stringify(source.columns)

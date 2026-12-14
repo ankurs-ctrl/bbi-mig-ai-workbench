@@ -201,3 +201,34 @@ def test_scheduled_queue_polls_backlog_after_stream_drains_without_changing_cade
     assert "SCHEDULE = 'USING CRON 40 2,14 * * * UTC'" in sql
     assert "SYSTEM$STREAM_HAS_DATA" not in sql
     assert "SP_FIR_PROCESS_LEARNING_QUEUE(1, 10)" in sql
+
+def test_package_prerequisite_dead_letters_without_transient_retry(handler):
+    session = Mock()
+    session.sql.side_effect = [query([{"WORK_ITEM_ID": "item", "ATTEMPT_COUNT": 0}]),
+                               query([{"number_of_rows_updated": 1}]),
+                               query([{"PATTERN_COUNT": 1, "ESCALATION_COUNT": 1}]),
+                               query([{"DISCOVERED_PATTERN_COUNT": 1}]),
+                               query([{"CNT": 1}]), query([])]
+    session.call.return_value = {"status": "failed", "errors": ["Anaconda shared repository validation requires SFDB"]}
+    assert handler["_run_agent"](session, "job", "asset") == "dead_letter"
+    update = session.sql.call_args.args[0]
+    assert "fir_agent_package_unavailable" in update and "SET STATUS = 'dead_letter'" in update
+
+
+def test_profile_aggregates_all_columns_after_capping_sample():
+    path = Path(__file__).resolve().parents[5] / "infra/snowflake/fir_system/procedures/sp-fir-refresh-features.sql"
+    namespace = {}
+    exec(compile(path.read_text(encoding="utf-8").split("$$", 2)[1], str(path), "exec"), namespace)
+    session = Mock()
+    session.sql.side_effect = [
+        query([{"FQN": "D.S.T", "DATABASE_NAME": "D", "SCHEMA_NAME": "S", "TABLE_NAME": "T", "ROW_COUNT": 10,
+                "COLUMN_SET_HASH": "hash", "SEMANTIC_VIEW": {}}]),
+        query([{"COLUMN_NAME": name, "DATA_TYPE": "TEXT", "ATTRIBUTE_VIEW": {}} for name in ["A", 'B"C']]),
+        query([{"ROW_COUNT": 10, "NULL_COUNT_0": 0, "DISTINCT_COUNT_0": 3, "NULL_COUNT_1": 2, "DISTINCT_COUNT_1": 4}]),
+        query([]),
+    ]
+    assert namespace["refresh_features"](session, "profile")["refreshed_count"] == 1
+    assert session.sql.call_count == 4
+    aggregation = session.sql.call_args_list[2].args[0]
+    assert 'COUNT_IF("B""C" IS NULL)' in aggregation
+    assert 'LIMIT 100000' in aggregation and ') AS PROFILE_SAMPLE' in aggregation

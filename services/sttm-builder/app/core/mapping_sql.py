@@ -389,7 +389,20 @@ class MappingSqlService:
                     update={"left_relation_id": left_id, "right_relation_id": right_id}
                 )
             )
-        graph = graph.model_copy(update={"edges": normalized_edges})
+        definitions: dict[str, RelationNode] = {}
+        for node in graph.nodes:
+            if not node.definition_relation_id:
+                continue
+            definition = nodes.get(node.definition_relation_id)
+            if (
+                node.kind == RelationNodeKind.PHYSICAL_TABLE or node.sql_text or node.physical_view_name
+                or definition is None or definition.kind == RelationNodeKind.PHYSICAL_TABLE
+                or definition.definition_relation_id or not (definition.sql_text or definition.physical_view_name)
+            ):
+                raise ValueError(f"Derived relation {node.relation_id} has an invalid shared definition.")
+            definitions[node.relation_id] = definition
+            nodes[node.relation_id] = node.model_copy(update={"output_columns": definition.output_columns})
+        graph = graph.model_copy(update={"edges": normalized_edges, "nodes": list(nodes.values())})
 
         aliases: dict[str, str] = {}
         alias_to_id: dict[str, str] = {}
@@ -609,7 +622,16 @@ class MappingSqlService:
 
         # The join plan can attach relations no column reads (they sit on a path
         # or are adjacent to it); each joined derived relation needs its CTE too.
-        cte_nodes = self._ordered_cte_nodes(graph.nodes, required_relation_ids | connected_ids)
+        used_ids = required_relation_ids | connected_ids
+        cte_ids = (used_ids - definitions.keys()) | {
+            definitions[relation_id].relation_id for relation_id in used_ids if relation_id in definitions
+        }
+        cte_nodes = self._ordered_cte_nodes(graph.nodes, cte_ids)
+        def render_relation(relation_id: str) -> str:
+            node = nodes[relation_id]
+            definition = definitions.get(relation_id, node)
+            return self._relation_sql(node, aliases, body.self_contained_derived, definition)
+
         cte_lines: list[str] = []
         for node in cte_nodes:
             if not body.self_contained_derived and node.physical_view_name:
@@ -623,7 +645,7 @@ class MappingSqlService:
                 raise ValueError(f"Derived relation {node.relation_id} has empty saved SQL.")
             cte_lines.append(f"{aliases[node.relation_id]} AS (\n{inner_sql}\n)")
 
-        from_lines = [f"FROM {self._relation_sql(nodes[driving_id], aliases, body.self_contained_derived)}"]
+        from_lines = [f"FROM {render_relation(driving_id)}"]
         joined = {driving_id}
         for edge in ordered_edges:
             left_joined = edge.left_relation_id in joined
@@ -658,7 +680,7 @@ class MappingSqlService:
             for connector, predicate in predicates[1:]:
                 on_predicate = f"{on_predicate}\n  {connector} {predicate}"
             from_lines.append(
-                f"{join_type} JOIN {self._relation_sql(nodes[attach_id], aliases, body.self_contained_derived)}\n"
+                f"{join_type} JOIN {render_relation(attach_id)}\n"
                 f"  ON {on_predicate}"
             )
             joined.add(attach_id)
@@ -849,20 +871,41 @@ class MappingSqlService:
         if not self._physical_dependencies(resolved).issubset(allowed_names):
             raise ValueError("Publication SQL reads a source outside the current selection and selected CTE lineage.")
         tree = self._artifact_tree(resolved)
-        expected = self._artifact_tree(self._resolve_publication_sources(compiled.generated_sql, allowed_names))
+        from app.core.upload_reference_status import UploadLookupContext
+        lookup = UploadLookupContext(self._session)
+        expected = self._resolve_publication_sources(compiled.generated_sql, allowed_names)
         if isinstance(tree, exp.Insert):
-            if tree != expected:
+            if not self._publication_queries_match(resolved, expected, lookup, allowed_names):
                 raise ValueError("Publication SQL does not match the current mapping and population. Recompile or synchronize SQL edits.")
             query_sql = parse_one(resolved, read="snowflake").expression.sql(dialect="snowflake")
         elif isinstance(tree, exp.Query):
-            if tree != self._artifact_tree(self._resolve_publication_sources(compiled.preview_sql, allowed_names)):
+            expected = self._resolve_publication_sources(compiled.preview_sql, allowed_names)
+            if not self._publication_queries_match(resolved, expected, lookup, allowed_names):
                 raise ValueError("Publication SQL does not match the current mapping and population. Recompile or synchronize SQL edits.")
             query_sql = resolved
         else:
             raise ValueError("Publication requires one mapping SELECT or INSERT statement.")
         preview = snapshot.get("mapping_preview_sql")
-        if preview and self._artifact_tree(self._resolve_publication_sources(self.resolve_sql_placeholders(preview, graph), allowed_names)) != self._artifact_tree(query_sql):
-            raise ValueError("Publication preview SQL does not match the published SQL.")
+        if preview:
+            preview = self._resolve_publication_sources(self.resolve_sql_placeholders(preview, graph), allowed_names)
+            if not self._publication_queries_match(preview, query_sql, lookup, allowed_names):
+                raise ValueError("Publication preview SQL does not match the published SQL.")
+        # The UI displays the extraction script (SET Values + SELECT), while
+        # generated_sql is the optional execution INSERT. Capture the exact
+        # displayed script only after checking every statement against this
+        # server-compiled graph. Raw uploaded SQL remains separate provenance.
+        expected_display = compiled.script_sql or compiled.preview_sql
+        display_sql = str(snapshot.get('compiled_mapping_script_sql')
+                          or snapshot.get('compiled_mapping_preview_sql') or '').strip()
+        if display_sql:
+            expected_statements = [item for item in parse(expected_display, read='snowflake') if item is not None]
+            actual_statements = [item for item in parse(display_sql, read='snowflake') if item is not None]
+            if (len(expected_statements) != len(actual_statements)
+                    or any(self._artifact_tree(actual.sql(dialect='snowflake')) != self._artifact_tree(expected.sql(dialect='snowflake'))
+                           for actual, expected in zip(actual_statements, expected_statements))):
+                raise ValueError('Displayed SQL is stale or differs from the current mapping. Recompile before publishing.')
+        else:
+            display_sql = expected_display
         self._compile_preview_sql(query_sql)
         # Compile the actual INSERT too: SELECT EXPLAIN alone cannot check target types.
         if isinstance(tree, exp.Insert):
@@ -873,6 +916,43 @@ class MappingSqlService:
                 "context_hash": hashlib.sha256(json.dumps({"graph": graph.model_dump(mode="json"),
                     "mappings": [item.model_dump(mode="json") for item in mappings], "filters": filters,
                     "target": target, "project_id": project_id}, sort_keys=True).encode()).hexdigest()}
+
+    def _publication_queries_match(self, left: str, right: str, lookup, allowed_names: set[str]) -> bool:
+        if self._artifact_tree(left) == self._artifact_tree(right):
+            return True
+        from app.core.sql_parser import bind_upload_where
+        from app.core.upload_reference_status import qualified_identifier
+
+        def bind_where(sql: str) -> str:
+            tree = parse_one(sql, read="snowflake")
+            query = tree.expression if isinstance(tree, exp.Insert) else tree
+            where = query.args.get("where") if isinstance(query, exp.Select) else None
+            if where is None:
+                return sql
+            parsed = {"preview_sql": query.sql(dialect="snowflake"), "outer_where_sql": where.this.sql(dialect="snowflake")}
+            binding = bind_upload_where(parsed, [])
+            diagnostics = binding.get("source_clause_diagnostics", [])
+            if diagnostics and all(item["reason"] == "input_columns_unavailable" for item in diagnostics):
+                dependencies = sorted(self._physical_dependencies(sql))
+                references = []
+                for identity in dependencies:
+                    parts = tuple(json.loads(identity))
+                    if identity not in allowed_names or len(parts) != 3:
+                        return sql
+                    if lookup.calls >= 6 and parts not in lookup.catalog:
+                        lookup.next_pass()
+                    lookup.describe(parts)
+                    if parts in lookup.columns:
+                        references.append({"raw_identifier": qualified_identifier(parts), "reference_role": "source",
+                                           "catalog_status": "available", "catalog_columns": lookup.columns[parts]})
+                binding = bind_upload_where(parsed, references)
+            predicate = binding.get("bound_where_sql")
+            if not predicate:
+                return sql
+            where.set("this", parse_one(predicate, read="snowflake"))
+            return tree.sql(dialect="snowflake")
+
+        return self._artifact_tree(bind_where(left)) == self._artifact_tree(bind_where(right))
 
     @staticmethod
     def _resolve_publication_sources(sql: str, allowed_names: set[str], *, parent_aliases=()) -> str:
@@ -947,6 +1027,17 @@ class MappingSqlService:
                     raise ValueError("Publication graph contains a source outside the current selection.")
             branch_names = set(selected_names)
             record = records.get(node.derived_source_id or node.relation_id)
+            if node.definition_relation_id:
+                definition = nodes.get(node.definition_relation_id)
+                definition_record = records.get(definition.derived_source_id or definition.relation_id) if definition else None
+                if (
+                    not record or not record.get("is_selected") or not definition_record
+                    or record.get("definition_source_id") != definition_record.get("id")
+                    or str(definition_record.get("id")) not in selected_ids
+                    or node.sql_text or node.physical_view_name
+                ):
+                    raise ValueError("Publication relation disagrees with its shared CTE definition.")
+                continue
             if record and str(record.get("id")) in selected_ids:
                 # Internal bases need not be outer selected tables. They must belong
                 # to this exact selected branch, never another CTE's declared lineage.
@@ -1042,6 +1133,21 @@ class MappingSqlService:
             node.replace(node.this)
         for node in tree.walk():
             node.comments = None
+            if isinstance(node, exp.TryCast):
+                target = node.args.get("to")
+                source = node.this
+                if (
+                    isinstance(target, exp.DataType)
+                    and target.is_type("DATE")
+                    and isinstance(source, exp.Literal)
+                    and source.is_string
+                    and node.args.get("probe_date_format") is True
+                    and node.args.get("safe") is True
+                    and all(node.args.get(key) is None for key in ("format", "action", "default"))
+                ):
+                    # SQLGlot adds safe=True when reparsing its TRY_CAST rendering
+                    # of TRY_TO_DATE applied to a date-shaped string literal.
+                    node.set("safe", None)
             if isinstance(node, exp.Identifier) and node.args.get("quoted") and re.fullmatch(r"[A-Z_][A-Z0-9_$]*", node.name):
                 node.set("quoted", False)
         return tree
@@ -2308,16 +2414,18 @@ class MappingSqlService:
         )
 
     @staticmethod
-    def _relation_sql(node: RelationNode, aliases: dict[str, str], self_contained: bool) -> str:
+    def _relation_sql(node: RelationNode, aliases: dict[str, str], self_contained: bool,
+                      definition: RelationNode | None = None) -> str:
         alias = aliases[node.relation_id]
         if node.kind == RelationNodeKind.PHYSICAL_TABLE:
             if not node.table:
                 raise ValueError(f"Physical relation {node.relation_id} has no table reference.")
             return f"{node.table.qualified_name} AS {alias}"
-        if node.physical_view_name and (not self_contained or not node.sql_text):
-            # Without inline SQL no CTE is emitted, so the saved view is the only
-            # valid reference; a bare alias would point at an undefined CTE.
-            return f"{node.physical_view_name} AS {alias}"
+        source = definition or node
+        if source.physical_view_name and (not self_contained or not source.sql_text):
+            return f"{source.physical_view_name} AS {alias}"
+        if source.relation_id != node.relation_id:
+            return f"{aliases[source.relation_id]} AS {alias}"
         return alias
 
     def parse(self, body: MappingSqlParseRequest, *, project_values: dict[str, str] | None = None) -> MappingSqlParseResponse:
@@ -2741,13 +2849,20 @@ class MappingSqlService:
 
     @staticmethod
     def _rebuild_insert_sql(generated_sql: str, preview_sql: str) -> str:
-        normalized_generated = generated_sql.rstrip().rstrip(";")
-        normalized_preview = preview_sql.rstrip().rstrip(";")
-        marker = "\nSELECT"
-        marker_index = normalized_generated.upper().find(marker)
-        if marker_index == -1:
-            return normalized_generated
-        return f"{normalized_generated[:marker_index]}\n{normalized_preview};"
+        generated = [statement for statement in parse(generated_sql, read="snowflake") if statement is not None]
+        preview = [statement for statement in parse(preview_sql, read="snowflake") if statement is not None]
+        if len(preview) != 1 or not isinstance(preview[0], exp.Query):
+            raise ValueError("The corrected preview must contain a single query.")
+        if len(generated) != 1 or not isinstance(generated[0], (exp.Insert, exp.Query)):
+            raise ValueError("Expected one generated INSERT or query.")
+        tree = generated[0]
+        if isinstance(tree, exp.Query):
+            return preview[0].sql(dialect="snowflake") + ";"
+        if not isinstance(tree.expression, exp.Query):
+            raise ValueError("Expected a query-backed INSERT.")
+        tree.set("with_", None)
+        tree.set("expression", preview[0])
+        return tree.sql(dialect="snowflake") + ";"
 
     @staticmethod
     def _normalize_sql(sql_text: str | None) -> str:

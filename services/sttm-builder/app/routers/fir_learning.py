@@ -347,7 +347,7 @@ def get_learning_job(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ApiResponseEnvelope[dict]:
     get_current_principal(request)
-    job = TargetMappingPatternService(client.session, settings).get_job(job_id)
+    job = TargetMappingPatternService(client.session, settings).get_job(job_id, verify_outputs=True)
     if job is None:
         raise HTTPException(status_code=404, detail="FIR learning job not found")
     return build_response_envelope(

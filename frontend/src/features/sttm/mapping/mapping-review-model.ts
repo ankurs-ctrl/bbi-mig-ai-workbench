@@ -1,3 +1,4 @@
+import { derivedSqlAlias } from './mapping-utils';
 import { storedRuleExpression, hasMappingDefinition } from '../shared/row-validation-state';
 import type { AutoMapCandidate, AutoMapSuggestion } from '@/types/api-contract';
 import type { DerivedSource, MappingState, TableNode } from '../types/sttm.types';
@@ -19,7 +20,7 @@ export function reviewCatalog(sources: TableNode[] = [], derived: DerivedSource[
     qualified: source.qualifiedName, label: '',
   }));
   nodes.push(...derived.filter(source => source.isSelected).map(source => ({id: source.id,
-    alias: relationAliasFor(source.id, source.sourceName), name: String(source.queryScope?.name || source.sourceName), qualified: source.sourceName, label: ''})));
+    alias: derivedSqlAlias(source), name: String(source.queryScope?.name || source.sourceName), qualified: source.sourceName, label: ''})));
   for (const node of nodes) {
     const sameName = nodes.filter(other => other.name === node.name);
     const samePhysical = nodes.filter(other => key(other.qualified) === key(node.qualified));

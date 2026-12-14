@@ -7,7 +7,7 @@ export const uploadRecoveryKey = (project: string, mapping: string, identity = '
 
 export async function observeSqlUpload(
   baseUrl: string, project: string, requestId: string, signal: AbortSignal,
-  options?: {attempts?: number; delay?: () => Promise<void>; onProgress?: (receipt: UploadReceipt) => void},
+  options?: {attempts?: number; delay?: () => Promise<void>; onProgress?: (receipt: UploadReceipt) => void; resultReady?: (result: unknown) => boolean},
 ): Promise<UploadReceipt> {
   let last: UploadReceipt = {request_id: requestId, status: 'unknown'};
   let notFound = 0;
@@ -21,7 +21,7 @@ export async function observeSqlUpload(
       if (response.ok) {
         last = await response.json();
         if (!signal.aborted) options?.onProgress?.(last);
-        if (last.result || ['completed','failed','needs_reupload'].includes(last.status)) return last;
+        if ((last.result && (options?.resultReady?.(last.result) ?? true)) || ['completed','failed','needs_reupload'].includes(last.status)) return last;
       } else if (response.status === 503) {
         const body = await response.json().catch(() => null);
         if (body?.detail?.code === 'sql_upload_dependency_unavailable')
