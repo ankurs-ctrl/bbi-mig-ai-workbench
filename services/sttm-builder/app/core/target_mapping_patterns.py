@@ -1015,6 +1015,7 @@ class TargetMappingPatternService:
         patterns: list[TargetMappingPatternV2],
         processing_generation: str | None = None,
         sttm_id: str | None = None,
+        publication_version_id: str | None = None,
     ) -> FIRLearningJobResponse:
         patterns = self._persisted_job_patterns(patterns)
         # A re-upload of identical evidence must resume the same durable job,
@@ -1025,6 +1026,7 @@ class TargetMappingPatternService:
             {
                 "asset_id": asset_id,
                 "project_id": project_id,
+                **({"sttm_id": sttm_id, "publication_version_id": publication_version_id} if publication_version_id else {}),
                 "extraction_version": extraction_version,
                 **({'processing_generation': processing_generation} if processing_generation else {}),
                 "pattern_content_hashes": sorted(
@@ -1075,7 +1077,7 @@ class TargetMappingPatternService:
             (
                 "agent_semantic_enrichment",
                 asset_id,
-                {"asset_id": asset_id, "pattern_count": len(patterns), **({"sttm_id": sttm_id} if sttm_id else {})},
+                {"asset_id": asset_id, "pattern_count": len(patterns), **({"sttm_id": sttm_id} if sttm_id else {}), **({"publication_version_id": publication_version_id} if publication_version_id else {})},
             ),
             (
                 "pattern_conflict_analysis",
@@ -1563,11 +1565,12 @@ class TargetMappingPatternService:
                 "budget_exhausted",
                 "budget_ledger_unavailable",
                 "concurrency_limit",
+                "scope_pending",
             }:
                 raise _FIRWorkDeferred(
                     f"FIR agent work deferred: {status.replace('_', ' ')}."
                 )
-            if status != "success" or not response.get("agent_invoked") or response.get("errors"):
+            if status != "success" or not response.get("agent_invoked") or response.get("errors") or response.get("persisted_agent_outcomes_verified") is not True:
                 if self._is_transient_failure(RuntimeError(str(response.get("errors") or ""))):
                     raise TimeoutError("The native FIR agent encountered a transient dependency failure.")
                 raise RuntimeError(
@@ -1576,7 +1579,7 @@ class TargetMappingPatternService:
             return {
                 "asset_id": payload.get("asset_id"),
                 "status": "agent_response_received",
-                "persisted_agent_outcomes_verified": False,
+                "persisted_agent_outcomes_verified": True,
                 "observability_run_id": response.get("observability_run_id"),
                 "agent_result": response,
             }
@@ -1775,12 +1778,14 @@ class TargetMappingPatternService:
             if agent_result.get("status") == "routine_enrichment_complete":
                 readiness, recommendations, visibility = "ready", 0, "not_applicable"
             else:
-                if verify_outputs:
+                if (agent_result.get("agent_result") or agent_result).get("outcome_kind") == "verified_no_change":
+                    recommendations, visibility = 0, "not_applicable"
+                elif verify_outputs:
                     recommendations, visibility = self._learning_output_status(
                         data.get("ASSET_ID"), data.get("PROJECT_ID"), target_progress,
                         run_id=agent_result.get("observability_run_id"),
                     )
-                readiness = "ready" if visibility == "verified" else "verification_pending"
+                readiness = "ready" if visibility in {"verified", "not_applicable"} else "verification_pending"
 
         completed_stages = 0
         for stage, expected in (("document_parse", 1), ("semantic_enrichment", discovered),
@@ -1807,6 +1812,9 @@ class TargetMappingPatternService:
             failed_work_item_count=dead_letters,
             readiness=readiness,
             recommendations_generated=recommendations,
+            agent_outcome=("routine_no_change" if agent_result.get("status") == "routine_enrichment_complete"
+                           else (agent_result.get("agent_result") or agent_result).get("outcome_kind")),
+
             search_visibility=visibility,
             failures=list(failures.values()),
             warnings=[failure.message for failure in failures.values()],
@@ -1821,35 +1829,39 @@ class TargetMappingPatternService:
         if not asset_id or not project_id or not run_id:
             return None, "unverified"
         qualify = self._settings.qualify_metadata_object_name
-        patterns = [item["pattern_id"] for item in target_progress if item["pattern_id"]]
         try:
             rows = self._session.sql(f"""
-                SELECT r.AGENT_RECOMMENDATION_ID AS KNOWLEDGE_ID, v.SEARCH_TEXT
+                SELECT r.AGENT_RECOMMENDATION_ID AS KNOWLEDGE_ID, v.SEARCH_TEXT, outcome.OUTCOME_KIND
                 FROM {qualify('TBL_FIR_AGENT_RECOMMENDATIONS')} r
+                JOIN {qualify('TBL_FIR_RUN_OUTCOMES')} outcome
+                  ON outcome.OUTCOME_ID=r.AGENT_RECOMMENDATION_ID AND outcome.FIR_RECORD_ID=r.FIR_RECORD_ID
+                 AND outcome.OUTCOME_KIND IN ('new_recommendation','reused_recommendation')
+                JOIN {qualify('TBL_FIR_RUN_EVIDENCE')} admitted
+                  ON admitted.RUN_ID=outcome.RUN_ID AND admitted.FIR_RECORD_ID=outcome.FIR_RECORD_ID
                 JOIN {qualify('TBL_FIR_RUN_OBSERVABILITY')} invocation
-                  ON invocation.RUN_ID = r.AGENT_PAYLOAD:fir_run_id::VARCHAR
+                  ON invocation.RUN_ID = outcome.RUN_ID
                  AND invocation.STATUS = 'success'
                  AND invocation.ASSET_ID = ? AND invocation.PROJECT_ID = ?
                  AND invocation.RUN_ID = ?
-                 AND r.CREATED_AT BETWEEN invocation.STARTED_AT AND invocation.COMPLETED_AT
+                 AND outcome.CREATED_AT BETWEEN invocation.STARTED_AT AND invocation.COMPLETED_AT
                 LEFT JOIN {qualify('TBL_AGENT_FIR_360')} d ON r.FIR_RECORD_ID = d.FIR_RECORD_ID
                 LEFT JOIN {qualify('VW_FIR_KNOWLEDGE_SEARCH')} v
                   ON v.KNOWLEDGE_ID = r.AGENT_RECOMMENDATION_ID AND v.KNOWLEDGE_TYPE = 'recommendation'
                 WHERE r.STATUS = 'active'
                   AND COALESCE(NULLIF(r.PROJECT_ID, ''), r.APPLICABLE_PROJECTS[0]::VARCHAR, d.PROJECT_ID) = ?
-                  AND (d.FEEDBACK_PAYLOAD:sql_asset_id::VARCHAR = ?
-                       OR ARRAY_CONTAINS(TO_VARIANT(?::VARCHAR), COALESCE(r.EVIDENCE_IDS::ARRAY, ARRAY_CONSTRUCT()))
-                       OR ARRAYS_OVERLAP(COALESCE(r.EVIDENCE_IDS::ARRAY, ARRAY_CONSTRUCT()), PARSE_JSON(?)::ARRAY))
-            """, [asset_id, str(project_id), run_id, str(project_id), asset_id, asset_id, json.dumps(patterns)]).collect(
+                  AND admitted.PROJECT_ID = ?
+            """, [asset_id, str(project_id), run_id, str(project_id), str(project_id)]).collect(
                 statement_params={"STATEMENT_TIMEOUT_IN_SECONDS": 3})
             outcomes = {str(row["KNOWLEDGE_ID"]): str(row["SEARCH_TEXT"] or "") for row in rows}
+            generated = len({str(row["KNOWLEDGE_ID"]) for row in rows
+                             if row["OUTCOME_KIND"] == "new_recommendation"})
         except Exception:
             logger.warning("Unable to verify persisted FIR recommendation outcomes", exc_info=True)
             return None, "unverified"
         if not outcomes:
             return None, "unverified"
         if len(outcomes) > 100 or not all(text.strip() for text in outcomes.values()):
-            return len(outcomes), "pending"
+            return generated, "pending"
         filters = [{"@eq": {"KNOWLEDGE_ID": item_id}} for item_id in outcomes]
         indexed_ids = filters[0] if len(filters) == 1 else {"@or": filters}
         payload = {
@@ -1868,10 +1880,10 @@ class TargetMappingPatternService:
             if isinstance(result, str):
                 result = json.loads(result)
             found = {str(hit.get("KNOWLEDGE_ID")) for hit in result.get("results", [])}
-            return len(outcomes), "verified" if outcomes.keys() <= found else "pending"
+            return generated, "verified" if outcomes.keys() <= found else "pending"
         except Exception:
             logger.warning("Unable to verify FIR Cortex Search visibility", exc_info=True)
-            return len(outcomes), "unverified"
+            return generated, "unverified"
 
     def list_jobs(
         self,

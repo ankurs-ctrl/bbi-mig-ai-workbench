@@ -2398,3 +2398,20 @@ def test_relationship_overrides_round_trip_in_context_and_compiler_graph():
     for model in (context, edge):
         restored = type(model).model_validate_json(model.model_dump_json())
         assert {name: getattr(restored, name) for name in overrides} == overrides
+
+@pytest.mark.parametrize("definition", ["SELECT ID FROM DB.SRC.USERS", "SELECT ID FROM DB.SRC.USERS WHERE ID > 0"])
+def test_sql_to_ui_recovers_only_proven_shared_definition(definition):
+    service = MappingSqlService(session=_Session(), analyst_client=_Analyst())
+    response = service.parse(MappingSqlParseRequest(
+        sql="WITH users AS (SELECT ID FROM DB.SRC.USERS) SELECT a.ID FROM users a LEFT JOIN users b ON a.ID=b.ID",
+        current_workspace={"derived_sources": [
+            {"relation_id": "saved-definition", "alias": "users", "sql_text": definition},
+            {"relation_id": "existing-instance", "alias": "a", "definition_relation_id": "saved-definition"},
+        ]},
+    ))
+    parsed = response.parsed_workspace["parsed_document"]
+    cte = next(cte for cte in parsed["ctes"] if cte["name"].upper() == "USERS")
+    if "WHERE" in definition:
+        assert "existing_relation_id" not in cte
+    else:
+        assert cte["existing_relation_id"] == "saved-definition"

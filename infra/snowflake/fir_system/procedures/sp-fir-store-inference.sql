@@ -12,6 +12,8 @@ DROP PROCEDURE IF EXISTS __STTM_METADATA_NAMESPACE__.SP_FIR_STORE_INFERENCE(
     VARCHAR, VARCHAR, VARCHAR, VARCHAR, FLOAT, VARCHAR, VARCHAR
 );
 
+DROP PROCEDURE IF EXISTS __STTM_METADATA_NAMESPACE__.SP_FIR_STORE_INFERENCE(VARCHAR, VARCHAR, VARCHAR, VARCHAR, FLOAT, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR);
+
 CREATE OR REPLACE PROCEDURE __STTM_METADATA_NAMESPACE__.SP_FIR_STORE_INFERENCE(
     "FIR_RECORD_ID" VARCHAR,
     "INFERENCE_TYPE" VARCHAR,
@@ -25,7 +27,8 @@ CREATE OR REPLACE PROCEDURE __STTM_METADATA_NAMESPACE__.SP_FIR_STORE_INFERENCE(
     "CONTEXT_KEY" VARCHAR DEFAULT NULL,
     "EVIDENCE_IDS" VARCHAR DEFAULT NULL,
     "CONTRADICTIONS" VARCHAR DEFAULT NULL,
-    "VALIDATION_STATUS" VARCHAR DEFAULT 'unvalidated'
+    "VALIDATION_STATUS" VARCHAR DEFAULT 'unvalidated',
+    "FIR_RUN_ID" VARCHAR DEFAULT NULL
 )
 RETURNS VARIANT
 LANGUAGE PYTHON
@@ -54,8 +57,7 @@ def store_inference(
     context_key: str = None,
     evidence_ids: str = None,
     contradictions: str = None,
-    validation_status: str = 'unvalidated'
-) -> dict:
+    validation_status: str = 'unvalidated', fir_run_id: str = None) -> dict:
     """Store the agent's inference analysis into TBL_AGENT_FIR_360 and TBL_WORKBENCH_INFERENCES."""
 
     inference_id = str(uuid.uuid4())
@@ -79,10 +81,12 @@ def store_inference(
     # different context key for the stored learning.
     lineage_rows = session.sql("""
         SELECT FIR_RECORD_ID, CONTEXT_KEY, FIR_RECORD_KEY
-        FROM __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360
-        WHERE FIR_RECORD_ID = ? OR FIR_RECORD_KEY = ?
+        FROM __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 f
+        WHERE (FIR_RECORD_ID = ? OR FIR_RECORD_KEY = ?) AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
+              JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+              WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=f.FIR_RECORD_ID)
         LIMIT 1
-    """, [fir_record_id, fir_record_id]).collect() if fir_record_id else []
+    """, [fir_record_id, fir_record_id, fir_run_id]).collect() if fir_record_id else []
     if not lineage_rows:
         return {
             'status': 'rejected',
@@ -202,6 +206,11 @@ def store_inference(
             ) SELECT UUID_STRING(), ?, ?, 'contradiction', 'contradicts', 1.0, PARSE_JSON(?)
         """, [inference_id, str(contradiction), json.dumps({'value': contradiction})]).collect()
 
+    session.sql("""
+        INSERT INTO __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_OUTCOMES
+            (RUN_ID,FIR_RECORD_ID,OUTCOME_KIND,OUTCOME_ID)
+        SELECT ?,?, 'new_inference', ?
+    """, [fir_run_id, fir_record_id, inference_id]).collect()
     return {
         'status': 'success',
         'inference_id': inference_id,

@@ -70,7 +70,7 @@ import type {
 import type { JoinConfig, MappingState } from '@/features/sttm/types/sttm.types';
 import type { SqlUploadResult } from '@/features/sttm/mapping/sql-bundle-review-panel';
 import { buildSqlUploadWorkspace } from '@/features/sttm/mapping/sql-upload-workspace';
-import { workspaceDerivedSources } from '@/features/sttm/shared/derived-source-closure';
+import { selectedDerivedRelations, workspaceDerivedSources } from '@/features/sttm/shared/derived-source-closure';
 import {
   buildMappingCompilerContextHash,
   selectMappingSqlArtifact,
@@ -631,7 +631,7 @@ function MappingPageContent() {
     [sources],
   );
   const selectedDerivedSourceRecords = useMemo(
-    () => derivedSources.filter((source) => source.isSelected),
+    () => selectedDerivedRelations(derivedSources),
     [derivedSources],
   );
 
@@ -1051,7 +1051,7 @@ function MappingPageContent() {
           resolved_fqn: fqn, resolution_status: 'resolved', reference_role: 'source',
         })),
       },
-    });
+    }, { existingDerivedSources: selectedDerivedSourceRecords });
     const parsedMappings = parsedWorkspace.mappings.map((mapping, index) => {
       const serverRow = workspace.mapping_rows?.[index];
       const attribute = serverRow?.mapping_mode === 'attribute';
@@ -1081,6 +1081,7 @@ function MappingPageContent() {
     activeSttmId,
     editableSql,
     refreshAssistantSignals,
+    selectedDerivedSourceRecords,
     targetAttributeGroup,
   ]);
 
@@ -1502,6 +1503,7 @@ function MappingPageContent() {
           target_table: selectedTargetQualifiedName,
           mapping_rows: mappedMappings,
           relationships: relationshipPayload,
+          derived_sources: compilerRelationGraph.nodes.filter(node => node.kind !== "PHYSICAL_TABLE" && !node.definition_relation_id),
           filters: sourceFilterSql ? [{ sql_fragment: sourceFilterSql }] : [],
         },
       });

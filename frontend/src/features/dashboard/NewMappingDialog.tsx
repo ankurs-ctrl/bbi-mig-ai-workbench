@@ -1002,18 +1002,33 @@ export default function NewMappingDialog({
                       onProjectValueSelectionChange={setSelectedProjectValueNames}
                       onUploadStatusChange={(next) => setUploadResult(current =>
                         current?.upload_request_id === next.upload_request_id && current?.asset_id === next.asset_id
-                          ? {...current,...next,import_preview:{...next.import_preview,table_references:current.import_preview?.table_references ?? next.import_preview?.table_references}}
+                          && (!current.project_id || current.project_id === next.project_id)
+                          && (!current.processing_generation || next.processing_generation === current.processing_generation)
+                          ? {
+                              ...current, ...next,
+                              reference_enrichment: current.verified_reference_binding && next.reference_enrichment?.status === "queued"
+                                ? current.reference_enrichment : next.reference_enrichment,
+                              parsed_summary: current.verified_reference_binding ? {
+                                ...current.parsed_summary, ...next.parsed_summary,
+                                bound_where_sql: current.parsed_summary?.bound_where_sql,
+                                source_clause_diagnostics: current.parsed_summary?.source_clause_diagnostics,
+                              } : next.parsed_summary,
+                              import_preview: {...next.import_preview, table_references: current.verified_reference_binding
+                                ? current.import_preview?.table_references : next.import_preview?.table_references},
+                            }
                           : current)}
-                      onReferencesChange={(assetId, requestId, references, binding) => setUploadResult((current) =>
-                        current?.asset_id === assetId && current.upload_request_id === requestId ? {
-                          ...current,
-                          ...(binding ? {parsed_summary: {...current.parsed_summary, ...binding}} : {}),
-                          import_preview: { ...current.import_preview, table_references: references },
-                        } : current)}
                       onReferenceChecksUnavailable={(assetId, requestId) => setUploadResult(current =>
                         current?.asset_id === assetId && current.upload_request_id === requestId
-                          && current.reference_enrichment?.status === "queued"
-                          ? {...current, reference_enrichment: {status: "incomplete"}} : current)}
+                          ? { ...current, reference_enrichment: { status: "incomplete" } } : current)}
+                      onReferencesChange={(assetId, requestId, references, binding, generation) => setUploadResult((current) =>
+                        current?.asset_id === assetId && current.upload_request_id === requestId
+                          && (!current.processing_generation || current.processing_generation === generation) ? {
+                          ...current,
+                          processing_generation: generation ?? current.processing_generation,
+                          verified_reference_binding: true,
+                          parsed_summary: binding ? { ...current.parsed_summary, ...binding } : current.parsed_summary,
+                          import_preview: { ...current.import_preview, table_references: references },
+                        } : current)}
                     />
                   ) : null}
                   {uploadResult.learning_coverage ? (

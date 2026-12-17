@@ -30,11 +30,17 @@ def load_env_file(env_path: Path) -> dict[str, str]:
     return values
 
 
-def render_sql(raw_sql: str, namespace: str, warehouse: str) -> str:
+def render_sql(raw_sql: str, namespace: str, warehouse: str, env: dict[str, str] | None = None) -> str:
+    env = env or {}
+    semantic_namespace = ".".join((env.get("SNOWFLAKE_SEMANTIC_VIEWS_DATABASE", namespace.split(".")[0]), env.get("SNOWFLAKE_SEMANTIC_VIEWS_SCHEMA", namespace.split(".")[1])))
     return (
         raw_sql
         .replace("__STTM_METADATA_NAMESPACE__", namespace)
         .replace("__WAREHOUSE_NAME__", warehouse)
+        .replace("__SEMANTIC_REGISTRY_NAMESPACE__", semantic_namespace)
+        .replace("__SEMANTIC_TABLE_VIEWS_OBJECT__", env.get("SNOWFLAKE_SEMANTIC_TABLE_VIEWS_TABLE", "LATEST_TABLE_VIEWS"))
+        .replace("__SEMANTIC_COLUMN_VIEWS_OBJECT__", env.get("SNOWFLAKE_SEMANTIC_COLUMN_VIEWS_TABLE", "LATEST_COLUMN_VIEWS"))
+        .replace("__SEMANTIC_NATIVE_VIEWS_OBJECT__", env.get("SNOWFLAKE_SEMANTIC_NATIVE_VIEWS_TABLE", "LATEST_NATIVE_VIEWS"))
         .replace(SOURCE_NAMESPACE, namespace)
     )
 
@@ -111,23 +117,24 @@ def main() -> None:
         proc_files = [
             ("SP_FIR_READ_DOCUMENTS", "infra/snowflake/fir_system/procedures/sp-fir-read-documents.sql"),
             ("SP_FIR_READ_PENDING_RECORDS", "infra/snowflake/fir_system/procedures/sp-fir-read-pending-records.sql"),
+            ("SP_FIR_READ_SEMANTIC_EVIDENCE", "infra/snowflake/fir_system/procedures/sp-fir-read-semantic-evidence.sql"),
             ("SP_FIR_STORE_INFERENCE", "infra/snowflake/fir_system/procedures/sp-fir-store-inference.sql"),
             ("SP_FIR_STORE_RECOMMENDATION", "infra/snowflake/fir_system/procedures/sp-fir-store-recommendation.sql"),
+            ("SP_FIR_RECORD_NO_CHANGE", "infra/snowflake/fir_system/procedures/sp-fir-record-no-change.sql"),
             ("SP_FIR_RUN_AGENT_NATIVE", "infra/snowflake/fir_system/procedures/sp-fir-run-agent-native.sql"),
             ("SP_FIR_PRECOMPUTE_PERMUTATIONS", "infra/snowflake/fir_system/procedures/sp-fir-precompute-permutations.sql"),
         ]
         for label, rel_path in proc_files:
             sql_path = PROJECT_ROOT / rel_path
             if not sql_path.exists():
-                print(f"WARNING: {sql_path} not found, skipping", file=sys.stderr)
-                continue
+                raise RuntimeError(f"Required FIR deployment file is missing: {sql_path}")
             raw_sql = sql_path.read_text()
-            rendered = render_sql(raw_sql, namespace, warehouse)
+            rendered = render_sql(raw_sql, namespace, warehouse, env)
             statements.append((label, rendered))
 
     # 2. Deploy agent
     if not args.skip_agent:
-        spec_text = render_sql(spec_path.read_text(), namespace, warehouse)
+        spec_text = render_sql(spec_path.read_text(), namespace, warehouse, env)
         agent_stmt = render_agent_statement("AGT_FIR_SYSTEM", spec_text, namespace)
         statements.append(("AGT_FIR_SYSTEM", agent_stmt))
 
@@ -159,6 +166,10 @@ def main() -> None:
 
     connection = snowflake.connector.connect(**connect_kwargs)
     try:
+        if not args.skip_procedures:
+            with connection.cursor() as cursor:
+                for table in ("TBL_FIR_AGENT_BUDGET_LEDGER", "TBL_FIR_RUN_EVIDENCE", "TBL_FIR_RUN_OUTCOMES"):
+                    cursor.execute(f"SELECT 1 FROM {namespace}.{table} LIMIT 0")
         for label, sql in statements:
             print(f"→ Deploying {label}...")
             for cursor in connection.execute_stream(StringIO(sql), remove_comments=True):

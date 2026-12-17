@@ -957,6 +957,7 @@ def _resume_sql_upload_job(*, session_lease, settings, request_id, project_id):
                 session_lease=session_lease, upload_started=started,
                 processing_generation=row['PROCESSING_ID'], publication_owner=row, **payload['options'])
             response['upload_request_id'] = request_id
+            response['processing_generation'] = row['PROCESSING_ID']
             jobs.save(row, status='preview_ready', stage='verification_and_learning', result=response)
             logger.info('sql_upload.phase request_id=%s stage=preview_persisted duration_ms=%.1f', request_id, (time.perf_counter()-started)*1000)
         # Release the foreground lease before acquiring any background lease.
@@ -1437,6 +1438,8 @@ def get_sql_upload_references(
 ):
     """Return background table resolutions for an uploaded SQL asset."""
     parsed_summary = {}
+    identity = {"asset_id": asset_id, "project_id": project_id,
+                "upload_request_id": upload_request_id if isinstance(upload_request_id, str) else None}
     generation_filter = " AND COALESCE(ATTRIBUTES:verification_generation::STRING,'')=''"
     params = [asset_id, project_id]
     if not isinstance(upload_request_id,str) or not upload_request_id:
@@ -1444,7 +1447,7 @@ def get_sql_upload_references(
         durable = client.session.sql(f"SELECT REQUEST_ID FROM {requests_table} WHERE PROJECT_ID=? AND RESULT_PAYLOAD:asset_id::STRING=? AND REQUESTED_BY=CURRENT_USER() AND REQUESTED_ROLE=CURRENT_ROLE() LIMIT 1",
             [project_id,asset_id]).collect()
         if durable:
-            return {'asset_id':asset_id,'status':'request_identity_required','table_references':[],
+            return {**identity,'status':'request_identity_required','table_references':[],
                 'message':'Reopen the saved upload request to read its exact processing snapshot.'}
     if isinstance(upload_request_id, str) and upload_request_id:
         job = SqlUploadJobs(client.session, settings).get(upload_request_id, project_id)
@@ -1453,6 +1456,7 @@ def get_sql_upload_references(
         generation_filter = ' AND ATTRIBUTES:verification_generation::STRING=?'
         params = [asset_id, project_id, job['PROCESSING_ID']]
         parsed_summary = job['RESULT_PAYLOAD'].get('parsed_summary') or {}
+        identity['processing_generation'] = job['PROCESSING_ID']
     table = settings.qualify_metadata_object_name("TBL_FIR_ASSET_TABLE_REFERENCES")
     try:
         rows = client.session.sql(
@@ -1468,7 +1472,7 @@ def get_sql_upload_references(
         ).collect(statement_params={"STATEMENT_TIMEOUT_IN_SECONDS": 10})
     except Exception as exc:
         logger.warning("SQL reference lookup failed for %s: %s", asset_id, exc)
-        return {"asset_id": asset_id, "status": "unavailable", "table_references": []}
+        return {**identity, "status": "unavailable", "table_references": []}
     references: list[dict[str, object]] = []
     for row in rows:
         candidates = row["CANDIDATE_FQNS"]
@@ -1510,7 +1514,7 @@ def get_sql_upload_references(
                     item.update(catalog_status="available", catalog_columns=lookup.columns[parts])
         binding = bind_upload_where(parsed_summary, references)
     return {
-        "asset_id": asset_id,
+        **identity,
         "source_where_binding": binding,
         "status": "ready" if references and all(
             item.get('catalog_status') == 'available'

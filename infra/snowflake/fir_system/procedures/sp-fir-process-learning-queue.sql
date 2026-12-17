@@ -339,6 +339,7 @@ def _run_agent(session, job_id, asset_id):
             "budget_exhausted",
             "budget_ledger_unavailable",
             "concurrency_limit",
+            "scope_pending",
         ):
             session.sql(f"""
                 UPDATE {NAMESPACE}.TBL_FIR_LEARNING_WORK_ITEMS
@@ -357,7 +358,7 @@ def _run_agent(session, job_id, asset_id):
                   AND LEASE_EXPIRES_AT > CURRENT_TIMESTAMP()
             """).collect()
             return status
-        if status != "success" or not response.get("agent_invoked") or response.get("errors"):
+        if status != "success" or not response.get("agent_invoked") or response.get("errors") or response.get("persisted_agent_outcomes_verified") is not True:
             errors = str(response.get("errors") or "").lower()
             if "anaconda" in errors and ("sfdb" in errors or "snowflake database is not installed" in errors):
                 raise RuntimeError("fir_agent_package_unavailable")

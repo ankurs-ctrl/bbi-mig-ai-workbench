@@ -7,6 +7,7 @@ import type {
 } from "@/features/sttm/types/sttm.types";
 import type { SqlUploadResult } from "@/features/sttm/mapping/sql-bundle-review-panel";
 import { relationAliasFor } from "@/features/sttm/mapping/relation-alias";
+import { derivedSqlAlias } from "@/features/sttm/mapping/mapping-utils";
 import { sqlIdentifierKey, sqlIdentifierParts, sqlIdentifierSuffixMatches, renderSqlIdentifier } from "@/features/sttm/shared/sql-identifiers";
 import { scopedJoinEditing, type ScopedJoin } from '@/features/sttm/shared/scoped-join';
 
@@ -84,12 +85,12 @@ export function buildSqlUploadWorkspace(
   const existingById = new Map((options?.existingDerivedSources ?? []).map(source => [source.id, source]));
   const matchedSource = (item: Record<string, unknown>) => {
     const source = existingById.get(String(item.existing_relation_id ?? ''));
-    return source && String(item.name) === relationAliasFor(source.id, source.sourceName) ? source : undefined;
+    return source && sqlIdentifierKey((item.scope_contract as {name_sql?: string} | undefined)?.name_sql ?? item.name) === sqlIdentifierKey(derivedSqlAlias(source)) ? source : undefined;
   };
   for (const item of ctes) {
     const contract = item.scope_contract as Record<string, unknown> | undefined;
     if (!contract?.parent_scope_id || contract.parent_scope_id === (parsed?.query_scopes ?? []).find(scope => !scope.parent_scope_id)?.scope_id) {
-      const existingAlias = [...existingById.values()].some(source => relationAliasFor(source.id, source.sourceName) === item.name);
+      const existingAlias = [...existingById.values()].some(source => sqlIdentifierKey(derivedSqlAlias(source)) === sqlIdentifierKey((item.scope_contract as {name_sql?: string} | undefined)?.name_sql ?? item.name));
       if (existingAlias && !matchedSource(item)) {
         throw new Error('The generated CTE definition changed. Edit the existing derived source to update its definition; no replacement identities or mapping changes were applied.');
       }
@@ -228,6 +229,8 @@ export function buildSqlUploadWorkspace(
     return cteName ? (outerMatch ? canonicalCteId(outerMatch) : matches.length === 1 ? canonicalCteId(matches[0]) : null) : resolvePhysical(name);
   };
   const workspaceAliasFor = (relationId: string): string => {
+    const existing = existingById.get(relationId);
+    if (existing) return derivedSqlAlias(existing);
     if (relationId.startsWith("sql-cte:")) {
       return relationAliasFor(relationId, existingById.get(relationId)?.sourceName ?? relationId.split(":").pop() ?? relationId);
     }
@@ -266,7 +269,7 @@ export function buildSqlUploadWorkspace(
     }
   }
 
-  if (hasCatalogEvidence && unresolvedIdentities.length) {
+  if (unresolvedIdentities.length) {
     // The workspace has an unresolved-name list, but no unresolved relation
     // nodes that could safely carry these edges. Do not create a partial graph.
     const denied = references.filter(reference => accessDenied(reference) && reference.reference_role === "source")

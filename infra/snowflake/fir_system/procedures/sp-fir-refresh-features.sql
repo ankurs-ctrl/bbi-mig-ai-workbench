@@ -16,6 +16,13 @@ from datetime import datetime
 
 NS = "__STTM_METADATA_NAMESPACE__"
 SEM_NS = "__SEMANTIC_REGISTRY_NAMESPACE__"
+SEM_TABLE_OBJECT = "__SEMANTIC_TABLE_VIEWS_OBJECT__"
+SEM_COLUMN_OBJECT = "__SEMANTIC_COLUMN_VIEWS_OBJECT__"
+
+
+def _registry_object(name):
+    return name if name.count('.') == 2 else f"{SEM_NS}.{name}"
+
 
 
 def _json(value, default):
@@ -151,7 +158,7 @@ def refresh_features(session, mode='freshness'):
     rows = session.sql(f"""
         SELECT DATABASE_NAME, SCHEMA_NAME, TABLE_NAME, FQN, ROW_COUNT,
                COLUMN_SET_HASH, LAST_ALTERED_TS, SEMANTIC_VIEW
-        FROM {SEM_NS}.LATEST_TABLE_VIEWS
+        FROM {_registry_object(SEM_TABLE_OBJECT)}
     """).collect()
     catalog = {}
     for row in rows:
@@ -160,6 +167,16 @@ def refresh_features(session, mode='freshness'):
         catalog[str(row['TABLE_NAME']).upper()] = canonical if str(row['TABLE_NAME']).upper() not in catalog else ''
         catalog[f"{str(row['SCHEMA_NAME']).upper()}.{str(row['TABLE_NAME']).upper()}"] = canonical
     catalog = {key: value for key, value in catalog.items() if value}
+    if mode == 'profile':
+        previous = session.sql(f"""
+            SELECT TABLE_FQN, PROFILED_AT
+            FROM {NS}.TBL_FIR_PROFILE_FEATURES
+        """).collect()
+        ages = {str(item['TABLE_FQN']).upper(): str(item['PROFILED_AT'] or '') for item in previous}
+        # Rotate least recently profiled tables rather than rescanning the
+        # whole account each run. The metadata inventory itself is inexpensive.
+        rows = sorted(rows, key=lambda row: (ages.get(str(row['FQN'] or '').upper(), ''),
+                       str(row['FQN'] or '')))[:10]
     refreshed = 0
     skipped = 0
     failures = []
@@ -221,7 +238,7 @@ def refresh_features(session, mode='freshness'):
             elif mode == 'profile':
                 column_rows = session.sql(f"""
                     SELECT COLUMN_NAME, DATA_TYPE, ATTRIBUTE_VIEW
-                    FROM {SEM_NS}.LATEST_COLUMN_VIEWS
+                    FROM {_registry_object(SEM_COLUMN_OBJECT)}
                     WHERE UPPER(DATABASE_NAME)=? AND UPPER(SCHEMA_NAME)=? AND UPPER(TABLE_NAME)=?
                     ORDER BY COLUMN_NAME
                     LIMIT 50
@@ -257,7 +274,7 @@ def refresh_features(session, mode='freshness'):
                     ]
                 overlap_samples = [
                     _overlap_sample(session, candidate, catalog)
-                    for candidate in _relationship_candidates(semantic)
+                    for candidate in _relationship_candidates(semantic)[:3]
                 ]
                 session.sql(f"""
                     MERGE INTO {NS}.TBL_FIR_PROFILE_FEATURES target
@@ -280,6 +297,17 @@ def refresh_features(session, mode='freshness'):
             refreshed += 1
         except Exception as exc:
             failures.append({'table_fqn': str(row['FQN'] or ''), 'error': str(exc)})
+            if mode == 'profile':
+                try:
+                    session.sql(f"""
+                        MERGE INTO {NS}.TBL_FIR_PROFILE_FEATURES target
+                        USING (SELECT ? AS TABLE_FQN) source ON target.TABLE_FQN=source.TABLE_FQN
+                        WHEN MATCHED THEN UPDATE SET PROFILE_STATUS='failed', PROFILED_AT=CURRENT_TIMESTAMP()
+                        WHEN NOT MATCHED THEN INSERT (TABLE_FQN, PROFILE_STATUS) VALUES (?, 'failed')
+                    """, [table_fqn, table_fqn]).collect()
+                except Exception:
+                    pass  # The original failure remains visible in the task report.
+
     return {
         'status': 'success' if not failures else 'partial',
         'mode': mode,

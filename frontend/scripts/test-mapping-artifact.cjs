@@ -568,9 +568,16 @@ function syncEnvironment() {
   const env=reviewEnvironment();
   Object.assign(env,{activeProjectId:'p',knownSqlTables:[],selectedSourceTables:[],selectedTargetQualifiedName:'D.S.T',
     mappedMappings:[],relationshipPayload:[],sourceFilterSql:'',mappingSqlRequestPayload:{},
+    compilerRelationGraph:{nodes:[
+      {relation_id:'definition',kind:'DERIVED_SOURCE',sql_text:'SELECT ID FROM D.S.T'},
+      {relation_id:'occurrence',kind:'DERIVED_SOURCE',definition_relation_id:'definition'}
+    ]},
     validationRequestSignature:()=>String(env.sqlEditRevision.current),
     qualifiedNameToTableRef:()=>null,parseSourceColumns:()=>[],buildEditedInsertSql:sql=>sql,
-    dbService:{parseMappingSql:async()=>({valid:true,preview_sql:'SELECT a.NAME AS NAME FROM D.S.A a',parsed_workspace:{}})},
+    dbService:{parseMappingSql:async payload=>{
+      assert.deepEqual(payload.current_workspace.derived_sources.map(n=>n.relation_id),['definition']);
+      return {valid:true,preview_sql:'SELECT a.NAME AS NAME FROM D.S.A a',parsed_workspace:{}};
+    }},
     applyParsedSqlResult:(_result,commit)=>{if(commit){env.state.mappings=[{id:'name',expression:'a.NAME'}];env.calls.push(['synchronized']);}
       return {parsedMappings:[{targetColumn:'NAME',sourceColumns:['a.NAME'],expression:'a.NAME'}]};},
     handleValidateSql:async()=>({execution_ready:true}),reviewErrorRef:{current:null}});

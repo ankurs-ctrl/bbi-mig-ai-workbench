@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+import pytest
 
 from app.core.target_mapping_patterns import (
     TargetMappingPatternService,
@@ -399,9 +400,9 @@ def test_search_readiness_requires_the_persisted_recommendation_id_in_the_index(
             assert params is None and 'KNOWLEDGE_ID' in sql and 'project' in sql
             return SimpleNamespace(collect=lambda **_: [{'RESULT': {'results': hits}}])
         assert params[:3] == ['asset', 'project', 'firrun_current']
-        assert 'r.AGENT_PAYLOAD:fir_run_id::VARCHAR' in sql
-        assert 'r.CREATED_AT BETWEEN invocation.STARTED_AT AND invocation.COMPLETED_AT' in sql
-        return SimpleNamespace(collect=lambda **_: [{'KNOWLEDGE_ID': 'recommendation', 'SEARCH_TEXT': 'scope text'}])
+        assert 'TBL_FIR_RUN_OUTCOMES' in sql and 'TBL_FIR_RUN_EVIDENCE' in sql
+        assert 'outcome.CREATED_AT BETWEEN invocation.STARTED_AT AND invocation.COMPLETED_AT' in sql
+        return SimpleNamespace(collect=lambda **_: [{'KNOWLEDGE_ID': 'recommendation', 'SEARCH_TEXT': 'scope text', 'OUTCOME_KIND': 'new_recommendation'}])
     service._session = SimpleNamespace(sql=execute)
     hits = [{'KNOWLEDGE_ID': 'other'}]
     assert service._learning_output_status('asset', 'project', [], run_id=None) == (None, 'unverified')
@@ -431,7 +432,7 @@ def test_scoped_agent_enrichment_uses_native_runner_and_preserves_receipt():
     )
     session = Mock()
     session.sql.return_value.collect.return_value = [Row(PATTERN_COUNT=1, ESCALATION_COUNT=1)]
-    session.call.return_value = {'status': 'success', 'agent_invoked': True, 'errors': [], 'observability_run_id': 'firrun_1'}
+    session.call.return_value = {'status': 'success', 'agent_invoked': True, 'errors': [], 'observability_run_id': 'firrun_1', 'persisted_agent_outcomes_verified': True}
     service._session = session
     result = service._process_work_item('agent_semantic_enrichment',
                                         {'learning_job_id': 'job', 'asset_id': 'asset', 'pattern_count': 1})
@@ -440,4 +441,7 @@ def test_scoped_agent_enrichment_uses_native_runner_and_preserves_receipt():
     assert payload['learning_job_id'] == 'job'
     assert payload['processing_options']['priority_asset_id'] == 'asset'
     assert result['observability_run_id'] == 'firrun_1'
-    assert result['persisted_agent_outcomes_verified'] is False
+    assert result['persisted_agent_outcomes_verified'] is True
+    session.call.return_value['persisted_agent_outcomes_verified'] = False
+    with pytest.raises(RuntimeError, match='enrichment failed'):
+        service._process_work_item('agent_semantic_enrichment', {'learning_job_id': 'job', 'asset_id': 'asset', 'pattern_count': 1})

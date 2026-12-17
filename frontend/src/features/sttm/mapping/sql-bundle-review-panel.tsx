@@ -12,6 +12,8 @@ export type SqlUploadResult = {
   asset_id: string;
   upload_request_id?: string;
   project_id?: string;
+  processing_generation?: string;
+  verified_reference_binding?: boolean;
   filename?: string;
   learning_job_id?: string | null;
   reference_enrichment?: { status: string };
@@ -291,7 +293,7 @@ export function SqlBundleReviewPanel({
   onReferenceChecksUnavailable?: (assetId: string, requestId?: string) => void;
   onReferencesChange?: (
     assetId: string, requestId: string | undefined, references: Array<Record<string, unknown>>,
-    binding?: Partial<NonNullable<SqlUploadResult["parsed_summary"]>>,
+    binding?: Partial<NonNullable<SqlUploadResult["parsed_summary"]>>, generation?: string,
   ) => void;
 }) {
   const [section, setSection] = useState<ReviewSection>("Tables");
@@ -329,6 +331,12 @@ export function SqlBundleReviewPanel({
       markUnavailable(delayed);
       controller.abort();
     }, 60000);
+    let observedGeneration = result.processing_generation;
+    const matchesIdentity = (candidate: Record<string, unknown>) =>
+      candidate.asset_id === result.asset_id
+      && String(candidate.project_id ?? "") === String(projectId)
+      && (candidate.upload_request_id ?? undefined) === result.upload_request_id
+      && (!observedGeneration || candidate.processing_generation === observedGeneration);
     const refresh = async () => {
       attempts += 1;
       try {
@@ -340,9 +348,11 @@ export function SqlBundleReviewPanel({
             if (controller.signal.aborted) return;
             if (statusResponse.ok) {
               const receipt = await statusResponse.json();
-              receiptTerminal = ["completed","failed","needs_reupload"].includes(receipt.status);
+              receiptTerminal = false;
               if (controller.signal.aborted) return;
-              if (receipt.result?.asset_id === result.asset_id && receipt.result?.upload_request_id === result.upload_request_id) {
+              if (receipt.result && matchesIdentity(receipt.result) && receipt.request_id === result.upload_request_id) {
+                observedGeneration = receipt.result.processing_generation ?? observedGeneration;
+                receiptTerminal = ["completed","failed","needs_reupload"].includes(receipt.status);
                 const enrichment = receipt.result.reference_enrichment;
                 onUploadStatusChangeRef.current?.({ ...receipt.result, reference_enrichment:
                   receiptTerminal && enrichment?.status === "queued" ? { status: "incomplete" } : enrichment });
@@ -372,11 +382,12 @@ export function SqlBundleReviewPanel({
           if (!response.ok) throw new Error(`Reference lookup failed (${response.status})`);
           const body = await response.json();
           if (controller.signal.aborted) return;
-          if (Array.isArray(body.table_references)) {
+          if (matchesIdentity(body) && Array.isArray(body.table_references)) {
+            observedGeneration = body.processing_generation ?? observedGeneration;
             if (body.table_references.length) {
               setReferenceWarning(null);
               setTableReferences(body.table_references);
-              onReferencesChangeRef.current?.(result.asset_id, result.upload_request_id, body.table_references, body.source_where_binding);
+              onReferencesChangeRef.current?.(result.asset_id, result.upload_request_id, body.table_references, body.source_where_binding, body.processing_generation);
             }
             if (body.status === "ready") {
               referencesReady = true;
@@ -395,7 +406,7 @@ export function SqlBundleReviewPanel({
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(deadlineTimer); if (timer) clearTimeout(timer); };
-  }, [projectId, result.asset_id, result.upload_request_id]);
+  }, [projectId, result.asset_id, result.upload_request_id, result.processing_generation]);
 
   const coverage = result.import_preview?.coverage ?? {};
   const mappings =

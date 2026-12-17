@@ -214,6 +214,7 @@ deploy_procedures() {
   run_sql_file "SP_FIR_PRECOMPUTE_FROM_SEMANTIC_VIEW" "${FIR_DIR}/procedures/sp-fir-precompute-from-semantic-view.sql"
   run_sql_file "SP_FIR_PRECOMPUTE_PERMUTATIONS"       "${FIR_DIR}/procedures/sp-fir-precompute-permutations.sql"
   run_sql_file "SP_FIR_SCORE_RECOMMENDATIONS"         "${FIR_DIR}/procedures/sp-fir-score-recommendations.sql"
+  run_sql_file "SP_FIR_RECORD_NO_CHANGE"              "${FIR_DIR}/procedures/sp-fir-record-no-change.sql"
   run_sql_file "SP_FIR_RUN_AGENT_NATIVE"                  "${FIR_DIR}/procedures/sp-fir-run-agent-native.sql"
   run_sql_file "SP_FIR_PROCESS_LEARNING_QUEUE"        "${FIR_DIR}/procedures/sp-fir-process-learning-queue.sql"
   run_sql_file "SP_FIR_STREAM_KEEPALIVE"              "${FIR_DIR}/procedures/sp-fir-stream-keepalive.sql"
@@ -343,6 +344,10 @@ if [[ -f "${VENV_PYTHON}" && -f "${DEPLOY_AGENT_SCRIPT}" ]]; then
 else
   echo "  ⚠ Skipped: Python venv or deploy script not found."
   echo "    Run manually: python scripts/deploy_fir_agent.py --skip-procedures"
+  if [[ "${RESUME_TASKS}" == "true" && "${DRY_RUN}" == "false" ]]; then
+    echo "ERROR: Verify the FIR agent deployment before activating tasks." >&2
+    exit 1
+  fi
 fi
 echo ""
 

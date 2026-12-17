@@ -95,6 +95,7 @@ class FIRLearningJobResponse(BaseModel):
     failed_work_item_count: int = 0
     readiness: str = "processing"
     recommendations_generated: int | None = None
+    agent_outcome: str | None = None
     search_visibility: str = "pending"
     failures: list[FIRLearningFailure] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

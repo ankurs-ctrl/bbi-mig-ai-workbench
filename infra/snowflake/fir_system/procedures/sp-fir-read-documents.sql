@@ -5,10 +5,13 @@
 -- Returns full SQL text, metadata, and attributes for LLM analysis.
 -- ============================================================
 
+DROP PROCEDURE IF EXISTS __STTM_METADATA_NAMESPACE__.SP_FIR_READ_DOCUMENTS(INTEGER, VARCHAR, VARCHAR);
+
 CREATE OR REPLACE PROCEDURE __STTM_METADATA_NAMESPACE__.SP_FIR_READ_DOCUMENTS(
     "LIMIT_COUNT" INTEGER DEFAULT 10,
     "STATUS_FILTER" VARCHAR DEFAULT 'active',
-    "ASSET_ID" VARCHAR DEFAULT NULL
+    "ASSET_ID" VARCHAR DEFAULT NULL,
+    "FIR_RUN_ID" VARCHAR DEFAULT NULL
 )
 RETURNS VARIANT
 LANGUAGE PYTHON
@@ -24,7 +27,7 @@ from datetime import datetime
 SEM_NS = "__SEMANTIC_REGISTRY_NAMESPACE__"
 
 
-def read_documents(session, limit_count: int = 10, status_filter: str = 'active', asset_id: str = None) -> dict:
+def read_documents(session, limit_count: int = 10, status_filter: str = 'active', asset_id: str = None, fir_run_id: str = None) -> dict:
     """Read uploaded documents for the FIR agent to parse and understand."""
     results = {
         'status': 'success',
@@ -53,9 +56,12 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
                     STATUS,
                     CREATED_AT,
                     UPDATED_AT
-                FROM __STTM_METADATA_NAMESPACE__.TBL_WORKBENCH_CLIENT_SQL_ASSETS
-                WHERE SQL_ASSET_ID = ?
-            """, [asset_id]).collect()
+                FROM __STTM_METADATA_NAMESPACE__.TBL_WORKBENCH_CLIENT_SQL_ASSETS doc
+                WHERE SQL_ASSET_ID = ? AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
+                    JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+                    WHERE a.RUN_ID=? AND a.SQL_ASSET_ID=doc.SQL_ASSET_ID
+                      AND a.PROJECT_ID=TO_VARCHAR(doc.PROJECT_ID))
+            """, [asset_id, fir_run_id]).collect()
         else:
             rows = session.sql(f"""
                 SELECT
@@ -75,11 +81,14 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
                     STATUS,
                     CREATED_AT,
                     UPDATED_AT
-                FROM __STTM_METADATA_NAMESPACE__.TBL_WORKBENCH_CLIENT_SQL_ASSETS
-                WHERE STATUS = ?
+                FROM __STTM_METADATA_NAMESPACE__.TBL_WORKBENCH_CLIENT_SQL_ASSETS doc
+                WHERE STATUS = ? AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
+                    JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+                    WHERE a.RUN_ID=? AND a.SQL_ASSET_ID=doc.SQL_ASSET_ID
+                      AND a.PROJECT_ID=TO_VARCHAR(doc.PROJECT_ID))
                 ORDER BY CREATED_AT DESC
-                LIMIT {limit_count}
-            """, [status_filter]).collect()
+                LIMIT {max(1, min(int(limit_count or 10), 20))}
+            """, [status_filter, fir_run_id]).collect()
 
         results['total_found'] = len(rows)
 

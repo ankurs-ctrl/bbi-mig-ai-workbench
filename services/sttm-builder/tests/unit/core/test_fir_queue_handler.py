@@ -223,12 +223,13 @@ def test_profile_aggregates_all_columns_after_capping_sample():
     session.sql.side_effect = [
         query([{"FQN": "D.S.T", "DATABASE_NAME": "D", "SCHEMA_NAME": "S", "TABLE_NAME": "T", "ROW_COUNT": 10,
                 "COLUMN_SET_HASH": "hash", "SEMANTIC_VIEW": {}}]),
+        query([]),
         query([{"COLUMN_NAME": name, "DATA_TYPE": "TEXT", "ATTRIBUTE_VIEW": {}} for name in ["A", 'B"C']]),
         query([{"ROW_COUNT": 10, "NULL_COUNT_0": 0, "DISTINCT_COUNT_0": 3, "NULL_COUNT_1": 2, "DISTINCT_COUNT_1": 4}]),
         query([]),
     ]
     assert namespace["refresh_features"](session, "profile")["refreshed_count"] == 1
-    assert session.sql.call_count == 4
-    aggregation = session.sql.call_args_list[2].args[0]
+    assert session.sql.call_count == 5
+    aggregation = session.sql.call_args_list[3].args[0]
     assert 'COUNT_IF("B""C" IS NULL)' in aggregation
     assert 'LIMIT 100000' in aggregation and ') AS PROFILE_SAMPLE' in aggregation

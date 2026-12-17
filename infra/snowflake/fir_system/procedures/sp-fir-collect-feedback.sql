@@ -908,6 +908,13 @@ def _collect_publish_feedback(session, results: dict, retained_rows=None) -> int
         """).collect()
 
         for row in stream_data:
+            project_rows = session.sql("""
+                SELECT TO_VARCHAR(PROJECT_ID) PROJECT_ID
+                FROM __STTM_METADATA_NAMESPACE__.TBL_STTM WHERE STTM_ID=?
+            """, [row['STTM_ID']]).collect()
+            if len(project_rows) != 1 or not project_rows[0]['PROJECT_ID']:
+                raise ValueError('Publication FIR evidence is missing its project scope.')
+            project_id = project_rows[0]['PROJECT_ID']
             event_type = 'sttm.publish'
 
             fir_record_id = str(uuid.uuid4())
@@ -916,6 +923,8 @@ def _collect_publish_feedback(session, results: dict, retained_rows=None) -> int
 
             feedback_payload = {
                 'version_id': row['VERSION_ID'],
+                'publication_version_id': row['VERSION_ID'],
+                'project_id': project_id,
                 'sttm_id': row['STTM_ID'],
                 'version_number': row['VERSION_NUMBER'],
                 'revision_note': row['REVISION_NOTE'],
@@ -926,19 +935,21 @@ def _collect_publish_feedback(session, results: dict, retained_rows=None) -> int
                 MERGE INTO __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 target
                 USING (SELECT ? AS FIR_RECORD_KEY) source
                 ON target.FIR_RECORD_KEY = source.FIR_RECORD_KEY
+                WHEN MATCHED AND target.PROJECT_ID IS NULL THEN UPDATE SET PROJECT_ID=?,
+                    FEEDBACK_PAYLOAD=PARSE_JSON(?)
                 WHEN NOT MATCHED THEN INSERT (
                     FIR_RECORD_ID, FIR_RECORD_KEY,
                     SOURCE_TYPE, SOURCE_EVENT_TYPE,
-                    USER_ID, STTM_ID, ENTITY_TYPE, ENTITY_IDS,
+                    USER_ID, PROJECT_ID, STTM_ID, ENTITY_TYPE, ENTITY_IDS,
                     PROCESSING_STAGE, FEEDBACK_PAYLOAD,
                     INITIAL_CONFIDENCE, CURRENT_CONFIDENCE, TARGET_AGENTS,
                     CREATED_AT, UPDATED_AT
-                ) VALUES (?, ?, 'mapping_feedback', ?, ?, ?, 'sttm_version', PARSE_JSON(?), 'pending',
+                ) VALUES (?, ?, 'mapping_feedback', ?, ?, ?, ?, 'sttm_version', PARSE_JSON(?), 'pending',
                     PARSE_JSON(?), ?, ?, PARSE_JSON(?), CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())
             """, [
-                record_key,
+                record_key, project_id, json.dumps(feedback_payload),
                 fir_record_id, record_key,
-                event_type, row['PUBLISHED_BY'], row['STTM_ID'], json.dumps(entity_ids),
+                event_type, row['PUBLISHED_BY'], project_id, row['STTM_ID'], json.dumps(entity_ids),
                 json.dumps(feedback_payload),
                 _get_initial_confidence('mapping_feedback', event_type),
                 _get_initial_confidence('mapping_feedback', event_type),

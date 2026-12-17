@@ -18,6 +18,8 @@ DROP PROCEDURE IF EXISTS __STTM_METADATA_NAMESPACE__.SP_FIR_STORE_RECOMMENDATION
     VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR
 );
 
+DROP PROCEDURE IF EXISTS __STTM_METADATA_NAMESPACE__.SP_FIR_STORE_RECOMMENDATION(VARCHAR, VARCHAR, VARCHAR, VARCHAR, INTEGER, VARCHAR, FLOAT, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, INTEGER, VARCHAR, VARCHAR);
+
 CREATE OR REPLACE PROCEDURE __STTM_METADATA_NAMESPACE__.SP_FIR_STORE_RECOMMENDATION(
     "FIR_RECORD_ID" VARCHAR,
     "TARGET_AGENT" VARCHAR,
@@ -49,7 +51,8 @@ CREATE OR REPLACE PROCEDURE __STTM_METADATA_NAMESPACE__.SP_FIR_STORE_RECOMMENDAT
     "GROUP_KEY" VARCHAR DEFAULT NULL,
     "CONTENT_VERSION" INTEGER DEFAULT 1,
     "SUPERSEDES_RECOMMENDATION_ID" VARCHAR DEFAULT NULL,
-    "EVIDENCE_SUMMARY" VARCHAR DEFAULT NULL
+    "EVIDENCE_SUMMARY" VARCHAR DEFAULT NULL,
+    "FIR_RUN_ID" VARCHAR DEFAULT NULL
 )
 RETURNS VARIANT
 LANGUAGE PYTHON
@@ -98,8 +101,7 @@ def store_recommendation(
     group_key: str = None,
     content_version: int = 1,
     supersedes_recommendation_id: str = None,
-    evidence_summary: str = None
-) -> dict:
+    evidence_summary: str = None, fir_run_id: str = None) -> dict:
     """Store the agent's crafted recommendation."""
 
     recommendation_id = str(uuid.uuid4())
@@ -145,8 +147,8 @@ def store_recommendation(
     milestone = _clean_identifier(milestone)
     question_id = _clean_identifier(question_id)
     scope_type = _clean_identifier(scope_type)
-    scope_key = _clean_identifier(scope_key)
-    group_key = _clean_identifier(group_key)
+    scope_key = None
+    group_key = None
     supersedes_recommendation_id = _clean_identifier(supersedes_recommendation_id)
 
     # Exact context is lineage data, not model-authored content. Prefer the
@@ -158,15 +160,18 @@ def store_recommendation(
             f.CONTEXT_KEY,
             f.FIR_RECORD_KEY,
             f.MILESTONE,
+            f.PROJECT_ID,
             e.SOURCE_TABLES,
             e.TARGET_TABLE,
             e.DERIVED_SOURCE_IDS
         FROM __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 f
         LEFT JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_CONTEXT_EVIDENCE e
           ON e.EVIDENCE_CONTEXT_ID = f.EVIDENCE_CONTEXT_ID
-        WHERE f.FIR_RECORD_ID = ? OR f.FIR_RECORD_KEY = ?
+        WHERE (f.FIR_RECORD_ID = ? OR f.FIR_RECORD_KEY = ?) AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
+              JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+              WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=f.FIR_RECORD_ID)
         LIMIT 1
-    """, [fir_record_id, fir_record_id]).collect() if fir_record_id else []
+    """, [fir_record_id, fir_record_id, fir_run_id]).collect() if fir_record_id else []
     if not lineage_rows:
         return {
             'status': 'rejected',
@@ -176,16 +181,25 @@ def store_recommendation(
 
     lineage = lineage_rows[0]
     fir_record_id = _clean_identifier(lineage['FIR_RECORD_ID'])
+    if supersedes_recommendation_id:
+        prior = session.sql("""
+            SELECT AGENT_RECOMMENDATION_ID
+            FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_RECOMMENDATIONS
+            WHERE AGENT_RECOMMENDATION_ID=? AND FIR_RECORD_ID=?
+        """, [supersedes_recommendation_id, fir_record_id]).collect()
+        if not prior:
+            return {'status':'rejected','error':'Superseded recommendation is outside the admitted FIR evidence.'}
+
     authoritative_context_key = (
         _clean_identifier(lineage['CONTEXT_KEY'])
         or _clean_identifier(lineage['FIR_RECORD_KEY'])
     )
     if authoritative_context_key and authoritative_context_key.startswith('ctx_'):
         context_key = authoritative_context_key
-    elif not (context_key and context_key.startswith('ctx_')):
+    else:
         context_key = None
     milestone = milestone or _clean_identifier(lineage['MILESTONE'])
-    target_fqn = (_clean_identifier(lineage['TARGET_TABLE']) or target_fqn)
+    target_fqn = _clean_identifier(lineage['TARGET_TABLE'])
     target_fqn = target_fqn.upper() if target_fqn else None
 
     # Checkpoint ownership is deterministic. Do not allow model-authored goal
@@ -232,23 +246,23 @@ def store_recommendation(
         or ''
     ).strip()
     options_parsed = _parse_json_safe(display_options)
-    projects_parsed = _parse_json_safe(applicable_projects)
+    projects_parsed = [str(lineage['PROJECT_ID'])]
+    payload_parsed.pop('fir_run_id', None)
+    payload_parsed['fir_run_id'] = fir_run_id
     tables_parsed = _parse_json_safe(applicable_tables)
     columns_parsed = _parse_json_safe(applicable_columns)
     evidence_parsed = _parse_json_safe(evidence_ids) or []
     schemas_parsed = _parse_json_safe(applicable_schemas) or []
     action_contract_parsed = _parse_json_safe(action_contract) or []
-    if not tables_parsed and (authoritative_sources or target_fqn):
-        tables_parsed = [
-            *authoritative_sources,
-            *([target_fqn] if target_fqn else []),
-        ]
-    if not schemas_parsed:
-        schemas_parsed = sorted({
+    tables_parsed = [
+        *authoritative_sources,
+        *([target_fqn] if target_fqn else []),
+    ]
+    schemas_parsed = sorted({
             '.'.join(str(table).split('.')[:2]).upper()
             for table in (tables_parsed or [])
             if len(str(table).split('.')) >= 2
-        })
+    })
 
     category_by_type = {
         'table_suggestion': 'source_discovery',
@@ -443,6 +457,11 @@ def store_recommendation(
           AND PROCESSING_STAGE = 'inference_generated'
     """, [recommendation_id, fir_record_id]).collect()
 
+    session.sql("""
+        INSERT INTO __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_OUTCOMES
+            (RUN_ID,FIR_RECORD_ID,OUTCOME_KIND,OUTCOME_ID)
+        SELECT ?,?, 'new_recommendation', ?
+    """, [fir_run_id, fir_record_id, recommendation_id]).collect()
     return {
         'status': 'success',
         'recommendation_id': recommendation_id,

@@ -8,13 +8,16 @@ DROP PROCEDURE IF EXISTS __STTM_METADATA_NAMESPACE__.SP_FIR_READ_PENDING_RECORDS
     INTEGER, VARCHAR
 );
 
+DROP PROCEDURE IF EXISTS __STTM_METADATA_NAMESPACE__.SP_FIR_READ_PENDING_RECORDS(INTEGER, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR);
+
 CREATE OR REPLACE PROCEDURE __STTM_METADATA_NAMESPACE__.SP_FIR_READ_PENDING_RECORDS(
     "BATCH_SIZE" INTEGER DEFAULT 50,
     "PROCESSING_STAGE" VARCHAR DEFAULT 'pending',
     "PROJECT_ID" VARCHAR DEFAULT NULL,
     "STTM_ID" VARCHAR DEFAULT NULL,
     "CONTEXT_KEY" VARCHAR DEFAULT NULL,
-    "SQL_ASSET_ID" VARCHAR DEFAULT NULL
+    "SQL_ASSET_ID" VARCHAR DEFAULT NULL,
+    "FIR_RUN_ID" VARCHAR DEFAULT NULL
 )
 RETURNS VARIANT
 LANGUAGE PYTHON
@@ -117,11 +120,13 @@ def read_pending_records(
     project_id: str = None,
     sttm_id: str = None,
     context_key: str = None,
-    sql_asset_id: str = None,
-) -> dict:
+    sql_asset_id: str = None, fir_run_id: str = None) -> dict:
     """Read raw pending records from TBL_AGENT_FIR_360 for agent processing."""
     filters = ["f.PROCESSING_STAGE = ?", "f.EVIDENCE_CONTEXT_ID IS NOT NULL", "e.EVIDENCE_STATUS = 'ready'"]
-    params = [processing_stage]
+    filters.append("""EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
+              JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+              WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=f.FIR_RECORD_ID)""")
+    params = [processing_stage, fir_run_id]
     for expression, value in (
         ("f.PROJECT_ID = ?", project_id),
         ("f.STTM_ID = ?", sttm_id),

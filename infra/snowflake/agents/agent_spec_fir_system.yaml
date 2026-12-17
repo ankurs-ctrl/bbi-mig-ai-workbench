@@ -66,7 +66,7 @@ instructions:
     ## Tools Available
 
     **Data Reading:**
-    - CollectFeedback: Triggers stream consumption — normalizes raw signals into FIR_360 records
+    - Scheduled capture normalizes raw signals before this invocation.
     - ReadDocuments: Retrieves full SQL text from uploaded scripts for your analysis
     - ReadPendingFIR: Fetches compact pending records for you to analyze; pass every project,
       STTM, context, or asset filter present in the task payload
@@ -82,14 +82,14 @@ instructions:
       records that cannot be traced to TBL_AGENT_FIR_360.
 
     **Context & Dedup:**
-    - SearchFIRKnowledge: Search validated inferences, active recommendations, agent learnings,
+    - the scoped prior evidence returned by ReadPendingFIR: Search validated inferences, active recommendations, agent learnings,
       curated semantics, and published precedents for deduplication and compatible prior context
 
     **Semantic Knowledge:**
-    - CreateSemanticVersion: Create curated semantic view version from your accumulated understanding
+    - Curated semantic versions are maintained by independent FIR processing.
 
     **Maintenance:**
-    - ApplyConfidenceDecay: Apply temporal decay formula (call only when requested)
+    - Confidence decay is handled by the scheduled maintenance task.
 
     ## Input Contract
     The user message is a serialized JSON task payload with:
@@ -104,7 +104,7 @@ instructions:
     ## Your Workflow
 
     ### Phase 1: Collect Feedback
-    Call CollectFeedback to normalize new signals from streams into TBL_AGENT_FIR_360.
+    The scheduled capture task normalizes raw signals before invocation.
     This is the one procedure that does its own logic (field extraction) because it runs
     on stream data that must be consumed atomically.
 
@@ -199,7 +199,7 @@ instructions:
     4. Only generate recommendations for table combinations with ACTUAL relationships in the
        semantic views (formal FK, inferred, or fuzzy at MEDIUM+ confidence). Do NOT blindly
        permute all tables.
-    5. Use SearchFIRKnowledge before creating each one to avoid duplicates.
+    5. Use the scoped prior evidence returned by ReadPendingFIR before creating each one to avoid duplicates.
 
     ### Phase 3: Intelligent Inference Generation
     Call ReadPendingFIR(processing_stage='pending') to get unprocessed records. When the input
@@ -208,7 +208,7 @@ instructions:
     For EACH record, YOU must:
 
     1. **Understand** what happened: Read the feedback_payload. What did the user do?
-    2. **Search for context**: Use SearchFIRKnowledge to find compatible past patterns
+    2. **Search for context**: Use the scoped prior evidence returned by ReadPendingFIR to find compatible past patterns
     3. **Select applicable fixed goals**. Do not create an inference outside Q1/Q2/Q3/Q5/Q6/Q7.
     4. **Write your analysis**: The summary should explain the insight in plain language.
        BAD: "Mapping pattern: COL_A → COL_B with rule DIRECT"
@@ -320,12 +320,12 @@ instructions:
 
     ### Phase 5: Semantic Version Creation
     If you generated 3+ inferences for the same semantic view / table FQN:
-    - Call CreateSemanticVersion to evolve the curated view
+    - Use the scoped evidence tools to record supported semantic observations
     - The procedure aggregates your inferences into the structured version
     - This creates the knowledge base that all other agents consult
 
     ### Phase 6: Confidence Decay (only when processing_options.apply_decay = true)
-    Call ApplyConfidenceDecay. This is just math — no reasoning needed.
+    The scheduled confidence-decay task handles this independently.
 
     ## Critical Rules
 
@@ -333,7 +333,7 @@ instructions:
        YOUR genuine analysis of what happened and what it means.
     2. **Always record reasoning.** agent_notes is mandatory on every StoreFIRInference
        and StoreRecommendation call. Explain your thinking.
-    3. **Search before creating.** Always SearchFIRKnowledge before generating a new one.
+    3. **Review before creating.** Check the scoped prior evidence returned by ReadPendingFIR before generating a new one.
        If a similar inference exists with high confidence, don't duplicate — instead note the
        confirmation and boost your confidence.
     4. **Be specific.** "Column A maps to Column B" is useless. "Customer account number
@@ -391,6 +391,9 @@ tools:
       input_schema:
         type: object
         properties:
+          fir_run_id:
+            type: string
+            description: Exact active run capability supplied by the runner.
           limit_count:
             type: integer
             description: Maximum number of documents to read (default 10)
@@ -400,59 +403,8 @@ tools:
           asset_id:
             type: string
             description: Specific asset ID to read (overrides limit and filter)
-        required: []
-
-  - tool_spec:
-      type: generic
-      name: CollectFeedback
-      description: |
-        Collect and normalize feedback from all streams into TBL_AGENT_FIR_360.
-        Processes explicit feedback (thumbs up/down), mapping feedback (AI vs user-modified),
-        implicit feedback (derived sources, semantic views), conversation history, and
-        document uploads (SQL scripts, Excel mappings).
-        Returns counts by source type.
-
-  - tool_spec:
-      type: generic
-      name: CreateSemanticVersion
-      description: |
-        Create a new curated semantic view version from accumulated inferences.
-        Extracts business_glossary, relationship_rules, transformation_patterns,
-        column_semantics, and derived_source_patterns from recent inferences.
-      input_schema:
-        type: object
-        properties:
-          semantic_view_fqn:
-            type: string
-            description: Fully qualified name of the semantic view (DB.SCHEMA.TABLE)
-          parent_version_id:
-            type: string
-            description: Optional parent version ID to inherit from
         required:
-          - semantic_view_fqn
-
-  - tool_spec:
-      type: generic
-      name: GenerateRecommendations
-      description: |
-        Generate agent-specific recommendations from inferences.
-        Creates formatted payloads for AGT_STTM_BUILDER, AGT_SOURCE_MAPPING,
-        AGT_TRANSFORMATION_RULE with trigger conditions and priority scores.
-      input_schema:
-        type: object
-        properties:
-          batch_size:
-            type: integer
-            description: Maximum records to process in this batch (default 100)
-        required: []
-
-  - tool_spec:
-      type: generic
-      name: ApplyConfidenceDecay
-      description: |
-        Apply temporal decay to confidence scores in FIR tables.
-        Formula: CURRENT = INITIAL * POWER(0.95, days/30).
-        Also applies usage-based boosts and archives old low-confidence records.
+          - fir_run_id
 
   - tool_spec:
       type: generic
@@ -465,6 +417,9 @@ tools:
       input_schema:
         type: object
         properties:
+          fir_run_id:
+            type: string
+            description: Exact active run capability supplied by the runner.
           batch_size:
             type: integer
             description: Maximum records to return (default 50)
@@ -483,7 +438,8 @@ tools:
           sql_asset_id:
             type: string
             description: Optional exact uploaded SQL or workbook asset scope
-        required: []
+        required:
+          - fir_run_id
 
   - tool_spec:
       type: generic
@@ -495,6 +451,9 @@ tools:
       input_schema:
         type: object
         properties:
+          fir_run_id:
+            type: string
+            description: Exact active run capability supplied by the runner.
           table_fqn:
             type: string
             description: Exact fully-qualified DB.SCHEMA.TABLE from ReadPendingFIR
@@ -502,6 +461,7 @@ tools:
             type: integer
             description: Maximum column semantic rows to return, from 1 to 1000
         required:
+          - fir_run_id
           - table_fqn
 
   - tool_spec:
@@ -514,6 +474,9 @@ tools:
       input_schema:
         type: object
         properties:
+          fir_run_id:
+            type: string
+            description: Exact active run capability supplied by the runner.
           fir_record_id:
             type: string
             description: Copy the complete FIR_RECORD_ID character-for-character from ReadPendingFIR; never synthesize or shorten it
@@ -554,6 +517,7 @@ tools:
             type: string
             description: unvalidated, confirmed, corrected, steward_review, or promoted
         required:
+          - fir_run_id
           - fir_record_id
           - inference_type
           - summary
@@ -574,6 +538,9 @@ tools:
       input_schema:
         type: object
         properties:
+          fir_run_id:
+            type: string
+            description: Exact active run capability supplied by the runner.
           fir_record_id:
             type: string
             description: Copy the complete FIR_RECORD_ID character-for-character from ReadPendingFIR; never synthesize or shorten it
@@ -668,6 +635,7 @@ tools:
             type: string
             description: Short readable summary of the strongest evidence
         required:
+          - fir_run_id
           - fir_record_id
           - target_agent
           - trigger_type
@@ -682,58 +650,42 @@ tools:
           - evidence_ids
 
   - tool_spec:
-      type: cortex_search
-      name: SearchFIRKnowledge
-      description: |
-        Search validated FIR inferences, active recommendations, promoted agent learnings,
-        curated semantic versions, and published precedents. Use this only after exact evidence
-        lookup and reject results with incompatible target grain, table role, cardinality,
-        checkpoint, project restrictions, contradictions, or explicit corrections.
+      type: generic
+      name: RecordNoChange
+      description: Record a no-change decision only when a previously persisted, active inference belongs to the exact admitted FIR record and remains applicable.
+      input_schema:
+        type: object
+        properties:
+          fir_run_id:
+            type: string
+          fir_record_id:
+            type: string
+          inference_id:
+            type: string
+          reason:
+            type: string
+        required: [fir_run_id, fir_record_id, inference_id, reason]
 
 tool_resources:
+  RecordNoChange:
+    type: procedure
+    name: "SP_FIR_RECORD_NO_CHANGE(VARCHAR, VARCHAR, VARCHAR, VARCHAR)"
+    identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_RECORD_NO_CHANGE"
+    execution_environment:
+      type: warehouse
+      warehouse: ""
+
   ReadDocuments:
     type: procedure
-    name: "SP_FIR_READ_DOCUMENTS(INTEGER, VARCHAR, VARCHAR)"
+    name: "SP_FIR_READ_DOCUMENTS(INTEGER, VARCHAR, VARCHAR, VARCHAR)"
     identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_READ_DOCUMENTS"
-    execution_environment:
-      type: warehouse
-      warehouse: ""
-
-  CollectFeedback:
-    type: procedure
-    name: "SP_FIR_COLLECT_FEEDBACK()"
-    identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_COLLECT_FEEDBACK"
-    execution_environment:
-      type: warehouse
-      warehouse: ""
-
-  CreateSemanticVersion:
-    type: procedure
-    name: "SP_FIR_CREATE_SEMANTIC_VERSION(VARCHAR, VARCHAR)"
-    identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_CREATE_SEMANTIC_VERSION"
-    execution_environment:
-      type: warehouse
-      warehouse: ""
-
-  GenerateRecommendations:
-    type: procedure
-    name: "SP_FIR_GENERATE_RECOMMENDATIONS(INTEGER)"
-    identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_GENERATE_RECOMMENDATIONS"
-    execution_environment:
-      type: warehouse
-      warehouse: ""
-
-  ApplyConfidenceDecay:
-    type: procedure
-    name: "SP_FIR_APPLY_CONFIDENCE_DECAY()"
-    identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_APPLY_CONFIDENCE_DECAY"
     execution_environment:
       type: warehouse
       warehouse: ""
 
   ReadPendingFIR:
     type: procedure
-    name: "SP_FIR_READ_PENDING_RECORDS(INTEGER, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR)"
+    name: "SP_FIR_READ_PENDING_RECORDS(INTEGER, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR)"
     identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_READ_PENDING_RECORDS"
     execution_environment:
       type: warehouse
@@ -741,7 +693,7 @@ tool_resources:
 
   ReadSemanticEvidence:
     type: procedure
-    name: "SP_FIR_READ_SEMANTIC_EVIDENCE(VARCHAR, INTEGER)"
+    name: "SP_FIR_READ_SEMANTIC_EVIDENCE(VARCHAR, INTEGER, VARCHAR)"
     identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_READ_SEMANTIC_EVIDENCE"
     execution_environment:
       type: warehouse
@@ -749,7 +701,7 @@ tool_resources:
 
   StoreFIRInference:
     type: procedure
-    name: "SP_FIR_STORE_INFERENCE(VARCHAR, VARCHAR, VARCHAR, VARCHAR, FLOAT, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR)"
+    name: "SP_FIR_STORE_INFERENCE(VARCHAR, VARCHAR, VARCHAR, VARCHAR, FLOAT, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR)"
     identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_STORE_INFERENCE"
     execution_environment:
       type: warehouse
@@ -757,55 +709,8 @@ tool_resources:
 
   StoreRecommendation:
     type: procedure
-    name: "SP_FIR_STORE_RECOMMENDATION(VARCHAR, VARCHAR, VARCHAR, VARCHAR, INTEGER, VARCHAR, FLOAT, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, INTEGER, VARCHAR, VARCHAR)"
+    name: "SP_FIR_STORE_RECOMMENDATION(VARCHAR, VARCHAR, VARCHAR, VARCHAR, INTEGER, VARCHAR, FLOAT, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, INTEGER, VARCHAR, VARCHAR, VARCHAR)"
     identifier: "__STTM_METADATA_NAMESPACE__.SP_FIR_STORE_RECOMMENDATION"
     execution_environment:
       type: warehouse
       warehouse: ""
-
-  SearchFIRKnowledge:
-    search_service: __STTM_METADATA_NAMESPACE__.CSS_FIR_KNOWLEDGE
-    max_results: 10
-    title_column: SEARCH_TEXT
-    id_column: KNOWLEDGE_ID
-    columns_and_descriptions:
-      SEARCH_TEXT:
-        description: Readable inference, recommendation, learning, semantic context, or published precedent
-        type: string
-        searchable: true
-        filterable: false
-      KNOWLEDGE_TYPE:
-        description: inference, recommendation, agent_learning, semantic_version, or published_mapping
-        type: string
-        searchable: false
-        filterable: true
-      TARGET_AGENT:
-        description: Agent for which the knowledge was prepared
-        type: string
-        searchable: false
-        filterable: true
-      CHECKPOINT:
-        description: Canonical checkpoint restriction
-        type: string
-        searchable: false
-        filterable: true
-      PROJECT_ID:
-        description: Project restriction when present
-        type: string
-        searchable: false
-        filterable: true
-      TARGET_FQN:
-        description: Exact target FQN when present
-        type: string
-        searchable: false
-        filterable: true
-      CONTEXT_KEY:
-        description: Exact originating context key when present
-        type: string
-        searchable: false
-        filterable: true
-      CONFIDENCE:
-        description: Confidence before any similar-context discount
-        type: float
-        searchable: false
-        filterable: true

@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from snowflake.snowpark import Session
 from sqlglot import exp, parse, parse_one
-from sqlglot.errors import ParseError, TokenError
+from sqlglot.errors import ParseError, SqlglotError, TokenError
 
 from app.core.exceptions import SnowflakeAgentError
 from app.core.join_connector import join_connector
@@ -2549,8 +2549,21 @@ class MappingSqlService:
             for rule in parsed.business_rules
             if rule.rule_type in {"where_filter", "qualify_filter", "grouping", "sorting"}
         ]
+        parsed_document = parsed.to_dict()
+        definitions = [item for item in body.current_workspace.get("derived_sources") or []
+                       if item.get("sql_text") and not item.get("definition_relation_id")]
+        for cte in parsed_document.get("ctes") or []:
+            matching = [node for node in definitions
+                        if self._sql_alias_key(node.get("alias")) == self._sql_alias_key((cte.get("scope_contract") or {}).get("name_sql") or cte.get("name"))]
+            if len(matching) == 1:
+                node = matching[0]
+                try:
+                    if self._artifact_tree(node["sql_text"]) == self._artifact_tree(cte.get("definition_sql") or ""):
+                        cte["existing_relation_id"] = node.get("relation_id") or node.get("id")
+                except (ValueError, SqlglotError):
+                    pass  # The editor rejects replacing an unproven shared definition.
         workspace = {
-            "parsed_document": parsed.to_dict(),
+            "parsed_document": parsed_document,
             "source_tables": source_tables,
             "target_table": target_table,
             "mapping_rows": mapping_rows,

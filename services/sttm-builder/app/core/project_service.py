@@ -2965,6 +2965,7 @@ class ProjectService:
                 "project_id": project_id,
                 "sttm_id": sttm_id,
                 "version_number": next_version,
+                "publication_version_id": str(projection_payload["version_id"]),
                 "semantic_bundle_hash": self._semantic_bundle_hash(snapshot_payload),
                 "mapping_count": len(snapshot_payload.get("mapping_rows") or []),
             },
@@ -4293,6 +4294,7 @@ class ProjectService:
                     project_id=project_id,
                     patterns=patterns,
                     sttm_id=sttm_id,
+                    publication_version_id=publication_version_id,
                 )
             return count
         except Exception as exc:  # FIR learning must never block user saves.
