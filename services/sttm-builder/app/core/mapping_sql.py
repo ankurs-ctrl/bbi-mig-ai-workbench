@@ -1012,7 +1012,10 @@ class MappingSqlService:
         pending = list(selected_ids)
         while pending:
             record = records[pending.pop()]
-            for parent in record.get("parent_derived_source_ids") or []:
+            parents = set(record.get("parent_derived_source_ids") or [])
+            if record.get("definition_source_id"):
+                parents.add(record["definition_source_id"])
+            for parent in parents:
                 if parent not in records:
                     raise ValueError("Selected CTE lineage is missing a parent definition.")
                 if parent not in selected_ids:
@@ -2569,9 +2572,9 @@ class MappingSqlService:
             "mapping_rows": mapping_rows,
             "relationships": joins,
             "filters": filters,
-            "ctes": [item.to_dict() for item in parsed.ctes],
+            "ctes": parsed_document.get("ctes") or [],
             "derived_sources": [
-                item.to_dict() for item in parsed.ctes if item.is_derived_source
+                item for item in parsed_document.get("ctes") or [] if item.get("is_derived_source")
             ],
             "business_rules": [item.to_dict() for item in parsed.business_rules],
             "transformations": parsed.transformations,

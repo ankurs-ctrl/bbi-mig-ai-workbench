@@ -9,7 +9,9 @@ export function selectedDerivedClosure(sources: DerivedSource[]): DerivedSource[
     if (selected.has(source.id)) return;
     if (visiting.has(source.id)) throw new Error(`Cyclic CTE dependency: ${source.sourceName}`);
     visiting.add(source.id);
-    for (const id of source.parentDerivedSourceIds ?? source.derivedSourceIds ?? []) {
+    const parents = new Set(source.parentDerivedSourceIds ?? source.derivedSourceIds ?? []);
+    if (source.definitionSourceId) parents.add(source.definitionSourceId);
+    for (const id of parents) {
       const parent = byId.get(id);
       if (!parent) throw new Error(`Missing CTE dependency for ${source.sourceName}: ${id}`);
       visit(parent);
