@@ -33,6 +33,7 @@ const ADMIN_NAV_TOUR_TARGETS: Record<AdministrationNavItem, string> = {
   'Mapping Locks': TOUR_TARGETS.adminNavMappingLocks,
   'Screen Permissions': TOUR_TARGETS.adminNavScreenPermissions,
   Performance: TOUR_TARGETS.adminNavPerformance,
+  'Projects & Mappings': 'admin-resource-management',
 };
 
 const navItems: Array<{
@@ -40,6 +41,7 @@ const navItems: Array<{
   href: string;
   icon: typeof PeopleOutlineRoundedIcon;
 }> = [
+  {label: 'Projects & Mappings', href: '/administration/resources', icon: AdminPanelSettingsOutlinedIcon},
   {
     label: 'User Management',
     href: ADMINISTRATION_NAV_ROUTES['User Management'],

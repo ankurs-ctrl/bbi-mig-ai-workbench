@@ -1,5 +1,6 @@
 import { hasMappingDefinition } from './row-validation-state';
 import { validationDigest } from './validation-context';
+import { referencedSqlProjectValues } from '../mapping/project-attribute-utils';
 import type { DatabaseNode, DerivedSource, JoinConfig, MappingState, TableNode } from "@/features/sttm/types/sttm.types";
 import {
   resolveSelectedSourceTables,
@@ -25,6 +26,8 @@ type ValidationSignatureInput = {
   mappingPreviewSql?: string;
   mappingSqlVariant?: string | null;
   compiledMappingSql?: string;
+  compiledMappingScriptSql?: string;
+  compiledMappingReady?: boolean;
   compiledMappingPreviewSql?: string;
   compiledMappingContextHash?: string | null;
   pendingManualEditSnapshots?: Record<string, unknown>;
@@ -41,15 +44,8 @@ type ValidationSignatureInput = {
   sourceOrderBySql: string;
 };
 
-/**
- * Fingerprint of everything that changes the generated SQL: Select Tables (sources,
- * CTEs, target, driving table, joins, filters) and Map · Transform · Validate (mapped
- * rows). A successful Compile & Validate stores it; any edit afterwards changes it,
- * which means the SQL must be validated again before publishing.
- *
- * It deliberately excludes the snapshot id so a validation survives page reloads.
- */
-export function computeMappingValidationSignature(state: ValidationSignatureInput): string {
+/** Includes live compiler context for discarding outdated validation responses and reading legacy receipts. */
+export function computeMappingValidationRequestSignature(state: ValidationSignatureInput): string {
   const sources = resolveSelectedSourceTables(state)
     .map((table) => table.qualifiedName)
     .sort();
@@ -104,9 +100,79 @@ export function computeMappingValidationSignature(state: ValidationSignatureInpu
   );
 }
 
+export function mappingValidationUsesProjectValues(state: ValidationSignatureInput): boolean {
+  const mappings = state.mappings.filter(hasMappingDefinition);
+  if (mappings.some(row => row.mappingMode === 'attribute' || row.valueBindingIds?.length)) return true;
+  return referencedSqlProjectValues([
+    state.sourceQuerySql, state.sourceFilterSql, state.sourceGroupBySql, state.sourceOrderBySql,
+    state.mappingSql, state.mappingPreviewSql, state.compiledMappingSql, state.compiledMappingScriptSql,
+    state.compiledMappingPreviewSql,
+    ...Object.values(state.sourceQueryModifiers ?? {}).filter(value => typeof value === 'string'),
+    ...state.derivedSources.filter(source => source.isSelected).flatMap(source => [source.sqlText, source.definitionSql]),
+    ...state.relationships.map(join => join.sqlPredicate),
+    ...mappings.flatMap(row => [row.expression, row.constantValue]),
+  ].join('\n')).length > 0;
+}
+
+/** Durable identity of the validated mapping and the SQL that can be published. */
+export function computeMappingValidationSignature(state: ValidationSignatureInput): string {
+  const sources = resolveSelectedSourceTables(state);
+  const selectedDerived = state.derivedSources.filter(source => source.isSelected);
+  const relationId = (id: string | null | undefined) =>
+    id?.startsWith('sql-instance:') ? id : sources.find(table => table.tableId === id)?.qualifiedName ?? id ?? null;
+  const relationIds = new Set([...sources.map(table => table.tableId), ...selectedDerived.map(source => source.id)]);
+  const relationships = state.relationships
+    .filter(join => join.leftTableId && join.rightTableId && relationIds.has(join.leftTableId) && relationIds.has(join.rightTableId))
+    .map(join => ({
+      left: relationId(join.leftTableId),
+      right: relationId(join.rightTableId),
+      type: join.joinType ?? 'INNER',
+      predicate: join.sqlPredicate || null,
+      conditions: join.sqlPredicate ? [] : (join.conditions ?? [])
+        .filter(term => term.leftColumn && term.rightColumn)
+        .map((term, index) => ({
+          left: term.leftColumn, right: term.rightColumn, operator: term.operator ?? '=',
+          connector: index ? term.connector ?? 'AND' : null,
+        })),
+    }))
+    .filter(join => join.predicate || join.conditions.length);
+  return 'artifact-v3:' + validationDigest({
+    projectId: state.projectId ?? null,
+    sources: sources.map(table => [relationId(table.tableId), table.qualifiedName]).sort(),
+    target: resolveSelectedTargetTable(state)?.qualifiedName ?? null,
+    driver: relationId(state.drivingTableId),
+    derived: selectedDerived.map(source => ({
+      id: source.id, name: source.sourceName, sql: source.sqlText || null,
+      definition: source.definitionSql || null, view: source.physicalViewName || null,
+      scope: source.queryScope ?? {}, parents: source.parentDerivedSourceIds ?? source.derivedSourceIds ?? [],
+    })).sort((left, right) => left.id.localeCompare(right.id)),
+    relationships,
+    sourceQuery: [state.sourceQuerySql, state.sourceFilterSql, state.sourceGroupBySql, state.sourceOrderBySql]
+      .map(sql => sql ?? ''),
+    sourceQueryModifiers: state.sourceQueryModifiers ?? {},
+    mappings: state.mappings.filter(hasMappingDefinition).map(row => ({
+      targetColumn: row.targetColumn, targetSqlName: row.targetSqlName || null, targetType: row.targetType,
+      sourceColumns: row.sourceColumns ?? (row.sourceColumn ? [row.sourceColumn] : []),
+      sourceDependencies: row.sourceDependencies ?? [], mode: row.mappingMode ?? 'source',
+      constantValue: row.constantValue ?? null, attributeName: row.attributeName ?? null,
+      expression: row.expression || null, rule: row.rule, nlRule: row.nlRule ?? null,
+      valueBindingIds: row.valueBindingIds ?? [], selectedFirmValueNames: row.selectedFirmValueNames ?? [],
+    })),
+    sql: [state.mappingSql, state.mappingPreviewSql, state.compiledMappingSql, state.compiledMappingPreviewSql,
+      state.compiledMappingScriptSql].map(sql => sql ?? ''),
+    sqlVariant: state.mappingSqlVariant ?? null,
+    compiledReady: state.compiledMappingReady ?? false,
+    compiledContext: state.compiledMappingContextHash || null,
+    values: mappingValidationUsesProjectValues(state) ? state.validationValuesSignature ?? null : null,
+  });
+}
+
 export function currentMappingIsValidated(state: ValidationSignatureInput & {sqlValidatedSignature?: string | null}): boolean {
-  return !Object.keys(state.pendingManualEditSnapshots ?? {}).length
-    && Boolean(state.sqlValidatedSignature && state.sqlValidatedSignature === computeMappingValidationSignature(state));
+  const signature = state.sqlValidatedSignature;
+  if (!signature || Object.keys(state.pendingManualEditSnapshots ?? {}).length) return false;
+  return signature === (signature.startsWith('artifact-v2:')
+    ? computeMappingValidationRequestSignature(state)
+    : computeMappingValidationSignature(state));
 }
 
 export function readValidatedSignature(

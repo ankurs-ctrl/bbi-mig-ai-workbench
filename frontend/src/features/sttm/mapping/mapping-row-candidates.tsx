@@ -46,7 +46,7 @@ function Details({option,catalog,selected=false}:{option:AutoMapCandidate;catalo
       {option.mapping_mode==='attribute'?<Exact text={`$${option.attribute_name||''}`} catalog={catalog}/>:option.mapping_mode==='constant'?<AiaBox component="code" sx={{fontFamily:MONO}}>{option.constant_value??'Unavailable'}</AiaBox>
         :option.source_attributes.map((ref,index)=><span key={index}>{index?', ':''}<Exact text={ref} catalog={catalog}/></span>)}</AiaText>
     <AiaText sx={textSx}><strong>Mapping:</strong> {option.origin==='manual'?'Manual mapping · ':''}{option.mapping_mode==='attribute'?'Firm Value':option.mapping_mode==='constant'?'Constant':option.preprocessing_rule_type||'Direct'}</AiaText>
-    {!selected?<AiaText sx={textSx}><strong>Confidence: {candidateConfidence(option)==null?'not available':`${Math.round(candidateConfidence(option)!*100)}%`}</strong></AiaText>:null}
+    {!selected?<AiaText sx={textSx}><strong>Estimated mapping confidence: {candidateConfidence(option)==null?'not available':`${Math.round(candidateConfidence(option)!*100)}%`}</strong></AiaText>:null}
     {option.preprocessing_rule?<AiaText sx={textSx}><strong>Transformation:</strong>{' '}<Exact text={option.preprocessing_rule} catalog={catalog}/></AiaText>:null}
     <AiaText sx={textSx}><strong>Why suggested</strong></AiaText>
     {reasons.length?<Bullets items={reasons.slice(0,3)} catalog={catalog}/>:<AiaText sx={textSx}>{option.origin==='manual'?'Original manually authored definition; no AI explanation was recorded.':'No explanation was supplied.'}</AiaText>}
@@ -55,8 +55,8 @@ function Details({option,catalog,selected=false}:{option:AutoMapCandidate;catalo
   </AiaBox>;
 }
 
-/** All review controls belong beneath the selected source, within that cell. */
-export function MappingRowCandidates({row}:{row:MappingState}) {
+/** All review controls belong beneath the selected source, within that cell. Manual mappings hide the AI reasoning and candidates. */
+export function MappingRowCandidates({row,hideAiReview=false}:{row:MappingState;hideAiReview?:boolean}) {
   const context=useSttmBuilderContext();
   const {selectSheetCandidate,undoSheetSuggestion,mappingLoading,sources,derivedSources}=context;
   const search=useSearchParams();const id=useId();
@@ -64,7 +64,7 @@ export function MappingRowCandidates({row}:{row:MappingState}) {
   const [actionAnchor,setActionAnchor]=useState<HTMLElement|null>(null);
   const [currentOpen,setCurrentOpen]=useState(false);const [busy,setBusy]=useState(false);const [error,setError]=useState<string|null>(null);
   const catalog=useMemo(()=>reviewCatalog(sources,derivedSources),[sources,derivedSources]);
-  const alternatives=alternativeCandidates(row,catalog);const current=currentCandidate(row,catalog);const manualCurrent=!current&&row.status==='MAPPED'?previousMappingCandidate(row):null;const suggestions=guidanceForRow(row).filter(item=>relevantWarnings(row,[item.message],context.mappings.map(item=>item.targetColumn)).length);
+  const alternatives=hideAiReview?[]:alternativeCandidates(row,catalog);const current=currentCandidate(row,catalog);const manualCurrent=!current&&row.status==='MAPPED'?previousMappingCandidate(row):null;const suggestions=guidanceForRow(row).filter(item=>relevantWarnings(row,[item.message],context.mappings.map(item=>item.targetColumn)).length);
   useEffect(()=>{
     const focus=(event?:Event)=>{const detail=(event as CustomEvent)?.detail;const mappingId=detail?.mappingId??search.get('reviewRow');
       if(mappingId===row.id)setSection((detail?.section??search.get('reviewSection'))==='suggestions'?'suggestions':'candidates');};
@@ -72,14 +72,14 @@ export function MappingRowCandidates({row}:{row:MappingState}) {
   },[row.id,search]);
   if(!row.aiCandidates?.length&&!suggestions.length&&!row.aiReviewStatus&&!row.confidenceReason&&!row.nlRule)return null;
   const disabled=busy||mappingLoading;
-  const clean=(option:AutoMapCandidate)=>({...option,warnings:relevantWarnings(row,[...(option.warnings??[]),...(option.scoring_issues??[]).map(issue=>issue.message)],context.mappings.map(item=>item.targetColumn))});
+  const clean=(option:AutoMapCandidate)=>({...option,warnings:[]});
   const act=async(candidateId:string,confirm=false,validateOnly=false)=>{setBusy(true);setError(null);
     try{await selectSheetCandidate(row.id,candidateId,confirm,validateOnly);}catch(cause){setError(cause&&typeof cause==='object'&&'message'in cause?String(cause.message):'Unable to validate this mapping.');}finally{setBusy(false);}};
   const joinReview=(suggestion:AutoMapSuggestion)=>{
     window.sessionStorage.setItem('sttm:focused-join-recommendation',suggestion.suggestion_id);
     window.dispatchEvent(new CustomEvent('sttm:open-join-recommendation',{detail:{suggestionId:suggestion.suggestion_id}}));
   };
-  const reason=[current?.confidence_reason,current?.preprocessing_nl_rule,row.confidenceReason,row.nlRule].map(businessReviewText).find(Boolean);
+  const reason=hideAiReview?undefined:[current?.confidence_reason,current?.preprocessing_nl_rule,row.confidenceReason,row.nlRule].map(businessReviewText).find(Boolean);
 
   return <AiaBox id={`review-${row.id}`} sx={{...textSx,width:'100%',minWidth:0,mt:.5,display:'grid',gap:.5}}>
     <AiaBox sx={{display:'flex',gap:.5,flexWrap:'wrap'}}>

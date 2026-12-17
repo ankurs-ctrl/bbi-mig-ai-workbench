@@ -3,15 +3,15 @@
   "agents": {
     "AGT_SOURCE_MAPPING": {
       "file": "agent_spec_source_mapping.yaml",
-      "sha256": "3917bb545879bb96892debc0bdf1dd971eda4b073056ce5a71a04eff6b08c5af"
+      "sha256": "948786eedc83aa68c9890232da31dd65f3c0fd2a3ffae673a060233ad127e409"
     },
     "AGT_TRANSFORMATION_RULE": {
       "file": "agent_spec_transformation_rule.yaml",
-      "sha256": "3d9785807651e17b65a2071e0762c0a5ca642084d4260262d7ebb93ef0f9e54b"
+      "sha256": "b335c1e43725dbe93cecdc303bf089607b764a7731a1a573295ee3fbb87d94a9"
     },
     "AGT_STTM_BUILDER": {
       "file": "agent_spec_sttm_builder.yaml",
-      "sha256": "81fb2af10e28b4da09e12c0268302a67f8d0ea60d78164b4222948579b3a549e"
+      "sha256": "f63ff0f16c9b104552644a9b45abd8bb936d2ee52f23abb4e798859d3175eb40"
     }
   }
 }

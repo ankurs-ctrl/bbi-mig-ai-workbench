@@ -373,7 +373,7 @@ class DerivedSourceService:
             raise SnowflakeQueryError(f"Failed to check existing derived sources: {exc}") from exc
         return [row.as_dict() for row in rows]
 
-    def save_source(self, body: DerivedSourceDefinition) -> DerivedSourceRecord:
+    def save_source(self, body: DerivedSourceDefinition, *, materialize: bool = True) -> DerivedSourceRecord:
         self.ensure_table_exists()
         # The persisted SQL is the qualified form, so compare that form; it is
         # computed without touching the warehouse.
@@ -439,7 +439,7 @@ class DerivedSourceService:
                 # which also skips the preview query and the secure-view rebuild.
                 existing = self._row_to_record(identical)
                 materialization = existing.semantic_projection.get("materialization") or {}
-                if materialization.get("status") in {"pending", "failed"}:
+                if materialize and materialization.get("status") in {"pending", "failed"}:
                     result = self._materialize_with_status(existing.derived_source_id)
                     from app.core.semantic_context import invalidate_semantic_bundle_cache
                     invalidate_semantic_bundle_cache()
@@ -679,8 +679,8 @@ class DerivedSourceService:
 
         if superseded_ids:
             self._mark_not_latest(superseded_ids)
-        materialization = self._materialize_with_status(source_id)
-        semantic_projection["materialization"] = {"status": "ready"}
+        materialization = self._materialize_with_status(source_id) if materialize else {}
+        semantic_projection["materialization"] = {"status": "ready" if materialize else "pending"}
         physical_view_name = materialization.get("physical_view_name")
         try:
             bundle_table = self._settings.qualify_table_name(
@@ -1186,3 +1186,9 @@ class DerivedSourceService:
             sql_hash=versioning.get("sql_hash") or derived_sql_hash(sql_text),
             origin_sttm_id=versioning.get("origin_sttm_id") or None,
         )
+
+    def materialize_source(self, source_id: str) -> dict[str, Any]:
+        """Idempotently materialize a previously persisted derived definition."""
+        if not source_id.strip():
+            raise AppValidationError("A persisted derived source id is required.")
+        return self._materialize_with_status(source_id)

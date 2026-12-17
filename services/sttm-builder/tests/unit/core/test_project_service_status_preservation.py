@@ -82,6 +82,23 @@ def test_autosave_updates_dashboard_target_from_selected_workspace(monkeypatch):
     assert "DB.CUR.ACCOUNT_DIM" in captured["params"]
 
 
+@pytest.mark.parametrize(("preserve_status", "bumped"), [(False, True), (True, False)])
+def test_only_real_edits_bump_last_modified(monkeypatch, preserve_status: bool, bumped: bool):
+    captured: dict[str, Any] = {}
+    service = ProjectService.__new__(ProjectService)
+    monkeypatch.setattr(ProjectService, "_sttm_table", property(lambda self: "DB.META.STTM"))
+    service._has_column = lambda table, column: True
+    service._actor_column_values = lambda table, user: {}
+    service._session = SimpleNamespace(sql=lambda statement, params=None: (
+        captured.update(statement=statement)
+        or SimpleNamespace(collect=lambda: [])))
+    service._update_sttm_draft_payload(
+        sttm_id="42", snapshot=_snapshot(), snapshot_id="snap", semantic_bundle_id=None,
+        semantic_bundle_hash=None, user_id="user", preserve_status=preserve_status,
+    )
+    assert ("LAST_MODIFIED_DATETIME = CURRENT_TIMESTAMP()" in captured["statement"]) is bumped
+
+
 def test_existing_dashboard_row_uses_saved_target_when_header_is_empty():
     service = ProjectService.__new__(ProjectService)
     record = service._sttm_from_row({
@@ -217,6 +234,7 @@ def test_reopening_a_completed_mapping_keeps_its_status() -> None:
 
     assert response.snapshot_id == "snap-2"
     assert response.has_unpublished_draft is False
+    assert response.content_changed is False
     assert calls["draft"] and calls["draft"][0]["preserve_status"] is True
     assert calls["sources"] == []
     assert calls["rows"] == []
@@ -234,6 +252,7 @@ def test_real_edit_still_marks_the_mapping_in_progress() -> None:
     )
 
     assert response.has_unpublished_draft is True
+    assert response.content_changed is True
     assert calls["draft"] and not calls["draft"][0].get("preserve_status", False)
     assert len(calls["sources"]) == 1
 
@@ -444,6 +463,7 @@ def test_unchanged_retry_returns_existing_projection_job_for_recovery():
     service._latest_snapshot = lambda _: {**saved, "snapshot_id": "snap-2"}
     service._async_jobs.for_snapshot.return_value = {"JOB_ID": "job", "STATUS": "queued"}
     retry = service.autosave_sttm("42", request, user_id="u")
+    assert retry.content_changed is False
     assert retry.post_save_job_id == "job"
     assert retry.post_save_job_status == "queued"
     assert len(calls["rows"]) == 1
@@ -534,3 +554,63 @@ def test_incomplete_source_refs_are_never_written_as_blank_rows() -> None:
 
     persisted = json.loads(session.calls[-1][1][0])
     assert [row["table_name"] for row in persisted] == ["ACCOUNTS"]
+
+
+def test_deep_draft_artifacts_enqueue_without_becoming_learning():
+    service, _ = _autosave_service(_snapshot())
+    result = service.autosave_sttm('42', STTMAutosaveRequest(
+        workspace_snapshot=_snapshot(raw_mapping_sql='SELECT 2'), action='migration_agent.draft_saved',
+        agent_artifacts=[{'type': 'specialist_decision', 'source_decisions': [{'target_column': 'ID'}]}]), user_id='u')
+    assert result.post_save_job_id == 'job'
+    service._async_jobs.enqueue.assert_called_once()
+    service._record_agent_artifacts = Mock(return_value=1)
+    service._record_autosave_fir_events = Mock(side_effect=AssertionError('Generated drafts must not become feedback'))
+    payload = service._async_jobs.enqueue.call_args.kwargs['payload']
+    assert ProjectService._run_postsave_projections(service, project_id='9', sttm_id='42', projection_payload=payload) == (1, 0)
+    service._record_agent_artifacts.assert_called_once()
+    service._record_autosave_fir_events.assert_not_called()
+
+
+def test_sql_import_recovery_only_restores_missing_expressions_after_confirmation():
+    from app.core.exceptions import ConflictError
+    from app.schema.project import SqlImportRecoverySelection
+
+    current = _snapshot(
+        snapshot_id="snap-1",
+        mapping_rows=[{"id": "upload:BILLINGSTREET:0", "target_column": "BILLINGSTREET", "expression": "TRIM(src.STREET)"}],
+    )
+    original = _snapshot(mapping_rows=[
+        {"id": "upload:BILLINGSTREET:0", "target_column": "BillingStreet", "expression": "src.STREET"},
+        {"id": "upload:OwnerId:1", "target_column": "OwnerId", "target_sql_name": '"OwnerId"', "expression": "src.OWNER"},
+        {"id": "upload:Empty:2", "target_column": "Empty"},
+        {"id": "blank", "target_column": "NAME", "expression": "src.NAME"},
+    ])
+    missing = ProjectService._missing_import_expressions(current, original)
+    assert [row["target_column"] for row in missing] == ["OwnerId"]
+    service, calls = _autosave_service(current)
+    service.get_sttm_record = Mock(return_value=SimpleNamespace(
+        project_id="p1", last_snapshot_id="snap-1", metadata={}, has_unpublished_draft=False,
+    ))
+    service._latest_snapshot = Mock(return_value=current)
+    service._sql_import_recovery = Mock(return_value=("snap-import", missing))
+    service._memory.save_workspace_snapshot = Mock(return_value="snap-2")
+    preview = service.preview_sql_import_recovery("42")
+    assert preview.aliases == ['"OwnerId"']
+    assert not service._memory.save_workspace_snapshot.called
+
+    request = STTMAutosaveRequest(
+        workspace_snapshot={},
+        sql_import_recovery=SqlImportRecoverySelection(current_snapshot_id="stale", import_snapshot_id="snap-import"),
+    )
+    with pytest.raises(ConflictError, match="mapping changed"):
+        service.autosave_sttm("42", request, user_id="u1")
+    assert not service._memory.save_workspace_snapshot.called
+
+    request.sql_import_recovery.current_snapshot_id = "snap-1"
+    result = service.autosave_sttm("42", request, user_id="u1")
+    saved = service._memory.save_workspace_snapshot.call_args.kwargs["snapshot_payload"]
+    assert saved["mapping_rows"] == current["mapping_rows"]
+    assert saved["unassigned_sql_expressions"] == missing
+    assert not result.content_changed
+    assert calls["rows"] == []
+    assert ProjectService._missing_import_expressions(saved, original) == []

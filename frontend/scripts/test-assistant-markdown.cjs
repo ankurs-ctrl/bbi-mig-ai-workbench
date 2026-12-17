@@ -42,3 +42,13 @@ assert.match(mappingAnswer, /TRIM\(accounts_80ydxi.NAME_R\)/);
 assert.match(mappingAnswer, /overflowWrap.*anywhere/);
 assert.match(mappingAnswer, /rel="noopener noreferrer"/);
 console.log('PASS rich Markdown, mapping identifiers, wrapping, list markers, table/code controls, streaming fence and unsafe HTML/URL handling');
+
+const recovered = render('```\n**Key features:**\n\n| Component | Purpose |\n|---|---|\n| source | Keeps rows |\n```');
+assert.match(recovered, /<table/);
+assert.doesNotMatch(recovered, /<pre/);
+assert.match(render('```json\n{"result": 1}\n```'), /<pre/);
+console.log('PASS prose-only fence recovery preserves SQL and JSON code blocks');
+
+const internalRequest = render('```json\n'+JSON.stringify({contract_version:'1.0',operation:'sttm.chat',context:{},data:{intent:'CHAT'}})+'\n```');
+assert.doesNotMatch(internalRequest, /contract_version|<pre/);
+assert.match(internalRequest, /without a completed answer/);

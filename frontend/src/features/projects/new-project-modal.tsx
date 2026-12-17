@@ -1,5 +1,7 @@
 "use client";
-import { AiaBox, AiaButton, AiaIconButton, AiaSelect, AiaStack, AiaInput } from '@/components/ui';
+import {scopedStorageKey} from '@/services/session-cache-scope';
+import ProjectDescription from "./project-description";
+import { AiaBox, AiaButton, AiaIconButton, AiaSelect, AiaStack, AiaInput, useAiaAssistantDock } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
 import { useEffect, useMemo, useState } from "react";
@@ -81,7 +83,6 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
   const [bootstrapMode, setBootstrapMode] = useState<"AUTO" | "EMPTY">("AUTO");
   const [selectedTargetTables, setSelectedTargetTables] = useState<string[]>([]);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [bootstrapIdempotencyKey, setBootstrapIdempotencyKey] = useState(newBootstrapKey);
 
   useEffect(() => {
     if (!open) {
@@ -127,7 +128,6 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
     setBootstrapMode("AUTO");
     setSelectedTargetTables([]);
     setCreateError(null);
-    setBootstrapIdempotencyKey(newBootstrapKey());
   };
 
   const selectedColor = useMemo(
@@ -142,11 +142,11 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
     && (bootstrapMode === "EMPTY" || Boolean(selectedTemplate?.available_targets.length && selectedTargetTables.length))
   );
   const previewName = projectName.trim() || "Project Name";
-  const previewDescription = description.trim() || "No description yet";
+  const previewDescription = description.trim();
 
   const handleClose = () => {
     onClose();
-    resetForm();
+    if (!createError && !isCreating) resetForm();
   };
 
   const handleCreate = async () => {
@@ -155,6 +155,9 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
     }
 
     setIsCreating(true);
+    const pendingKey = scopedStorageKey('pending-project:' + JSON.stringify([projectName.trim(), description, domain, intendedOutcome, businessProcess, owner, linkedProjectIds, selectedColorId, templateId, sourceSystemKey, [...selectedTargetTables].sort(), bootstrapMode]));
+    const requestKey = window.sessionStorage.getItem(pendingKey) || newBootstrapKey();
+    window.sessionStorage.setItem(pendingKey, requestKey);
     try {
       await onCreate(
         createProjectItem({
@@ -170,9 +173,10 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
           sourceSystemKey,
           bootstrapMode,
           selectedTargetTables: bootstrapMode === 'AUTO' ? selectedTargetTables : undefined,
-          bootstrapIdempotencyKey,
+          bootstrapIdempotencyKey: requestKey,
         }),
       );
+      window.sessionStorage.removeItem(pendingKey);
       onClose();
       resetForm();
     } catch (error) {
@@ -182,6 +186,7 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
     }
   };
 
+  const { dockWidth: assistantDockWidth } = useAiaAssistantDock();
   if (!open) {
     return null;
   }
@@ -202,6 +207,7 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
       sx={{
         position: "fixed",
         inset: 0,
+        right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
         zIndex: 1400,
         px: 2,
         py: 4,
@@ -539,9 +545,10 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
                 >
                   {previewName}
                 </AiaText>
-                <AiaText sx={{ mt: 0.35, fontSize: 12, color: "#94A3B8", lineHeight: 1.4 }}>
-                  {previewDescription}
-                </AiaText>
+                <ProjectDescription
+                  text={previewDescription}
+                  sx={{ mt: 0.35, fontSize: 12, color: "#94A3B8", lineHeight: 1.4 }}
+                />
               </AiaBox>
             </AiaBox>
           </AiaBox>

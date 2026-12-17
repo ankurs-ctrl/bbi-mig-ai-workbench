@@ -1,3 +1,46 @@
+import type { SqlUploadResult } from './sql-bundle-review-panel';
+
+/** Reference metadata can be ready before the WHERE binder has input columns. */
+export function uploadWhereBindingState(summary: SqlUploadResult['parsed_summary']): 'incomplete' | 'resolved' | 'review' | 'not_applicable' {
+  const diagnostics = summary?.source_clause_diagnostics ?? [];
+  if (diagnostics.some(item => typeof item !== 'string' && item.reason === 'input_columns_unavailable')) return 'incomplete';
+  if (diagnostics.some(item => typeof item === 'string' ? item.startsWith('WHERE') : item.clause === 'WHERE')) return 'review';
+  if (summary?.bound_where_sql?.trim()) return 'resolved';
+  return summary?.outer_where_sql?.trim() ? 'incomplete' : 'not_applicable';
+}
+
+/** Delayed receipts cannot revoke successful binding evidence for the same generation. */
+export function mergeUploadReceipt(current: SqlUploadResult | null, next: SqlUploadResult): SqlUploadResult | null {
+  if (!current || current.upload_request_id !== next.upload_request_id || current.asset_id !== next.asset_id
+    || ((current.project_id ?? current.bundle_context?.project_id) && (current.project_id ?? current.bundle_context?.project_id) !== (next.project_id ?? next.bundle_context?.project_id))
+    || (current.processing_generation && next.processing_generation !== current.processing_generation)) return current;
+  const currentBinding = uploadWhereBindingState(current.parsed_summary);
+  const nextBinding = uploadWhereBindingState(next.parsed_summary);
+  const keepBinding = (currentBinding === 'resolved' && nextBinding !== 'resolved')
+    || (current.verified_reference_binding && currentBinding === 'review' && ['incomplete', 'not_applicable'].includes(nextBinding));
+  return {
+    ...current, ...next,
+    verified_reference_binding: current.verified_reference_binding || next.verified_reference_binding,
+    reference_enrichment: current.reference_enrichment?.status === 'ready'
+      || (current.verified_reference_binding && next.reference_enrichment?.status === 'queued')
+      ? current.reference_enrichment : next.reference_enrichment ?? current.reference_enrichment,
+    parsed_summary: keepBinding ? {
+      ...current.parsed_summary, ...next.parsed_summary,
+      bound_where_sql: current.parsed_summary?.bound_where_sql,
+      source_clause_diagnostics: current.parsed_summary?.source_clause_diagnostics,
+    } : {...current.parsed_summary, ...next.parsed_summary},
+    import_preview: {...current.import_preview, ...next.import_preview, table_references: current.verified_reference_binding && current.reference_enrichment?.status === 'ready'
+      && !(currentBinding === 'incomplete' && nextBinding === 'resolved') ? current.import_preview?.table_references : next.import_preview?.table_references ?? current.import_preview?.table_references},
+  };
+}
+
+export function markUploadReferencesUnavailable(current: SqlUploadResult | null, assetId: string, requestId?: string, generation?: string): SqlUploadResult | null {
+  if (!current || current.asset_id !== assetId || current.upload_request_id !== requestId
+    || (current.processing_generation && current.processing_generation !== generation)
+    || current.reference_enrichment?.status === 'ready') return current;
+  return {...current, reference_enrichment: {status: 'incomplete'}};
+}
+
 /** Durable SQL-upload recovery. Never retries an uncertain POST. */
 export type UploadReceipt = {
   request_id: string; status: string; stage?: string; result?: unknown; error_code?: string;
@@ -52,7 +95,7 @@ export async function sqlUploadFingerprint(file: Blob, options: Array<[string,st
   const hash = async (bytes: ArrayBuffer) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)))
     .map(value => value.toString(16).padStart(2,'0')).join('');
   const content = await hash(await file.arrayBuffer());
-  const canonical = JSON.stringify(['sql-upload-5-scoped-lineage',content,[...options].sort(([a],[b])=>a.localeCompare(b))]);
+  const canonical = JSON.stringify(['sql-upload-6-preview',content,[...options].sort(([a],[b])=>a.localeCompare(b))]);
   return hash(new TextEncoder().encode(canonical).buffer);
 }
 

@@ -1,0 +1,20 @@
+{
+  "backend_targeted_passed": 332,
+  "frontend_passed": 488,
+  "typescript": "passed",
+  "local_ui": {
+    "url": "http://localhost:13815/ai-agent",
+    "backend": "synthetic UI Fixture only",
+    "verified": [
+      "Quick dropdown selection",
+      "Deep dropdown selection",
+      "durable live paragraph update",
+      "final formatted SQL answer",
+      "right-side SQL workspace"
+    ],
+    "snowflake_model_calls": 0
+  },
+  "client_spcs_oauth_acceptance": "not run; actual reported 395090 destination unverified",
+  "configuration_additions": [],
+  "credentials_packaged": false
+}

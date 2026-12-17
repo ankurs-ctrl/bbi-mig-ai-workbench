@@ -128,11 +128,17 @@ def transformation_packet(payload: dict[str, Any], *, factor: bool = True) -> di
         if node["output_columns"] and node["relation_id"] in store.dependencies:
             dependencies[node["relation_id"]] = store._value({"operation": "dependency", "relation_id": node["relation_id"]})[1]
     result = {key: deepcopy(payload[key]) for key in ("request_id", "operation", "data") if key in payload}
+    for attribute in result.get('data', {}).get('attributes') or []:
+        selected = attribute.get('selected_mapping') or {}
+        for field in ('candidates','suggestions','selected_candidate_id','draft_candidate_id','confidence_provenance','scoring_issues'):
+            selected.pop(field, None)
+    from app.core.automap_context_packer import shared_capsule
     result["context"] = {
         **{key: deepcopy(focused_context[key]) for key in (
             "project_id", "sttm_id", "snapshot_id", "project_context", "project_context_status",
             "mapping_intent", "current_mapping_rows", "current_mapping_policy",
         ) if key in focused_context},
+        "semantic_evidence_coverage": shared_capsule(context)["semantic_evidence_coverage"],
         "semantic_bundle_id": context.get("semantic_bundle_id"),
         "relation_graph": {"nodes": nodes, "edges": deepcopy(graph.get("edges") or []),
                            "value_bindings": [{key: deepcopy(value) for key, value in binding.items() if key != "resolved_value"}
@@ -140,12 +146,22 @@ def transformation_packet(payload: dict[str, Any], *, factor: bool = True) -> di
                                               if binding.get("resolved_value") is not None],
                            "query_modifiers": deepcopy(graph.get("query_modifiers") or {})},
         "source_semantics": semantics, "target_semantics": target_semantics,
+        "evidence_citation_contract": {},
         "relation_contracts": {relation: deepcopy(store.contracts.get(relation, []))
                                for relation in [*selected_columns, store.target_table]},
         "population": {key: deepcopy(value) for key, value in store.dependencies.get("workspace", {}).items()
-                       if key not in {"relation_graph", "selected_columns_by_table", "source_tables", "variable_bindings"}},
+                       if key not in {"relation_graph", "selected_columns_by_table", "source_tables", "variable_bindings", "mapping_rows"}},
         "mapping_evidence": evidence, "cte_dependencies": dependencies,
-        "workspace_context": deepcopy(context.get("workspace_context") or {})}
+        "workspace_context": {key: deepcopy(value) for key, value in (context.get("workspace_context") or {}).items()
+            if key in {"project_id", "sttm_id", "project_description", "sttm_description", "business_goal",
+                       "driving_relation_id", "mapping_intent"}}}
+    for target in store.targets:
+        for category in evidence[target]:
+            store.reads.add(('evidence', target, category))
+        result['context']['evidence_citation_contract'][target] = {
+            'allowed_evidence_ids': sorted(store.evidence_ids(target)),
+            'allowed_recipe_ids': sorted(store.recipe_ids(target)),
+            'policy': 'Copy exact IDs from this target only. Descriptions, source-agent names and example tags are not evidence IDs. Return empty evidence arrays when no historical evidence is used. Selected mapping citations may still be unverified; do not copy unsupported claims.'}
     from app.core.execution_display_names import execution_display_names
     result["context"]["execution_display_names"] = execution_display_names(context)
     result["context"]["display_policy"] = "Narrative explanations use display names; executable rules and dependencies retain exact execution references."

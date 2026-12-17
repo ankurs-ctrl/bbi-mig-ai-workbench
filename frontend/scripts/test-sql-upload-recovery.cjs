@@ -19,6 +19,10 @@ global.crypto ||= require("node:crypto").webcrypto;
  try {
   const firstHash=await sqlUploadFingerprint(new Blob(['SELECT 1']),[['project','501'],['target','D.S.T']]);
   assert.equal(firstHash,await sqlUploadFingerprint(new Blob(['SELECT 1']),[['target','D.S.T'],['project','501']]));
+  assert.notEqual(
+    await sqlUploadFingerprint(new Blob(['SELECT 1']),[['filename','first.sql']]),
+    await sqlUploadFingerprint(new Blob(['SELECT 1']),[['filename','second.sql']]),
+  );
   assert.notEqual(firstHash,await sqlUploadFingerprint(new Blob(['SELECT 2']),[['project','501'],['target','D.S.T']]));
   assert.notEqual(firstHash,await sqlUploadFingerprint(new Blob(['SELECT 1']),[['project','501'],['target','D.S.OTHER']]));
   assert.deepEqual(readSqlUploadHandle(JSON.stringify({requestId:'one',fingerprint:firstHash})),{requestId:'one',fingerprint:firstHash});

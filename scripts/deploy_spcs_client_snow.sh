@@ -586,11 +586,11 @@ AUTOMAP_RENDERED_SPEC="${ARTIFACTS_DIR}/automap-worker.${IMAGE_TAG}.yaml"
 
 echo
 echo "Rendering service spec to ${RENDERED_SPEC}"
-python3 "${RENDER_SCRIPT}" --template "${SPEC_TEMPLATE}" --output "${RENDERED_SPEC}"
+python3 "${RENDER_SCRIPT}" --template "${SPEC_TEMPLATE}" --output "${RENDERED_SPEC}" --runtime-env-file "${ENV_FILE}"
 
 echo
 echo "Rendering auto-mapping worker spec to ${AUTOMAP_RENDERED_SPEC}"
-python3 "${RENDER_SCRIPT}" --template "${AUTOMAP_SPEC_TEMPLATE}" --output "${AUTOMAP_RENDERED_SPEC}"
+python3 "${RENDER_SCRIPT}" --template "${AUTOMAP_SPEC_TEMPLATE}" --output "${AUTOMAP_RENDERED_SPEC}" --runtime-env-file "${ENV_FILE}"
 
 echo
 echo "Creating service '${WEBAPP_SERVICE_NAME}' if needed"

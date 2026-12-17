@@ -263,3 +263,19 @@ def test_build_runs_semantic_and_learning_in_parallel_when_enabled() -> None:
     assert result.status == "ready"
     assert result.semantic_bundle_id == "bundle_1"
     assert result.learning_context_id == "learning_1"
+
+
+def test_current_prepare_timing_does_not_relabel_historical_build_cost():
+    from unittest.mock import Mock
+    from app.core.prepared_context import PreparedWorkspaceContextService
+    from app.schema.prepared_context import PreparedWorkspaceContextResponse
+    service = PreparedWorkspaceContextService.__new__(PreparedWorkspaceContextService)
+    response = PreparedWorkspaceContextResponse(workspace_context_id='context', workspace_context_hash='hash',
+        workspace_version='v1', cache_status='l2', stage_timings_ms={'total':42000})
+    response._automap_context = {'evidence_index':{'targets':{}}}
+    service._prepare = Mock(return_value=response)
+    result = service.prepare(Mock())
+    assert result.stage_timings_ms == {'total':42000}
+    assert 0 <= result.request_timings_ms['total'] < 42000
+    assert result._automap_context == response._automap_context
+    assert response.request_timings_ms == {}

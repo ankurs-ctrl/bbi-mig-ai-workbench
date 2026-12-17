@@ -330,3 +330,16 @@ def test_supersession_targets_only_older_different_published_recipes():
 def test_hubspot_publish_fallback():
     from app.core.project_service import ProjectService
     assert ProjectService._infer_source_vendor(['D.HUBSPOT.CONTACT']) == 'HUBSPOT'
+
+
+def test_disabled_shared_capacity_does_not_leave_a_legacy_process_gate():
+    from app.core.automap_fast_transport import FastSessionModelRuntime
+    runtime, calls = session_runtime()
+    runtime._service._settings.automap_shared_capacity_limit = False
+    uncapped = FastSessionModelRuntime(service=runtime._service, req=runtime._req, decision=None,
+        store=SimpleNamespace(snapshot_hash='a' * 64), deadline=runtime._deadline)
+    assert uncapped._gate is None and uncapped.capacity is None
+    _, _, meta = uncapped.run([{'role': 'user', 'content': [{'type': 'text', 'text': '{}'}]}], 1)
+    assert len(calls) == 1
+    assert meta['fast_diagnostics']['admission'] == 'per_job_scheduler'
+    assert meta['fast_diagnostics']['pool_capacity'] is None

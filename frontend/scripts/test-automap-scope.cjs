@@ -63,12 +63,12 @@ test('later manual edits invalidate reevaluation proposals and their eventual ac
 
 for (const [name,change] of [
   ['authored SQL',s=>s.mappingSql='SELECT changed'],
-  ['compiled SQL',s=>s.compiledMappingSql='SELECT changed'],
+
   ['join predicate',s=>s.relationships=[{additionalPredicate:'a.ID=b.ID AND b.ACTIVE=1'}]],
   ['filter',s=>s.sourceFilterSql='a.ACTIVE=1'],
   ['source membership',s=>s.sources=[{qualifiedName:'D.S.OTHER',isSelected:true}]],
-  ['CTE output',s=>s.derivedSources=[{id:'cte',sqlText:'SELECT 2 AS "New"',columns:[{name:'New'}]}]],
-  ['semantic revision',s=>s.semanticBundleHash='new-version'],
+  ['CTE output',s=>s.derivedSources=[{id:'cte',isSelected:true,sqlText:'SELECT 2 AS "New"',columns:[{name:'New'}]}]],
+
   ['business rule',s=>s.mappingIntent={business_goal:'Use the approved new population rule'}],
 ]) test(`shared ${name} changes fence active results`, () => {
   const state=pending(); begin(state); change(state); const before=structuredClone(state.mappings);
@@ -77,13 +77,13 @@ for (const [name,change] of [
   assert.match(state.errorState.autoMap,/held/);
 });
 
-test('empty compiled SQL cannot mask either authored SQL representation', () => {
+test('authored SQL representations invalidate evidence while compiled output alone does not', () => {
   const fn=h.compile(`${h.functions(h.slice,['stablePreparedContextValue','compactPreparedContextHash','preparedWorkspaceSnapshot'])}; return preparedWorkspaceSnapshot;`);
   const workspace={compiled_mapping_sql:'',raw_mapping_sql:'SELECT first',mapping_sql:'SELECT display'};
   const before=fn(workspace).dependencyHash;
   assert.notEqual(fn({...workspace,raw_mapping_sql:'SELECT second'}).dependencyHash,before);
   assert.notEqual(fn({...workspace,mapping_sql:'SELECT other'}).dependencyHash,before);
-  assert.notEqual(fn({...workspace,compiled_mapping_sql:'SELECT compiled'}).dependencyHash,before);
+  assert.equal(fn({...workspace,compiled_mapping_sql:'SELECT compiled'}).dependencyHash,before);
 });
 
 let semanticReducer,condition;
@@ -117,6 +117,8 @@ function harness({change,valuesChange=false,options,advanced=true}={}){
     estimateAutoMapComplexity:()=>0,autoMapBatchesInitialized:creator('initialized'),autoMapStreamStatus:creator('status'),
     autoMapSemanticPrepared:creator('semantic-prepared'),autoMapBatchStarted:creator('started'),autoMapBatchApplied:creator('applied'),
     getSelectedDerivedSourceIds:()=>[],listProjectAttributes:async()=>[{name:'FirmID',value:valuesChange&&++valueReads>=3?'new':'old'}],
+    preparedContextService:{prepare:async()=>({workspace_context_id:'prepared',workspace_context_hash:'prepared-hash',status:'ready'})},
+    applyPreparedWorkspaceContext:()=>({type:'prepared-context'}),
     snapshotFromState:()=>({mapping_rows:[],raw_mapping_sql:state.mappingSql}),
     findTargetDescription:()=>null,qualifiedTableRefOrNull:()=>null,buildRelationshipPayload:()=>[],
     buildRelationGraph:()=>({}),buildSelectedColumnsByTable:()=>({}),getErrorMessage:err=>err.message,
@@ -138,9 +140,13 @@ test('real thunk sends only checked pending targets with explicit scope and pres
   assert.equal(t.state.mappings[0].sourceColumn,null);assert.equal(t.state.mappings[1].sourceColumn,'src.NewName');
 });
 
-test('non-fast capability cannot silently turn selected completion into a full run',async()=>{
+test('standard engine receives exactly the checked targets',async()=>{
   const t=harness({options:{checked:['NEW']},advanced:false});const result=await t.run();
-  assert.match(result.error,/not enabled/);assert.equal(t.requests.length,0);
+  assert.equal(result.error,undefined);assert.equal(t.requests.length,1);
+  assert.deepEqual(t.requests[0].attributes.map(item=>item.target_attribute),['NEW']);
+  assert.equal(t.requests[0].meta.auto_map_resolution_mode,undefined);
+  assert.equal(t.requests[0].meta.auto_map_target_scope,undefined);
+  assert.equal(t.state.mappings[0].sourceColumn,null);assert.equal(t.state.mappings[1].sourceColumn,'src.NewName');
 });
 
 test('project Values changed during a run hold results without another POST',async()=>{
@@ -164,4 +170,32 @@ test('chunked-evidence proposals remain review-only even for an empty target',()
   assert.equal(state.pendingAiMappingReviews[0].targetColumn,'NAME');
   assert.equal(state.pendingAiMappingReviews[0].autoMapSharedRevision.length,64);
   assert.ok(state.pendingAiMappingReviews[0].autoMapInputSignature.length===64,'do not duplicate huge SQL or semantics into every review');
+});
+
+for (const [name, change] of [
+  ['prepared handle',s=>{s.workspaceContextId='new';s.workspaceContextHash='new';s.semanticBundleHash='new';s.learningContextHash='new';}],
+  ['catalog hydration',s=>{s.sourceAttributeGroups=[{columns:[{name:'Loaded'}]}];s.catalogRowCounts={A:42};s.catalogColumnCounts={A:7};}],
+  ['validation cache',s=>{s.validationValuesSignature='loaded';s.compiledMappingSql='SELECT generated';}],
+  ['recommendations',s=>{s.learningContext={fir_recommendations:[{id:'new'}]};s.mappingSuggestions=[{id:'background',targetAttribute:'OTHER'}];}],
+]) test(`background ${name} does not invalidate authored inputs`,()=>{
+  const state=pending(); begin(state); const before=helpers.autoMapSharedInputs(state); change(state);
+  assert.equal(helpers.autoMapSharedInputs(state),before);
+  helpers.applyAutoMapResponseToState(state,response(direct));
+  assert.equal(state.mappings[0].status,'MAPPED');
+});
+test('Values business signature ignores arrival order and timestamps but detects literal/type/name/status edits',()=>{
+  const a={attribute_id:'a',attribute_name:'Firm',attribute_type:'STRING',attribute_value:'x',status:'active'};
+  const b={attribute_id:'b',attribute_name:'Count',attribute_type:'NUMBER',attribute_value:0,status:'active'};
+  const sig=helpers.autoMapValuesSignature([a,b]);
+  assert.equal(helpers.autoMapValuesSignature([{...b,updated_at:'tomorrow'}, {...a,created_at:'yesterday'}]),sig);
+  for (const key of ['attribute_value','attribute_name','attribute_type','status'])
+    assert.notEqual(helpers.autoMapValuesSignature([{...a,[key]:'changed'},b]),sig,key);
+});
+
+test('edits to a dependency-only CTE fence the selected CTE result',()=>{
+  const state=pending();state.derivedSources=[{id:'parent',isSelected:false,sqlText:'SELECT 1 AS ID'},
+    {id:'final',isSelected:true,parentDerivedSourceIds:['parent'],sqlText:'SELECT ID FROM parent'}];
+  begin(state);state.derivedSources[0].sqlText='SELECT 2 AS ID';
+  const before=structuredClone(state.mappings);helpers.applyAutoMapResponseToState(state,response(direct));
+  assert.deepEqual(state.mappings,before);
 });

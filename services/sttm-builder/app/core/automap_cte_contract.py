@@ -3,8 +3,9 @@ from sqlglot import exp
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import Scope, build_scope
 
-from app.core.automap_deterministic import _equivalent, _identifier, _key, _one, _query_output_identifiers
+from app.core.automap_deterministic import _equivalent, _identifier, _key, _one, _parts, _query_output_identifiers
 from app.core.automap_retrieval import digest
+from app.core.sql_parser import AuthoredSqlPreparationError, _inline_declared_variables, prepare_authored_mapping_sql
 
 
 def _scoped(sql):
@@ -102,7 +103,7 @@ def _verify_rebinding(root, aliases, active, before):
         raise ValueError("CTE runtime rewrite changes relation bindings")
 
 
-def _rebind(root, definitions, aliases):
+def _rebind(root, definitions, aliases, *, roots=None):
     """Prove that runtime names cannot capture or redirect authored bindings."""
     identities = {id(scope): name for name, scope in definitions.items()}
     runtime_names = {_key(_identifier(alias)) for alias in aliases.values()}
@@ -110,7 +111,8 @@ def _rebind(root, definitions, aliases):
         raise ValueError("CTE runtime aliases are ambiguous")
     # Only emitted definitions and their reachable scopes participate. Unused
     # authored CTEs are not new graph dependencies or reasons to block a source.
-    active_scopes = {id(scope): scope for name in aliases for scope in _reachable(definitions[name])}
+    active_scopes = {id(scope): scope for name in (aliases if roots is None else roots)
+                     for scope in _reachable(definitions[name])}
     for index, node in enumerate(root.expression.walk()):
         node.meta[_BINDING_NODE] = index
     active = {scope.expression.meta[_BINDING_NODE] for scope in active_scopes.values()}
@@ -126,7 +128,7 @@ def _rebind(root, definitions, aliases):
             if (isinstance(source, exp.Table) and not source.db and not source.catalog
                     and isinstance(source.this, exp.Identifier) and _key(source.this) in changed_names):
                 raise ValueError("CTE runtime alias collides with a physical source binding")
-            if name not in aliases or not isinstance(table, exp.Table):
+            if name not in aliases or not isinstance(table, exp.Table) or _key(_identifier(aliases[name])) == name:
                 continue
             runtime_name = _key(_identifier(aliases[name]))
             captured = scope.cte_sources.get(runtime_name)
@@ -144,28 +146,72 @@ def _rebind(root, definitions, aliases):
 
 def hydrate_authored_cte_graph(req):
     graph, workspace = req.context.relation_graph, req.context.workspace_context
-    if graph is None or workspace is None:
+    if workspace is None:
         return req
-    named = [node for node in graph.nodes
-             if node.kind.value == "DERIVED_SOURCE" and node.original_cte_name]
-    if not named:
-        return req
+    nodes = graph.nodes if graph else []
+    named = [node for node in nodes if node.kind.value == "DERIVED_SOURCE" and node.original_cte_name]
     sql = workspace.mapping_sql or workspace.raw_mapping_sql
     if not sql:
-        raise ValueError("Current authored SQL is absent for uploaded CTEs")
+        if named:
+            raise ValueError("Current authored SQL is absent for uploaded CTEs")
+        return req
+    value_names = {binding.value[1:].upper() for binding in (graph.value_bindings if graph else [])
+                   if binding.value and binding.value.startswith("$")}
+    prepared_sql, declared_bindings = prepare_authored_mapping_sql(sql, project_value_names=value_names)
+    if not named:
+        return req
     if workspace.mapping_sql and workspace.raw_mapping_sql and workspace.mapping_sql != workspace.raw_mapping_sql:
         raise ValueError("Current authored SQL conflicts with the CTE graph")
-    _tree, root, definitions = _scoped(sql)
+    statement = _one(prepared_sql)
+    if isinstance(statement, exp.Insert):
+        destination = statement.this.this if isinstance(statement.this, exp.Schema) else statement.this
+        target = workspace.target_table
+        if not isinstance(destination, exp.Table) or not target or tuple(_key(part) for part in destination.parts) != _parts(target.qualified_name):
+            raise AuthoredSqlPreparationError("sql_script_target", "The INSERT destination must match the selected target table.")
+        prepared_sql = statement.expression.sql(dialect="snowflake")
+    _tree, root, definitions = _scoped(prepared_sql)
+
+    def matches_authored_body(actual, expected):
+        if _equivalent(actual, expected):
+            return True
+        # Older import snapshots materialized SET defaults in CTEs. Prove that
+        # exact legacy shape, then hydrate with the current project placeholders.
+        if not declared_bindings:
+            return False
+        bound = _inline_declared_variables(expected.sql(dialect="snowflake"), declared_bindings)
+        return _equivalent(actual, _one(bound))
     aliases = {_key(_identifier(node.original_cte_name)): node.alias for node in named}
     if len(aliases) != len(named):
         raise ValueError("Selected CTE names are ambiguous")
     if not set(aliases) <= definitions.keys():
         raise ValueError("A selected CTE is missing from the current authored SQL")
-    for name in aliases:
+    selected_names = set(aliases)
+    identities = {id(scope): name for name, scope in definitions.items()}
+    private_dependencies = {}
+    for name in selected_names:
         _require_supported(definitions[name])
+        private_dependencies[name] = {
+            identities[id(scope)] for scope in _reachable(definitions[name])
+            if id(scope) in identities and identities[id(scope)] not in selected_names
+        }
+    private = set().union(*private_dependencies.values())
+    declared = {
+        _key(_identifier((getattr(item, "query_scope", None) or {}).get("name_sql") or item.name))
+        for item in workspace.derived_sources
+        if not item.is_selected and item.name and item.id.startswith("sql-cte:")
+    }
+    if not private <= declared:
+        raise ValueError("Selected CTE dependency has no graph runtime binding")
+    raw_statement = _one(prepared_sql)
+    raw_with = raw_statement.args.get("with") or raw_statement.args.get("with_")
+    raw_ctes = {_key(cte.args["alias"].this): cte for cte in raw_with.expressions}
+    aliases.update({name: raw_ctes[name].args["alias"].this.sql(dialect="snowflake") for name in private})
+
     # Capture the authored dependency bodies before changing their table names.
     original_bodies = {name: scope.expression.copy() for name, scope in definitions.items()}
-    _rebind(root, definitions, aliases)
+    emitted_bodies = selected_names - {name for name, dependencies in private_dependencies.items() if dependencies}
+    if emitted_bodies:
+        _rebind(root, definitions, aliases, roots=emitted_bodies)
     updated = []
     for node in graph.nodes:
         if node not in named:
@@ -173,11 +219,24 @@ def hydrate_authored_cte_graph(req):
             continue
         name = _key(_identifier(node.original_cte_name))
         expected = definitions[name].expression
-        identifiers = _query_output_identifiers(original_bodies[name])
+        original_body = original_bodies[name]
         from app.core.automap_output_identifiers import bind_output_columns
-        if not node.output_columns:
-            raise ValueError("Selected CTE outputs differ from current authored SQL")
-        output_columns = bind_output_columns(node.output_columns, identifiers)
+        # A single physical SELECT * is a deferred catalog contract. It adds no
+        # output claims here; the normal derived-output check verifies them.
+        projections = original_body.expressions
+        wildcard = (
+            isinstance(original_body, exp.Select) and len(projections) == 1
+            and isinstance(projections[0], exp.Star) and not any(projections[0].args.values())
+            and len(definitions[name].selected_sources) == 1
+            and isinstance(next(iter(definitions[name].selected_sources.values()))[1], exp.Table)
+        )
+        if wildcard:
+            output_columns = node.output_columns
+        else:
+            identifiers = _query_output_identifiers(original_body)
+            if not node.output_columns:
+                raise ValueError("Selected CTE outputs differ from current authored SQL")
+            output_columns = bind_output_columns(node.output_columns, identifiers)
         actual_tree, actual_root, actual_defs = _scoped(node.sql_text or "")
         wrapper = _wrapper(actual_tree)
         if wrapper is not None:
@@ -190,16 +249,28 @@ def hydrate_authored_cte_graph(req):
                 if not isinstance(actual_scope, Scope) or actual_scope is not actual_defs.get(name):
                     raise ValueError("Selected CTE wrapper is not bound to its definition")
                 _require_supported(actual_scope)
-                relevant = {id(actual_scope), *(id(scope) for scope in _reachable(actual_scope))}
+                relevant = {id(scope) for scope in _reachable(actual_scope)}
+                if not private_dependencies[name] <= {key for key, scope in actual_defs.items() if id(scope) in relevant}:
+                    raise ValueError("A selected CTE must include its saved private definitions")
                 for dependency, scope in actual_defs.items():
                     if id(scope) in relevant and (dependency not in original_bodies
-                            or not _equivalent(scope.expression, original_bodies[dependency])):
+                            or not matches_authored_body(scope.expression, original_bodies[dependency])):
                         raise ValueError("Selected CTE body or dependency differs from current authored SQL")
             # A bare frontend name wrapper resolves only in this authored scope.
-        elif not (_equivalent(actual_tree, expected) or _equivalent(actual_tree, original_bodies[name])):
+        elif not (matches_authored_body(actual_tree, expected) or matches_authored_body(actual_tree, original_body)):
             # Hashes are never a substitute for this comparison of actual SQL.
             raise ValueError("Selected CTE body differs from the current authored SQL")
-        body_sql = expected.sql(dialect="snowflake")
+        if private_dependencies[name]:
+            if not actual_defs:
+                raise ValueError("A selected CTE must include its saved private definitions")
+            closure = {identities[id(scope)] for scope in _reachable(definitions[name]) if id(scope) in identities}
+            # Keep these dependencies lexical. They are part of the selected
+            # CTE's population, not sources that Auto-map may join directly.
+            wrapper = exp.select("*").from_(exp.Table(this=raw_ctes[name].args["alias"].this.copy()))
+            wrapper.set("with_", exp.With(expressions=[cte.copy() for key, cte in raw_ctes.items() if key in closure]))
+            body_sql = wrapper.sql(dialect="snowflake")
+        else:
+            body_sql = expected.sql(dialect="snowflake")
         current_hash = digest({"sql": body_sql, "parents": node.parent_relation_ids,
                                "authored_sql": digest(sql)})
         updated.append(node.model_copy(update={"sql_text": body_sql, "dependency_hash": current_hash, "output_columns": output_columns}))

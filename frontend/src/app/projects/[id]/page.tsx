@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import ProjectDetailPage from '@/features/projects/ProjectDetailPage';
 
 type PageProps = {
@@ -6,5 +7,9 @@ type PageProps = {
 
 export default async function Page({ params }: PageProps) {
   const { id } = await params;
-  return <ProjectDetailPage projectId={id} />;
+  return (
+    <Suspense fallback={null}>
+      <ProjectDetailPage projectId={decodeURIComponent(id)} />
+    </Suspense>
+  );
 }

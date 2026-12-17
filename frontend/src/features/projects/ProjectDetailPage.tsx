@@ -1,31 +1,33 @@
 "use client";
 /* eslint-disable react-hooks/set-state-in-effect -- Navigation and pagination state follow external route/filter state. */
-import { AiaBox, AiaButton, AiaMenu, AiaMenuItem, AiaPaper, AiaStack } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaLoadingOverlay, AiaMenu, AiaMenuItem, AiaPaper, AiaTooltip } from '@/components/ui';
+import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
 import { AiaText } from '@/components/ui/aia-text';
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import CircularProgress from "@mui/material/CircularProgress";
 import {
   AddRoundedIcon,
-  ArrowBackRoundedIcon,
+  EastRoundedIcon,
   KeyboardArrowDownRoundedIcon,
 } from "@/utils/icons";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Tab, Tabs } from "@mui/material";
+import { FirmValuesPanel } from "@/features/attributes/AttributesPage";
+import ProjectSqlUploads from "./project-sql-uploads";
+import { beginProjectVisit, endProjectVisit, keepOpenedProject, readOpenedProject } from "./project-open-data";
 import { AiaSearchbox } from "@/components/ui/aia-searchbox";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
   getAllProjectsSummary,
   getCachedProjectsSummary,
+  getRememberedProject,
   subscribeProjectMetadata,
   type ProjectRecord,
-  type STTMRecord,
 } from "@/services/projectService";
 import AllMappingsTable from "@/features/mappings/all-mappings-table";
 import {
   SORT_OPTIONS,
   STATUS_FILTERS,
-  buildMappingStatusSummary,
-  filterMappings,
-  sortMappings,
   type AllMappingListItem,
   type MappingSortOption,
   type MappingStatusFilter,
@@ -36,6 +38,7 @@ import {
 } from "@/features/sttm/store/sttm-builder-slice";
 import NewMappingDialog from "@/features/dashboard/NewMappingDialog";
 import MappingsTableFooter from "@/features/mappings/mappings-table-footer";
+import { MAPPINGS_DEFAULT_ROWS_PER_PAGE, useMappingsPage } from "@/features/mappings/use-mappings-page";
 import {
   MAPPINGS_BORDER_RADIUS,
   MAPPINGS_FONT_SIZE,
@@ -43,98 +46,15 @@ import {
 } from "@/features/mappings/mappings-ui-styles";
 import { SECTION_TITLE_SX, SECONDARY_TEXT_SX } from '@/config/typography-tokens';
 
-const DEFAULT_ROWS_PER_PAGE = 5;
+const PROJECT_TABS = [
+  { value: "mappings", label: "Mappings" },
+  { value: "firm-values", label: "Firm Values" },
+  { value: "sql-uploads", label: "SQL Uploads" },
+] as const;
+type ProjectTab = (typeof PROJECT_TABS)[number]["value"];
 
-function initialsFor(name?: string | null) {
-  const value = (name || "AI Workbench").trim();
-  const parts = value.split(/\s+/).filter(Boolean);
-  return (parts.length > 1 ? `${parts[0][0]}${parts[1][0]}` : value.slice(0, 2)).toUpperCase();
-}
-
-function formatCreatedAt(value?: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return `${date.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  })} · ${date.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  })}`;
-}
-
-function relativeTime(value?: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  const deltaMs = Date.now() - date.getTime();
-  if (Number.isNaN(deltaMs)) return "—";
-  const minutes = Math.max(0, Math.floor(deltaMs / 60000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
-function statusForSttm(record: STTMRecord) {
-  const normalized = record.status?.toUpperCase();
-  if (normalized === "COMPLETE" || normalized === "COMPLETED" || normalized === "PUBLISHED") {
-    return "Complete" as const;
-  }
-  if (normalized === "DRAFT" && !record.mapped_count) {
-    return "Draft" as const;
-  }
-  return "Partial" as const;
-}
-
-function mappingItemFromSttm(
-  record: STTMRecord,
-  project: ProjectRecord,
-  index: number,
-): AllMappingListItem {
-  const metadata = record.metadata ?? {};
-  const sourceSummary =
-    typeof metadata.source_summary === "string" ? metadata.source_summary : null;
-  const description =
-    typeof record.description === "string" && record.description.trim()
-      ? record.description
-      : null;
-  const createdByName =
-    metadata.bootstrap_origin === "project_template" && typeof metadata.created_by_name === "string" && metadata.created_by_name.trim()
-      ? metadata.created_by_name.trim()
-      : typeof metadata.actor_user_id === "string" && metadata.actor_user_id.trim()
-      ? metadata.actor_user_id
-      : typeof metadata.created_by === "string" && metadata.created_by.trim()
-        ? metadata.created_by
-        : null;
-  const target = record.target_table || "Target not selected";
-  const mapped = `${record.mapped_count ?? 0}/${record.mapping_count ?? 0}`;
-
-  return {
-    id: record.sttm_id,
-    index,
-    name: record.sttm_name || target,
-    qualifiedName: target,
-    status: statusForSttm(record),
-    projectId: project.project_id,
-    projectName: project.project_name,
-    aiSummary:
-      sourceSummary ||
-      description ||
-      `STTM draft for ${target}. ${mapped} mapped row${record.mapping_count === 1 ? "" : "s"}; latest semantic bundle ${
-        record.semantic_bundle_id ? "is linked" : "has not been linked yet"
-      }.`,
-    createdBy: {
-      initials: initialsFor(createdByName),
-      name: createdByName || "AI Workbench",
-    },
-    createdAt: formatCreatedAt(record.updated_at ?? record.created_at),
-    relativeTime: relativeTime(record.updated_at ?? record.created_at),
-    logicalTargetKey: typeof metadata.logical_target_table_key === "string" ? metadata.logical_target_table_key : undefined,
-    sourceSystemKey: typeof metadata.source_system_key === "string" ? metadata.source_system_key : undefined,
-  };
+function tabFromParam(value: string | null): ProjectTab {
+  return PROJECT_TABS.find((tab) => tab.value === value)?.value ?? "mappings";
 }
 
 type ProjectDetailPageProps = {
@@ -143,20 +63,24 @@ type ProjectDetailPageProps = {
 
 export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  // The tab lives in the URL so Back from an opened mapping returns to the same tab.
+  const activeTab = tabFromParam(searchParams.get("tab"));
+  const changeTab = (tab: ProjectTab) =>
+    router.replace(
+      tab === "mappings"
+        ? `/projects/${encodeURIComponent(projectId)}`
+        : `/projects/${encodeURIComponent(projectId)}?tab=${tab}`,
+      { scroll: false },
+    );
   const dispatch = useAppDispatch();
   const openSttmStatus = useAppSelector((s) => s.sttmBuilder.openSttmStatus);
   const openSttmTargetPage = useAppSelector((s) => s.sttmBuilder.openSttmTargetPage);
 
-  const [initialSummary] = useState(() => getCachedProjectsSummary());
-  const [project, setProject] = useState<ProjectRecord | null>(() =>
-    initialSummary?.projects.find(item => item.project_id === projectId) ?? null);
-  const [mappingRows, setMappingRows] = useState<AllMappingListItem[]>(() => {
-    const owner=initialSummary?.projects.find(item => item.project_id === projectId);
-    return owner ? (initialSummary?.sttms ?? []).filter(item => item.project_id === projectId)
-      .sort((a,b)=>new Date(b.updated_at ?? b.created_at ?? 0).getTime()-new Date(a.updated_at ?? a.created_at ?? 0).getTime())
-      .map((record,index)=>mappingItemFromSttm(record,owner,index+1)) : [];
-  });
-  const [isLoading, setIsLoading] = useState(!initialSummary);
+  // Header details come from the Projects screen the user came from; no request is needed.
+  const [project, setProject] = useState<ProjectRecord | null>(() => getRememberedProject(projectId));
+  const [isLoading, setIsLoading] = useState(() => !getRememberedProject(projectId));
+  const [mappingsReload, setMappingsReload] = useState(0);
   const [isOpening, setIsOpening] = useState(false);
   const [isNewMappingOpen, setIsNewMappingOpen] = useState(false);
   const [mappingUpload, setMappingUpload] = useState<{
@@ -168,53 +92,67 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
   const [searchQuery, setSearchQuery] = useState("");
   const [sortAnchor, setSortAnchor] = useState<null | HTMLElement>(null);
   const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_ROWS_PER_PAGE);
+  const [rowsPerPage, setRowsPerPage] = useState(MAPPINGS_DEFAULT_ROWS_PER_PAGE);
 
   useEffect(() => {
     dispatch(clearOpenSttmNavigation());
   }, [dispatch]);
 
+  // Tabs reuse what was loaded for this visit: opening the project from the Projects
+  // screen loads all three first, and a tab loaded here is kept, so switching tabs
+  // asks the server nothing. Leaving the screen ends the visit.
+  const [visitedProjectId, setVisitedProjectId] = useState(() => {
+    beginProjectVisit(projectId);
+    return projectId;
+  });
+  if (visitedProjectId !== projectId) {
+    beginProjectVisit(projectId);
+    setVisitedProjectId(projectId);
+  }
+  useEffect(() => () => endProjectVisit(projectId), [projectId]);
+
+  // Header fallback: opened by link/bookmark without visiting the Projects screen in this tab.
   useEffect(() => {
     let cancelled = false;
-
-    async function loadData() {
-      setIsLoading(!getCachedProjectsSummary());
-      const { projects, sttms } = await getAllProjectsSummary();
-      if (cancelled) return;
-
-      const found = projects.find((p) => p.project_id === projectId) ?? null;
-      const projectSttms = sttms.filter((s) => s.project_id === projectId);
-
-      setProject(found);
-
-      if (found) {
-        const rows = projectSttms
-          .sort((a, b) => {
-            const aTime = new Date(a.updated_at ?? a.created_at ?? 0).getTime();
-            const bTime = new Date(b.updated_at ?? b.created_at ?? 0).getTime();
-            return bTime - aTime;
-          })
-          .map((record, index) => mappingItemFromSttm(record, found, index + 1));
-        setMappingRows(rows);
-      } else setMappingRows([]);
-
-      setIsLoading(false);
+    if (!getRememberedProject(projectId)) {
+      setIsLoading(true);
+      getAllProjectsSummary()
+        .then(({ projects }) => {
+          if (!cancelled) setProject(projects.find((p) => String(p.project_id) === String(projectId)) ?? null);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setIsLoading(false);
+        });
     }
-
-    const unsubscribe = subscribeProjectMetadata(() => { void loadData().catch(() => {}); });
-    loadData().catch((error) => {
-      if (process.env.NODE_ENV === "development") {
-        console.warn("Failed to load project data.", error);
-      }
-      if (!cancelled) {
-        setIsLoading(false);
-      }
+    // After a mapping or project change elsewhere, refresh the header and the mappings.
+    const unsubscribe = subscribeProjectMetadata(() => {
+      const latest = getCachedProjectsSummary()?.projects.find((p) => String(p.project_id) === String(projectId));
+      if (!cancelled && latest) setProject(latest);
+      if (!cancelled) setMappingsReload((value) => value + 1);
     });
-
     return () => {
-      cancelled = true; unsubscribe();
+      cancelled = true;
+      unsubscribe();
     };
   }, [projectId]);
+
+  // The Mappings tab is the first tab, so its first page loads as soon as the screen opens.
+  // The server searches, filters, sorts and pages this project's mappings.
+  const mappings = useMappingsPage({
+    projectId,
+    status: statusFilter,
+    sort: sortBy,
+    search: searchQuery,
+    page,
+    rowsPerPage,
+    setPage,
+    reloadToken: mappingsReload,
+    fallbackProjectName: project?.project_name ?? "",
+    preloaded: readOpenedProject(projectId, "mappings"),
+  });
+  const mappingsFailed = mappings.failed;
+  const filteredSummary = mappings.totals;
 
   useEffect(() => {
     if (!isOpening) return;
@@ -228,31 +166,9 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
     }
   }, [dispatch, isOpening, openSttmStatus, openSttmTargetPage, router]);
 
-  const filteredRows = useMemo(() => {
-    const filtered = filterMappings(mappingRows, statusFilter, searchQuery, "all");
-    return sortMappings(filtered, sortBy);
-  }, [mappingRows, searchQuery, sortBy, statusFilter]);
-
-  const filteredSummary = useMemo(
-    () => buildMappingStatusSummary(filteredRows),
-    [filteredRows],
-  );
-
-  const paginatedRows = useMemo(() => {
-    const start = page * rowsPerPage;
-    return filteredRows.slice(start, start + rowsPerPage);
-  }, [filteredRows, page, rowsPerPage]);
-
   useEffect(() => {
     setPage(0);
   }, [statusFilter, sortBy, searchQuery, rowsPerPage]);
-
-  useEffect(() => {
-    const maxPage = Math.max(0, Math.ceil(filteredRows.length / rowsPerPage) - 1);
-    if (page > maxPage) {
-      setPage(maxPage);
-    }
-  }, [filteredRows.length, page, rowsPerPage]);
 
   const selectedSortLabel =
     SORT_OPTIONS.find((option) => option.value === sortBy)?.label ??
@@ -264,6 +180,19 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
   };
 
   const coveragePercent = project ? Math.round(project.coverage_percent || 0) : 0;
+
+  // Firm values start from the projects summary; once the tab loads its list, that live count is used.
+  const [liveFirmValueCount, setLiveFirmValueCount] = useState<number | null>(null);
+  const tabCounts: Record<ProjectTab, number> = {
+    // Until this project's mappings arrive, use the count from the Projects screen.
+    // With no search or status filter, the server's total is this project's mapping count.
+    mappings:
+      !mappings.isFirstLoad && !mappings.failed && statusFilter === "all" && !mappings.appliedSearch
+        ? mappings.total
+        : project?.sttm_count ?? 0,
+    "firm-values": liveFirmValueCount ?? project?.firm_value_count ?? 0,
+    "sql-uploads": project?.sql_upload_count ?? 0,
+  };
 
   return (
     <AiaBox
@@ -279,26 +208,7 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
     >
       <AiaBox sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <AiaBox className="px-5 py-4">
-          {/* Back navigation */}
-          <AiaButton
-            variant="text"
-            size="small"
-            startIcon={<ArrowBackRoundedIcon sx={{ fontSize: 16 }} />}
-            onClick={() => router.push("/projects")}
-            sx={{
-              textTransform: "none",
-              fontSize: 13,
-              fontWeight: 600,
-              color: "#64748b",
-              px: 0,
-              mb: 2,
-              "&:hover": { bgcolor: "transparent", color: "#334155" },
-            }}
-          >
-            All Projects
-          </AiaButton>
-
-          {/* Project header */}
+          {/* Project header: back button, then name with coverage and mapping counts on one line */}
           <AiaBox
             sx={{
               display: "flex",
@@ -308,23 +218,41 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
               flexWrap: "wrap",
             }}
           >
-            <AiaBox>
+            <AiaBox sx={{ display: "flex", alignItems: "flex-start", gap: 1, minWidth: 0, flex: 1 }}>
+              <AiaBox sx={{ minWidth: 0 }}>
               {isLoading ? (
-                <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1.5, minHeight: 34 }}>
+                    <AiaTooltip title="Back to projects">
+                      <AiaIconButton
+                        aria-label="Back to projects"
+                        size="small"
+                        onClick={() => router.push("/projects")}
+                        sx={{ ml: -0.75, color: "#64748b", "&:hover": { color: "#334155", bgcolor: "#EEF2F6" } }}
+                      >
+                        {/* Same arrow as the projects table's Open action, pointing back. */}
+                        <EastRoundedIcon fontSize="small" sx={{ transform: "rotate(180deg)" }} />
+                      </AiaIconButton>
+                    </AiaTooltip>
                   <CircularProgress size={18} />
                   <AiaText sx={{ ...SECONDARY_TEXT_SX }}>Loading project…</AiaText>
                 </AiaBox>
               ) : project ? (
-                <>
-                  <AiaText sx={{ ...SECTION_TITLE_SX, letterSpacing: "-0.02em" }}>
-                    {project.project_name}
-                  </AiaText>
-                  {project.description && (
-                    <AiaText sx={{ ...SECONDARY_TEXT_SX, mt: 0.5 }}>
-                      {project.description}
+                <AiaBox sx={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", columnGap: 1, alignItems: "center" }}>
+                    <AiaTooltip title="Back to projects">
+                      <AiaIconButton
+                        aria-label="Back to projects"
+                        size="small"
+                        onClick={() => router.push("/projects")}
+                        sx={{ ml: -0.75, color: "#64748b", "&:hover": { color: "#334155", bgcolor: "#EEF2F6" } }}
+                      >
+                        {/* Same arrow as the projects table's Open action, pointing back. */}
+                        <EastRoundedIcon fontSize="small" sx={{ transform: "rotate(180deg)" }} />
+                      </AiaIconButton>
+                    </AiaTooltip>
+                  <AiaBox sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1.5, rowGap: 0.5 }}>
+                    <AiaText sx={{ ...SECTION_TITLE_SX, letterSpacing: "-0.02em" }}>
+                      {project.project_name}
                     </AiaText>
-                  )}
-                  <AiaStack direction="row" spacing={2} sx={{ mt: 1.5, flexWrap: "wrap", gap: 1 }}>
                     <AiaBox
                       sx={{
                         px: 1.5,
@@ -334,7 +262,7 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
                         border: "1px solid #bbf7d0",
                       }}
                     >
-                      <AiaText sx={{ fontSize: 12, fontWeight: 700, color: "#059669" }}>
+                      <AiaText sx={{ fontSize: 12, fontWeight: 700, color: "#059669", whiteSpace: "nowrap" }}>
                         {coveragePercent}% coverage
                       </AiaText>
                     </AiaBox>
@@ -344,34 +272,95 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
                       {project.partial_count > 0 ? ` · ${project.partial_count} partial` : ""}
                       {project.draft_count > 0 ? ` · ${project.draft_count} draft` : ""}
                     </AiaText>
-                  </AiaStack>
-                </>
+                  </AiaBox>
+                </AiaBox>
               ) : (
-                <AiaText sx={{ ...SECONDARY_TEXT_SX }}>Project not found.</AiaText>
+                <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                    <AiaTooltip title="Back to projects">
+                      <AiaIconButton
+                        aria-label="Back to projects"
+                        size="small"
+                        onClick={() => router.push("/projects")}
+                        sx={{ ml: -0.75, color: "#64748b", "&:hover": { color: "#334155", bgcolor: "#EEF2F6" } }}
+                      >
+                        {/* Same arrow as the projects table's Open action, pointing back. */}
+                        <EastRoundedIcon fontSize="small" sx={{ transform: "rotate(180deg)" }} />
+                      </AiaIconButton>
+                    </AiaTooltip>
+                  <AiaText sx={{ ...SECONDARY_TEXT_SX, lineHeight: "34px" }}>Project not found.</AiaText>
+                </AiaBox>
               )}
+              </AiaBox>
             </AiaBox>
 
-            <AiaButton
-              variant="contained"
-              size="medium"
-              startIcon={<AddRoundedIcon sx={{ fontSize: 18 }} />}
-              onClick={() => setIsNewMappingOpen(true)}
-              disabled={!project}
-              sx={{
-                textTransform: "none",
-                fontWeight: 700,
-                fontSize: 14,
-                borderRadius: "12px",
-                px: 2.5,
-                height: 40,
-                flexShrink: 0,
-              }}
-            >
-              New Mapping
-            </AiaButton>
           </AiaBox>
 
+          <Tabs
+            value={activeTab}
+            onChange={(_event, tab: ProjectTab) => changeTab(tab)}
+            aria-label="Project sections"
+            sx={{
+              mt: 2,
+              minHeight: 42,
+              borderBottom: "1px solid #E5E7EB",
+              "& .MuiTab-root": { minHeight: 42, textTransform: "none", fontSize: 14, fontWeight: 650, px: 2 },
+            }}
+          >
+            {PROJECT_TABS.map((tab) => (
+              <Tab
+                key={tab.value}
+                value={tab.value}
+                id={`project-tab-${tab.value}`}
+                label={
+                  <AiaBox component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+                    {tab.label}
+                    {project ? (
+                      <AiaBox
+                        component="span"
+                        data-testid={`project-tab-count-${tab.value}`}
+                        sx={{
+                          minWidth: 22,
+                          px: 0.75,
+                          py: 0.125,
+                          borderRadius: "999px",
+                          fontSize: 12,
+                          fontWeight: 700,
+                          lineHeight: "18px",
+                          textAlign: "center",
+                          bgcolor: activeTab === tab.value ? "var(--color-primary)" : "#EEF2F6",
+                          color: activeTab === tab.value ? "var(--aia-button-text-color)" : "#475569",
+                        }}
+                      >
+                        {tabCounts[tab.value]}
+                      </AiaBox>
+                    ) : null}
+                  </AiaBox>
+                }
+              />
+            ))}
+          </Tabs>
+
+          {activeTab === "firm-values" && project ? (
+            <FirmValuesPanel
+              embedded
+              projectId={projectId}
+              projectName={project.project_name}
+              onCountChange={setLiveFirmValueCount}
+              preloaded={readOpenedProject(projectId, "firmValues")}
+              onLoaded={(records) => keepOpenedProject(projectId, "firmValues", records)}
+            />
+          ) : null}
+          {activeTab === "sql-uploads" && project ? (
+            <ProjectSqlUploads
+              projectId={projectId}
+              projectName={project.project_name}
+              preloaded={readOpenedProject(projectId, "sqlUploads")}
+              onLoaded={(uploads) => keepOpenedProject(projectId, "sqlUploads", uploads)}
+            />
+          ) : null}
+
           {/* Filter bar */}
+          {activeTab === "mappings" ? (
           <AiaBox className="mt-4 flex flex-wrap items-center gap-2">
             {STATUS_FILTERS.map((filter) => (
               <AiaButton
@@ -421,7 +410,7 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
               <AiaSearchbox
                 value={searchQuery}
                 onChange={setSearchQuery}
-                placeholder="Search mappings..."
+                placeholder="Search mappings or #no..."
                 fullWidth
                 sx={{
                   height: 34,
@@ -435,9 +424,22 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
                 }}
               />
             </AiaBox>
+
+            <AiaButton
+              variant="contained"
+              size="medium"
+              startIcon={<AddRoundedIcon sx={{ fontSize: 18 }} />}
+              onClick={() => setIsNewMappingOpen(true)}
+              disabled={!project}
+              sx={{ ml: "auto", flexShrink: 0 }}
+            >
+              New Mapping
+            </AiaButton>
           </AiaBox>
+          ) : null}
         </AiaBox>
 
+        {activeTab === "mappings" ? (
         <AiaBox className="min-w-0 px-5 pb-5">
           <AiaPaper
             elevation={0}
@@ -448,8 +450,17 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
               backgroundColor: "#FFFFFF",
             }}
           >
+            {mappingsFailed ? (
+              <AiaBox sx={{ px: 2, py: 1.25, display: "flex", alignItems: "center", gap: 1.5, color: "#DC2626", fontSize: 13 }}>
+                <span>The mappings for this project could not be loaded.</span>
+                <AiaButton size="small" variant="outlined" color="error" onClick={() => setMappingsReload((value) => value + 1)}>
+                  Retry
+                </AiaButton>
+              </AiaBox>
+            ) : null}
             <AllMappingsTable
-              rows={paginatedRows}
+              isLoading={mappings.isLoading}
+              rows={mappings.rows}
               onOpen={handleOpenMapping}
               onUploadSql={(item) => setMappingUpload({ item, mode: "sql" })}
               onUploadExcel={(item) => setMappingUpload({ item, mode: "excel" })}
@@ -462,13 +473,16 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
               draft={filteredSummary.draft}
               page={page}
               rowsPerPage={rowsPerPage}
-              filteredCount={filteredRows.length}
+              filteredCount={mappings.total}
               onPageChange={setPage}
               onRowsPerPageChange={setRowsPerPage}
             />
           </AiaPaper>
         </AiaBox>
+        ) : null}
       </AiaBox>
+
+      <AiaLoadingOverlay blocking zIndex={MODAL_ABOVE_AI_CHAT_Z_INDEX} open={isLoading} label="Loading project…" />
 
       {isOpening && (
         <AiaBox

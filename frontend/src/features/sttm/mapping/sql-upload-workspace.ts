@@ -1,3 +1,4 @@
+import { selectedDerivedClosure } from '../shared/derived-source-closure';
 import { rowMappingStatus } from '../shared/row-validation-state';
 import type {
   DerivedSource,
@@ -10,6 +11,7 @@ import { relationAliasFor } from "@/features/sttm/mapping/relation-alias";
 import { derivedSqlAlias } from "@/features/sttm/mapping/mapping-utils";
 import { sqlIdentifierKey, sqlIdentifierParts, sqlIdentifierSuffixMatches, renderSqlIdentifier } from "@/features/sttm/shared/sql-identifiers";
 import { scopedJoinEditing, type ScopedJoin } from '@/features/sttm/shared/scoped-join';
+import { projectValuePlaceholder } from '@/features/sttm/mapping/project-attribute-utils';
 
 const normalizeIdentifier = sqlIdentifierKey;
 
@@ -59,12 +61,12 @@ function rewriteQualifiers(sql: string, qualifiers: Map<string, string>): string
 export function buildSqlUploadWorkspace(
   uploaded: SqlUploadResult,
   options?: { approvedProjectValueNames?: string[]; existingDerivedSources?: DerivedSource[] },
-): ParsedSqlWorkspaceApplyPayload {
+): ParsedSqlWorkspaceApplyPayload & { unresolvedSourceIdentities: string[] } {
   const parsed = uploaded.parsed_summary;
-  const clauseDiagnostics = parsed?.source_clause_diagnostics ?? [];
-  if (clauseDiagnostics.length) {
-    const identifiers = [...new Set(clauseDiagnostics.map(item => item.identifier))].join(", ");
-    throw new Error(`Review WHERE: ${identifiers}. Verify source columns or use the original expression in View SQL.`);
+  if (parsed?.source_clause_diagnostics?.length) {
+    throw new Error(
+      `The uploaded SQL is preserved. Before applying it to the builder, qualify input columns with their table alias, or replace a computed alias in the clause with its expression. Review ${parsed.source_clause_diagnostics.map(item => typeof item === "string" ? item : `${item.clause}: ${item.identifier}`).join("; ")}.`,
+    );
   }
   const scope = String(uploaded.asset_id ?? "").slice(0, 12) || "upload";
   const sqlVariables = Object.fromEntries(
@@ -76,7 +78,8 @@ export function buildSqlUploadWorkspace(
   const approvedProjectValueKeys = options?.approvedProjectValueNames
     ? new Set(options.approvedProjectValueNames.map((name) => name.toUpperCase()))
     : null;
-  const rows = uploaded.import_preview?.mapping_rows ?? parsed?.column_mappings ?? [];
+  const previewRows = uploaded.import_preview?.mapping_rows;
+  const rows = previewRows?.length ? previewRows : parsed?.column_mappings ?? [];
   const ctes = parsed?.ctes ?? [];
   if (ctes.some((cte) => {
     const contract = cte.scope_contract as Record<string, unknown> | undefined;
@@ -85,12 +88,20 @@ export function buildSqlUploadWorkspace(
   const existingById = new Map((options?.existingDerivedSources ?? []).map(source => [source.id, source]));
   const matchedSource = (item: Record<string, unknown>) => {
     const source = existingById.get(String(item.existing_relation_id ?? ''));
-    return source && sqlIdentifierKey((item.scope_contract as {name_sql?: string} | undefined)?.name_sql ?? item.name) === sqlIdentifierKey(derivedSqlAlias(source)) ? source : undefined;
+    const name = sqlIdentifierKey((item.scope_contract as {name_sql?: string} | undefined)?.name_sql ?? item.name);
+    return source && !source.definitionSourceId && [derivedSqlAlias(source),
+      source.queryScope?.name_sql ?? source.queryScope?.name].some(alias => alias && sqlIdentifierKey(alias) === name)
+      ? source : undefined;
   };
   for (const item of ctes) {
+    if (item.existing_relation_id && !matchedSource(item)) {
+      throw new Error('The existing CTE binding is unavailable or inconsistent. No partial graph was applied.');
+    }
     const contract = item.scope_contract as Record<string, unknown> | undefined;
     if (!contract?.parent_scope_id || contract.parent_scope_id === (parsed?.query_scopes ?? []).find(scope => !scope.parent_scope_id)?.scope_id) {
-      const existingAlias = [...existingById.values()].some(source => sqlIdentifierKey(derivedSqlAlias(source)) === sqlIdentifierKey((item.scope_contract as {name_sql?: string} | undefined)?.name_sql ?? item.name));
+      const existingAlias = [...existingById.values()].some(source => !source.definitionSourceId && [
+        derivedSqlAlias(source), source.queryScope?.name_sql ?? source.queryScope?.name,
+      ].some(alias => alias && sqlIdentifierKey(alias) === sqlIdentifierKey((item.scope_contract as {name_sql?: string} | undefined)?.name_sql ?? item.name)));
       if (existingAlias && !matchedSource(item)) {
         throw new Error('The generated CTE definition changed. Edit the existing derived source to update its definition; no replacement identities or mapping changes were applied.');
       }
@@ -304,7 +315,7 @@ export function buildSqlUploadWorkspace(
   const singleRelationAlias = outerRelationIds.length === 1
     ? workspaceAliasFor(outerRelationIds[0])
     : null;
-  const selectedCteIds = new Set(outerRelationIds.filter((id) => id.startsWith("sql-cte:")));
+  const selectedCteIds = new Set(outerRelationIds);
 
   const variableBindings = new Map((parsed?.variable_bindings ?? [])
     .map((binding) => [binding.name.toUpperCase(), binding]));
@@ -384,6 +395,10 @@ export function buildSqlUploadWorkspace(
     // The server binds actual Column AST nodes within their SQL scope. Do not
     // perform bare-token substitutions: function and nested-scope names differ.
     const workspaceTransformation = transformation ? toWorkspaceSql(transformation) : null;
+    const isLiteral = rawConstantValue.startsWith("'") && decodedConstant !== rawConstantValue
+      || /^(?:NULL|TRUE|FALSE|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?)$/i.test(rawConstantValue);
+    const constantExpression = isConstant && (literalNeedsExpression || (!isLiteral && !variableName));
+    const authoredExpression = constantExpression ? toWorkspaceSql(rawConstantValue) : workspaceTransformation;
 
     const mapping: MappingState = {
       id: `upload:${targetColumn}:${index}`,
@@ -393,21 +408,25 @@ export function buildSqlUploadWorkspace(
       sourceColumn: isConstant ? null : sourceColumns[0] ?? null,
       sourceColumns,
       sourceDependencies: sourceColumns,
-      sourceType: null,
-      mappingMode: literalNeedsExpression ? "source" : isProjectAttribute ? "attribute" : isConstant ? "constant" : "source",
+      sourceType: isProjectAttribute ? variableBindings.get(variableName!.toUpperCase())?.inferred_type ?? null : null,
+      mappingMode: constantExpression ? "source" : isProjectAttribute ? "attribute" : isConstant ? "constant" : "source",
       constantValue:
-        literalNeedsExpression ? null : isProjectAttribute
-          ? rawConstantValue
+        constantExpression ? null : isProjectAttribute
+          ? projectValuePlaceholder(variableName)
           : isConstant
             ? resolvedVariableValue ?? uploadedConstantValue(rawConstantValue)
             : null,
       attributeName: isProjectAttribute ? variableName ?? null : null,
-      expression: literalNeedsExpression ? rawConstantValue : isConstant ? null : workspaceTransformation,
-      rule: literalNeedsExpression ? "Custom" : isConstant ? "Value" : transformation ? "Custom" : "Direct",
+      expression: constantExpression || !isConstant ? authoredExpression : null,
+      rule: constantExpression ? "Custom" : isConstant ? "Value" : transformation ? "Custom" : "Direct",
       status: 'UNMAPPED',
-      nlRule: workspaceTransformation,
+      nlRule: authoredExpression,
     };
     mapping.status = rowMappingStatus(mapping);
+    if (mapping.status === 'MAPPED') {
+      mapping.confidenceScore = 1;
+      mapping.confidenceReason = 'Imported from authored SQL.';
+    }
     return mapping;
   });
 
@@ -470,12 +489,23 @@ export function buildSqlUploadWorkspace(
 
   const prettyCteSql = new Map((uploaded.import_preview?.cte_summary ?? [])
     .map((item) => [String(item.name ?? "").toUpperCase(), String(item.sql_text ?? "")]));
-  const declaredTarget = parsed?.target_table ?? parsed?.target_tables?.[0] ?? "";
   const resolvedTarget = references.find((item) =>
     String(item.reference_role ?? "") === "target"
     && String(item.resolution_status ?? "") === "resolved"
     && Boolean(item.resolved_fqn),
   );
+
+  const declaredTarget = resolvedTarget?.resolved_fqn ?? parsed?.target_table ?? parsed?.target_tables?.[0] ?? null;
+
+  const retainedIds = new Set(retainedCtes.map(canonicalCteId));
+  const retainedDependencies = selectedDerivedClosure((options?.existingDerivedSources ?? []).map(source => ({
+    ...source, isSelected: retainedCtes.some(item => matchedSource(item)?.id === source.id),
+  }))).filter(source => !retainedIds.has(source.id)).map(source => ({
+    id: source.id, name: source.sourceName, isSelected: false, preserveExistingDefinition: true,
+    sqlText: source.sqlText, definitionSql: source.definitionSql, queryScope: source.queryScope,
+    parentDerivedSourceIds: source.parentDerivedSourceIds ?? source.derivedSourceIds ?? [],
+    inputTables: source.tableIds ?? [], outputColumns: source.outputColumns ?? [],
+  }));
 
   return {
     sourceTableFqns,
@@ -487,13 +517,11 @@ export function buildSqlUploadWorkspace(
     unresolvedSourceIdentities: unresolvedIdentities,
     // An unqualified parser hint is not a selected destination. It cannot be
     // stored as a TableRef, and would make the upload's SQL key stale on reopen.
-    targetTableFqn: resolvedTarget
-      ? String(resolvedTarget.resolved_fqn)
-      : sqlIdentifierParts(declaredTarget).length === 3 ? String(declaredTarget) : null,
+    targetTableFqn: sqlIdentifierParts(declaredTarget).length === 3 ? String(declaredTarget) : null,
     drivingTableId,
     relationships,
     mappings,
-    derivedSources: [...retainedCtes.map((item) => {
+    derivedSources: [...retainedDependencies, ...retainedCtes.map((item) => {
       const existing = matchedSource(item);
       const name = existing?.sourceName ?? String(item.name ?? "derived_source");
       const id = canonicalCteId(item);

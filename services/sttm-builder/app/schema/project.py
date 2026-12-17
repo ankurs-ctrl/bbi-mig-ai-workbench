@@ -128,6 +128,8 @@ class ProjectRecord(BaseModel):
     total_mappings: int = 0
     mapped_count: int = 0
     coverage_percent: float = 0
+    firm_value_count: int = 0
+    sql_upload_count: int = 0
     metadata: dict[str, Any] = Field(default_factory=dict)
     linked_project_ids: list[str] = Field(default_factory=list)
 
@@ -147,6 +149,7 @@ class ProjectAttributeCreateRequest(BaseModel):
 
 
 class ProjectAttributeBatchUpsertRequest(BaseModel):
+    on_conflict: Literal["error", "review", "keep", "replace"] = "error"
     attributes: list[ProjectAttributeCreateRequest] = Field(
         default_factory=list,
         max_length=500,
@@ -157,6 +160,8 @@ class ProjectAttributeBatchUpsertResponse(BaseModel):
     attributes: list["ProjectAttributeRecord"] = Field(default_factory=list)
     created_count: int = 0
     unchanged_count: int = 0
+    updated_count: int = 0
+    conflicting_names: list[str] = Field(default_factory=list)
 
 
 class ProjectAttributeUpdateRequest(BaseModel):
@@ -175,6 +180,49 @@ class ProjectAttributeImportRequest(BaseModel):
     source_project_id: str = Field(min_length=1)
     attribute_ids: list[str] = Field(default_factory=list)
     overwrite_existing: bool = False
+
+
+class ProjectCustomRuleRenameRequest(BaseModel):
+    rule_name: str = Field(min_length=1, max_length=255)
+    expression: str | None = Field(default=None, max_length=16777216)
+
+
+class ProjectCustomRuleSaveRequest(BaseModel):
+    rule_name: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=4000)
+    expression: str = Field(min_length=1, max_length=16777216)
+    origin_sttm_id: str | None = None
+    on_conflict: Literal["ask", "overwrite"] = "ask"
+
+
+class ProjectCustomRuleRecord(BaseModel):
+    rule_id: str
+    project_id: str
+    rule_name: str
+    description: str | None = None
+    expression: str
+    source_references: list[str] = Field(default_factory=list)
+    firm_value_references: list[str] = Field(default_factory=list)
+    origin_sttm_id: str | None = None
+    version: int = 1
+    is_latest: bool = True
+    family_key: str
+    sql_hash: str
+    status: str = "ACTIVE"
+    created_by: str | None = None
+    updated_by: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    reused: bool = False
+
+
+class ProjectAttributeUsages(BaseModel):
+    """Where a firm value is used in its project, by name."""
+
+    attribute_id: str
+    attribute_name: str
+    mappings: list[str] = Field(default_factory=list)
+    custom_rules: list[str] = Field(default_factory=list)
 
 
 class ProjectAttributeRecord(BaseModel):
@@ -226,6 +274,34 @@ class STTMRecord(BaseModel):
     linked_mapping_ids: list[str] = Field(default_factory=list)
 
 
+class STTMListItem(STTMRecord):
+    """A mapping row in a paged list: its fixed mapping number and its project's name."""
+
+    serial: int = 0
+    project_name: str | None = None
+
+
+class STTMPageTotals(BaseModel):
+    total: int = 0
+    complete: int = 0
+    partial: int = 0
+    draft: int = 0
+
+
+class ProjectOption(BaseModel):
+    project_id: str
+    project_name: str
+
+
+class STTMPageResponse(BaseModel):
+    """One page of mappings, the match count, status totals over all matches, and project choices."""
+
+    items: list[STTMListItem] = Field(default_factory=list)
+    total: int = 0
+    totals: STTMPageTotals = Field(default_factory=STTMPageTotals)
+    projects: list[ProjectOption] = Field(default_factory=list)
+
+
 class ProjectBootstrapResponse(BaseModel):
     project: ProjectRecord
     mappings: list[STTMRecord] = Field(default_factory=list)
@@ -234,7 +310,17 @@ class ProjectBootstrapResponse(BaseModel):
     unavailable_target_tables: list[str] = Field(default_factory=list)
 
 
+class SqlImportRecoverySelection(BaseModel):
+    current_snapshot_id: str
+    import_snapshot_id: str
+
+
+class SqlImportRecoveryPreview(SqlImportRecoverySelection):
+    aliases: list[str]
+
+
 class STTMAutosaveRequest(BaseModel):
+    sql_import_recovery: SqlImportRecoverySelection | None = None
     workspace_snapshot: WorkbenchContextSnapshotV1 | dict[str, Any]
     action: str = Field(
         default="workspace.autosaved",
@@ -264,6 +350,9 @@ class STTMAutosaveResponse(BaseModel):
     semantic_bundle_id: str | None = None
     semantic_bundle_hash: str | None = None
     has_unpublished_draft: bool = True
+    # False when the save matched the latest snapshot (e.g. reopening a mapping);
+    # such saves do not move the mapping in "latest first" lists.
+    content_changed: bool = True
     post_save_job_id: str | None = None
     post_save_job_status: str | None = None
 
@@ -317,8 +406,23 @@ class STTMDetailResponse(BaseModel):
     agent_artifacts: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class ProjectsSummaryTotals(BaseModel):
+    """Totals across every project matching the search, not just the returned page."""
+
+    project_count: int = 0
+    total_mappings: int = 0
+    complete: int = 0
+    in_progress: int = 0
+
+
 class ProjectsSummaryResponse(BaseModel):
-    """All projects and all STTMs returned in a single response to avoid N+1 fetching."""
+    """All projects and all STTMs returned in a single response to avoid N+1 fetching.
+
+    With search/pagination query params, ``projects`` holds one page of the matching
+    projects, ``total`` and ``totals`` describe all matches, and ``sttms`` is empty.
+    """
 
     projects: list[ProjectRecord] = Field(default_factory=list)
     sttms: list[STTMRecord] = Field(default_factory=list)
+    total: int | None = None
+    totals: ProjectsSummaryTotals | None = None

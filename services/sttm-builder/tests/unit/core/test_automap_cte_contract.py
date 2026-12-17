@@ -226,3 +226,46 @@ def test_reachable_top_level_parent_requires_an_explicit_graph_binding():
     req.context.relation_graph.nodes = [req.context.relation_graph.nodes[0], req.context.relation_graph.nodes[-1]]
     with pytest.raises(ValueError, match="no graph runtime binding"):
         hydrate_authored_cte_graph(req)
+
+
+def test_uploaded_script_retains_private_ctes_and_current_value_binding():
+    req = request(parent="SELECT X47 FROM D.S.T WHERE X47 > 3")
+    workspace = req.context.workspace_context
+    workspace.mapping_sql = (
+        "SET LimitValue = 3; USE DATABASE D; USE SCHEMA S; "
+        "WITH p AS (SELECT X47 FROM T WHERE X47 > $LimitValue), c AS (SELECT p.X47 FROM p) "
+        "SELECT c.X47 FROM c"
+    )
+    workspace.raw_mapping_sql = workspace.mapping_sql
+    parent, selected = req.context.relation_graph.nodes[1:]
+    parent.relation_id = "sql-cte:fixture:p"
+    selected.parent_relation_ids = [parent.relation_id]
+    req.context.relation_graph.nodes = [req.context.relation_graph.nodes[0], selected]
+    from app.schema.workspace_context import WorkspaceDerivedSourceRef
+    workspace.derived_sources = [WorkspaceDerivedSourceRef(id=parent.relation_id, name="p", is_selected=False)]
+    from app.schema.sttm_builder import ValueBinding
+    req.context.relation_graph.value_bindings = [
+        ValueBinding(binding_id="firm", value="$LimitValue", resolved_value="6", data_type="NUMBER")
+    ]
+    hydrated = hydrate_authored_cte_graph(req)
+    updated = hydrated.context.relation_graph.nodes[-1]
+    assert "$LimitValue" in updated.sql_text
+    assert "FROM D.S.T" in updated.sql_text
+    assert "from p" in updated.sql_text.lower()
+    assert len(hydrated.context.relation_graph.nodes) == 2
+    assert hydrated.context.workspace_context.mapping_sql == workspace.mapping_sql
+    assert hydrate_authored_cte_graph(hydrated).model_dump() == hydrated.model_dump()
+    selected.sql_text = "WITH c AS (SELECT p.X47 FROM p) SELECT * FROM c"
+    with pytest.raises(ValueError, match="saved private definitions"):
+        hydrate_authored_cte_graph(req)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 1; SET ProcessingFlag=2",
+    "SET ProcessingFlag=2; SELECT 1; SELECT 2",
+    "SET ProcessingFlag=2; DELETE FROM D.S.T",
+])
+def test_automap_script_preparation_requires_one_final_query(sql):
+    from app.core.sql_parser import AuthoredSqlPreparationError, prepare_authored_mapping_sql
+    with pytest.raises(AuthoredSqlPreparationError):
+        prepare_authored_mapping_sql(sql)

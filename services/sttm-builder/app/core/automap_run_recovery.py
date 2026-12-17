@@ -6,6 +6,7 @@ fresh caller authentication from the existing encrypted OAuth store. Unauthentic
 remains counted in recovery inventory and cannot occupy free execution slots.
 """
 from dataclasses import replace
+from contextlib import contextmanager
 from threading import Event, Lock, Thread
 import hashlib
 import json
@@ -19,6 +20,25 @@ from app.core.automap_shards import SnapshotScope, MessageBudget
 from app.core.automap_background_transport import BackgroundRunTransport
 
 logger=logging.getLogger(__name__)
+
+
+@contextmanager
+def _recovery_operation(stage):
+    """Attach a fixed internal phase, never native exception text or payloads."""
+    try:
+        yield
+    except Exception as error:
+        error.recovery_stage = stage
+        raise
+
+
+def _recovery_diagnostic(error):
+    from app.core.automap_scan_transport import _diagnostic_reason
+    stage = getattr(error, 'recovery_stage', None)
+    return {'stage': stage if stage in {'provider_inspection', 'terminal_result_persistence'} else 'recovery_control',
+            'reason': _diagnostic_reason(error).value,
+            'http_status': getattr(error, 'control_http_status', None) if type(getattr(error, 'control_http_status', None)) is int else None,
+            'provider_code': getattr(error, 'provider_code', None) if isinstance(getattr(error, 'provider_code', None), str) and getattr(error, 'provider_code').isdigit() and 5 <= len(getattr(error, 'provider_code')) <= 6 else None}
 
 
 class RunRecoveryCoordinator:
@@ -78,7 +98,7 @@ class RunRecoveryCoordinator:
     def tick(self,bundle,backend,specialist,settings):
         from app.core.automap_durable_admission import DurableRunAdmission
         original=bundle.admission.store
-        pool=DurableRunAdmission(session_factory=getattr(original._factory,'recovery_factory',original._factory),
+        pool=type(original)(session_factory=getattr(original._factory,'recovery_factory',original._factory),
             table=original._table,account_namespace=original.account_namespace,pool_epoch=original.pool_epoch,
             capacity=original.capacity,recovery_capacity=original.recovery_capacity)
         recovery_bundle=replace(bundle,admission=ScanCallAdmission(pool,
@@ -106,10 +126,13 @@ class RunRecoveryCoordinator:
             except LookupError:
                 reason='missing_archive'
             except Exception as exc:
-                logger.warning('Auto-map recovery incomplete slot=%s error_type=%s',permit.slot_id,type(exc).__name__)
+                diagnostic = _recovery_diagnostic(exc)
+                logger.warning('Auto-map recovery incomplete slot=%s error_type=%s stage=%s reason=%s http_status=%s provider_code=%s',
+                    permit.slot_id,type(exc).__name__,diagnostic['stage'],diagnostic['reason'],
+                    diagnostic['http_status'],diagnostic['provider_code'])
             else:
                 continue
-            if permit.slot_id<=pool.capacity and row.get('STATE')=='HELD':
+            if getattr(pool,'shared_capacity_limit',True) and permit.slot_id<=pool.capacity and row.get('STATE')=='HELD':
                 # A crashed dispatcher must not strand uncertain exposure in an
                 # execution reservation. Handoff preserves it in bounded recovery
                 # inventory; it does not assert termination or resubmit anything.
@@ -162,7 +185,8 @@ class RunRecoveryCoordinator:
         transport=BackgroundRunTransport(agent_client=template._agent_client,http_client=template._http_client,
             config=template._config,admission=gate)
         transport.result_archive=archive;transport.run_seconds=settings.automap_run_seconds
-        terminal,run_id,messages=transport.inspect_run(request,reference,row.get('MODEL_RUN_ID'))
+        with _recovery_operation('provider_inspection'):
+            terminal,run_id,messages=transport.inspect_run(request,reference,row.get('MODEL_RUN_ID'))
         if terminal is None:
             expiry=row.get('RUN_DEADLINE') or row.get('LEASE_EXPIRES_AT')
             expired=expiry is not None and expiry.timestamp()<=time.time()
@@ -173,7 +197,9 @@ class RunRecoveryCoordinator:
         if terminal.status.value=='completed':
             # Preserve model result before release so resumed jobs can reuse it.
             from app.core.automap_admission import RemoteCallCompleted
-            try: transport._result(terminal,messages,request,lambda *a,**k:None)
+            try:
+                with _recovery_operation('terminal_result_persistence'):
+                    transport._result(terminal,messages,request,lambda *a,**k:None)
             except RemoteCallCompleted: pass  # terminal but invalid output must not leak a permit
         # Discovery/cache recovery and terminal audit each have a fresh bounded
         # control budget. Neither can extend inference or submit a model call.

@@ -43,14 +43,28 @@ def read_semantic_evidence(session, table_fqn: str, column_limit: int = 250, fir
         }
 
     allowed = _rows(session, """
-        SELECT e.SOURCE_TABLES, e.TARGET_TABLE
-        FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
-        JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+        SELECT e.SOURCE_TABLES, e.TARGET_TABLE, a.PROJECT_ID, a.PRECOMPUTE_ID, e.EVIDENCE_PAYLOAD
+        FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
         JOIN __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 f ON f.FIR_RECORD_ID=a.FIR_RECORD_ID
         JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_CONTEXT_EVIDENCE e ON e.EVIDENCE_CONTEXT_ID=f.EVIDENCE_CONTEXT_ID
         WHERE a.RUN_ID=?
     """, [fir_run_id])
+    pinned = []
+    for row in allowed:
+        if row.get('PRECOMPUTE_ID'):
+            payload = row.get('EVIDENCE_PAYLOAD') or {}
+            payload = json.loads(payload) if isinstance(payload, str) else payload
+            pinned.extend(item for item in payload.get('semantic_context', [])
+                          if str(item.get('fqn', '')).upper() == normalized_fqn)
+    if any(row.get('PRECOMPUTE_ID') for row in allowed):
+        if not pinned or not session.sql('SELECT RUN_ID FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE WHERE RUN_ID=? LIMIT 1', [fir_run_id]).collect():
+            return {'status': 'rejected', 'error': 'Table outside pinned precompute scope or invocation expired.'}
+        item = pinned[0]
+        return dict(status='success', table_fqn=normalized_fqn, semantic_version_id=item['view_id'],
+                    table_semantic=item['table_semantic_view'], column_semantics=item['column_semantics'],
+                    curated_semantic_version=item.get('curated_semantics'), pinned=True)
     table_names = set()
+    projects = set()
     for row in allowed:
         sources = row.get('SOURCE_TABLES') or []
         if isinstance(sources, str):
@@ -61,7 +75,9 @@ def read_semantic_evidence(session, table_fqn: str, column_limit: int = 250, fir
                     str(entry.get(key) or '') for key in ('database','schema','table'))
             if entry:
                 table_names.add(str(entry).upper())
-    if normalized_fqn not in table_names:
+                if str(entry).upper() == normalized_fqn and row.get('PROJECT_ID'):
+                    projects.add(str(row['PROJECT_ID']))
+    if normalized_fqn not in table_names or len(projects) != 1:
         return {"status":"rejected","error":"Table outside the active FIR evidence scope."}
     limit = max(1, min(int(column_limit or 250), 1000))
     table_source = _semantic_object(SEM_TABLE_OBJECT)
@@ -84,14 +100,19 @@ def read_semantic_evidence(session, table_fqn: str, column_limit: int = 250, fir
         LIMIT 1
     """, [normalized_fqn])
     curated_rows = _rows(session, f"""
-        SELECT *
-        FROM {NS}.TBL_SEMANTIC_VIEW_VERSIONS
+        SELECT DISTINCT curated.*
+        FROM {NS}.TBL_SEMANTIC_VIEW_VERSIONS curated,
+             LATERAL FLATTEN(INPUT => curated.PROJECT_IDS) member
         WHERE UPPER(SEMANTIC_VIEW_FQN) = ?
-          AND STATUS = 'active'
+          AND STATUS = 'active' AND VALIDATION_STATUS = 'validated'
+          AND IS_ARRAY(PROJECT_IDS)
+          AND member.VALUE::VARCHAR = ?
         ORDER BY VERSION_NUMBER DESC, UPDATED_AT DESC
         LIMIT 1
-    """, [normalized_fqn])
+    """, [normalized_fqn, next(iter(projects))])
 
+    if not session.sql('SELECT RUN_ID FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE WHERE RUN_ID=? LIMIT 1', [fir_run_id]).collect():
+        return {'status': 'rejected', 'error': 'FIR invocation expired during read.'}
     return {
         "status": "success" if table_rows else "semantic_table_not_found",
         "table_fqn": normalized_fqn,

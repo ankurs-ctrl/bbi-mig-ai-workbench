@@ -9,7 +9,7 @@ import {
   AiaTooltip,
 } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
-import AIAgentPanel from "@/features/ai-agent/ai-agent-panel";
+import AIAgentPanel from "@/features/ai-agent/deep-agent-panel";
 import { AiAgentEmptyState } from "@/features/ai-agent/ai-agent-empty-state";
 import {
   AiAgentProjectTree,
@@ -18,10 +18,9 @@ import {
 import { AiAgentPageComposer } from "@/features/ai-agent/ai-agent-page-composer";
 import { AiAgentProjectBrowseView } from "@/features/ai-agent/ai-agent-project-browse-view";
 import { AI_AGENT_PAGE_CONTENT_MAX_WIDTH } from "@/features/ai-agent/ai-chat-layout-constants";
+import { DeleteChatDialog } from "./delete-chat-dialog";
 import { useAiChatLayout } from "@/features/ai-agent/ai-chat-layout-context";
 import {
-  loadAgentSessionsByProjectId,
-  persistChatSessions,
   type StoredChatSession,
 } from "@/features/ai-agent/ai-chat-session-utils";
 import {
@@ -96,13 +95,16 @@ function AiAgentPageContent() {
   const router = useRouter();
   const {
     sessions,
+    historyLoading,
+    historyError,
     activeSessionId,
     agentPageProjectId,
     setAgentPageProjectId,
     handleNewChat,
     handleSelectSession,
-    renameSession,
-    deleteSession,
+    handleUpdateSession,
+    handleDeleteSession,
+    handleArchiveSession,
   } = useAiChatLayout();
   const {
     chatMessages,
@@ -111,32 +113,33 @@ function AiAgentPageContent() {
     setActiveProjectIdentity,
     session,
   } = useSttmBuilderContext();
-  const { send, isLoading } = useAiAgentSendApi();
+  const sendApi = useAiAgentSendApi();
+  const { send, isLoading, hasConversation } = sendApi;
+  const [executionOptions, setExecutionOptions] = useState<import("./use-ai-agent-send").AiAgentSendOptions>({ runMode: "auto", effort: "auto", modelName: null });
+  const pendingSendRef = useRef<{ message: string; projectId: string; options?: import("./use-ai-agent-send").AiAgentSendOptions } | null>(null);
 
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [sessionsByProjectId, setSessionsByProjectId] = useState<
-    Record<string, StoredChatSession[]>
-  >({});
+  const sessionsByProjectId = useMemo(() => {
+    const grouped: Record<string, StoredChatSession[]> = {};
+    for (const item of sessions) {
+      const key = item.projectId ?? GENERAL_PROJECT_VALUE;
+      (grouped[key] ??= []).push(item);
+    }
+    for (const rows of Object.values(grouped)) rows.sort((a, b) => b.updatedAt - a.updatedAt);
+    return grouped;
+  }, [sessions]);
   const [sidebarWidth, setSidebarWidth] = useState(HISTORY_SIDEBAR_DEFAULT_WIDTH);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [draft, setDraft] = useState("");
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
   const [browsingProjectId, setBrowsingProjectId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StoredChatSession | null>(null);
   const pendingSessionRef = useRef<StoredChatSession | null>(null);
   const priorProjectRef = useRef<{
     projectId: string | null;
     projectName: string | null;
   } | null>(null);
-
-  const refreshProjectSessions = (projectRows: ProjectRecord[]) => {
-    setSessionsByProjectId(
-      loadAgentSessionsByProjectId(
-        session?.user_id != null ? String(session.user_id) : null,
-        projectRows.map((project) => project.project_id),
-      ),
-    );
-  };
 
   useEffect(() => {
     setSidebarWidth(loadHistorySidebarWidth());
@@ -173,12 +176,10 @@ function AiAgentPageContent() {
       .then((rows) => {
         if (cancelled) return;
         setProjects(rows);
-        refreshProjectSessions(rows);
       })
       .catch(() => {
         if (cancelled) return;
         setProjects([]);
-        refreshProjectSessions([]);
       });
     return () => {
       cancelled = true;
@@ -217,43 +218,20 @@ function AiAgentPageContent() {
     [sidebarCollapsed, sidebarWidth],
   );
 
+  const projectIdentitySetterRef = useRef(setActiveProjectIdentity);
+  projectIdentitySetterRef.current = setActiveProjectIdentity;
   useEffect(() => {
-    priorProjectRef.current = {
-      projectId: activeProjectId,
-      projectName: activeProjectName,
-    };
+    priorProjectRef.current = { projectId: activeProjectId, projectName: activeProjectName };
     setAgentPageProjectId(GENERAL_PROJECT_VALUE);
-    setActiveProjectIdentity({ projectId: null, projectName: null });
+    projectIdentitySetterRef.current({ projectId: null, projectName: null });
     return () => {
       setAgentPageProjectId(null);
       const prior = priorProjectRef.current;
-      setActiveProjectIdentity({
-        projectId: prior?.projectId ?? null,
-        projectName: prior?.projectName ?? null,
-      });
+      projectIdentitySetterRef.current({ projectId: prior?.projectId ?? null, projectName: prior?.projectName ?? null });
     };
-    // Mount/unmount only: capture prior identity once, then clear agent override on leave.
+    // One page visit owns the override. Store updates can replace the setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setAgentPageProjectId, setActiveProjectIdentity]);
-
-  // Keep the selected project's branch in sync with live session list from layout context.
-  useEffect(() => {
-    const projectKey = agentPageProjectId ?? GENERAL_PROJECT_VALUE;
-    setSessionsByProjectId((current) => ({
-      ...current,
-      [projectKey]: sessions,
-    }));
-  }, [agentPageProjectId, sessions]);
-
-  // After switching project for a history click, select the pending session once scope reloads.
-  useEffect(() => {
-    const pending = pendingSessionRef.current;
-    if (!pending) return;
-    const match = sessions.find((item) => item.id === pending.id);
-    if (!match) return;
-    pendingSessionRef.current = null;
-    handleSelectSession(match);
-  }, [sessions, handleSelectSession]);
+  }, [setAgentPageProjectId]);
 
   const projectOptions = useMemo(
     () => [
@@ -267,7 +245,16 @@ function AiAgentPageContent() {
   );
 
   const selectedProjectId = agentPageProjectId ?? GENERAL_PROJECT_VALUE;
-  const showEmptyState = !browsingProjectId && !hasUserChatMessages(chatMessages);
+  useEffect(() => {
+    const pending = pendingSessionRef.current;
+    const expected = selectedProjectId === GENERAL_PROJECT_VALUE ? null : selectedProjectId;
+    if (!pending || browsingProjectId || (pending.projectId ?? null) !== expected
+      || !sendApi.assistantMode || (sendApi.scopeProjectId ?? null) !== expected) return;
+    pendingSessionRef.current = null;
+    handleSelectSession(pending);
+  }, [selectedProjectId, browsingProjectId, sendApi.assistantMode, sendApi.scopeProjectId, handleSelectSession]);
+
+  const showEmptyState = !browsingProjectId && !hasUserChatMessages(chatMessages) && !hasConversation;
   const browsingProjectLabel =
     projectOptions.find((option) => option.value === browsingProjectId)?.label ?? "Project";
   const browsingProjectChats = useMemo(() => {
@@ -290,27 +277,36 @@ function AiAgentPageContent() {
     }
   };
 
-  const handleSend = () => {
-    if (send(draft)) {
+  const projectSenderReady = sendApi.assistantMode != null
+    && (sendApi.scopeProjectId ?? null) === (selectedProjectId === GENERAL_PROJECT_VALUE ? null : selectedProjectId);
+  const handleSend = (options?: import("./use-ai-agent-send").AiAgentSendOptions) => {
+    if (projectSenderReady && send(draft, options)) {
       setBrowsingProjectId(null);
       setDraft("");
     }
   };
 
-  const handleSendFromBrowse = () => {
-    if (!browsingProjectId) return;
-    const message = draft;
-    if (!message.trim()) return;
+  const handleSendFromBrowse = (options?: import("./use-ai-agent-send").AiAgentSendOptions) => {
+    if (!browsingProjectId || !draft.trim()) return;
     pendingSessionRef.current = null;
-    if (browsingProjectId !== selectedProjectId) {
-      applyProjectSelection(browsingProjectId);
-    }
-    setBrowsingProjectId(null);
+    pendingSendRef.current = { message: draft, projectId: browsingProjectId, options };
+    if (browsingProjectId !== selectedProjectId) applyProjectSelection(browsingProjectId);
     handleNewChat();
-    if (send(message)) {
+    setBrowsingProjectId(null);
+  };
+
+  // The browse view has no mounted sender. Wait for the new panel and its
+  // selected project context before dispatching; never use the previous closure.
+  useEffect(() => {
+    const pending = pendingSendRef.current;
+    if (!pending || sendApi.assistantMode !== "quick" && sendApi.deepAvailable !== true || sendApi.isLoading) return;
+    const expected = pending.projectId === GENERAL_PROJECT_VALUE ? null : pending.projectId;
+    if ((sendApi.scopeProjectId ?? null) !== expected || (activeProjectId ?? null) !== expected) return;
+    if (sendApi.send(pending.message, pending.options)) {
+      pendingSendRef.current = null;
       setDraft("");
     }
-  };
+  }, [sendApi, activeProjectId]);
 
   const handleUseProject = (nextProjectId: string) => {
     if (!nextProjectId) return;
@@ -332,13 +328,15 @@ function AiAgentPageContent() {
     setDraft("");
   };
 
+  const [newChatRevision, setNewChatRevision] = useState(0);
   const handleNewChatUnderProject = (projectId: string) => {
     pendingSessionRef.current = null;
-    setBrowsingProjectId(null);
-    if (projectId !== selectedProjectId) {
-      applyProjectSelection(projectId);
-    }
+    pendingSendRef.current = null;
+    // Save the current chat in its own scope before switching projects.
     handleNewChat();
+    if (projectId !== selectedProjectId) applyProjectSelection(projectId);
+    setNewChatRevision((value) => value + 1);
+    setBrowsingProjectId(null);
     setDraft("");
   };
 
@@ -347,7 +345,7 @@ function AiAgentPageContent() {
     chatSession: StoredChatSession,
   ) => {
     setBrowsingProjectId(null);
-    if (projectId === selectedProjectId) {
+    if (projectId === selectedProjectId && !browsingProjectId && projectSenderReady) {
       handleSelectSession(chatSession);
       return;
     }
@@ -355,45 +353,10 @@ function AiAgentPageContent() {
     applyProjectSelection(projectId);
   };
 
-  const agentSessionScope = (projectId: string) =>
-    `${session?.user_id != null ? String(session.user_id) : "anonymous"}::${projectId}::agent`;
-
   const handleRenameBrowseSession = (chatSession: StoredChatSession, title: string) => {
-    if (!browsingProjectId) return;
     const nextTitle = title.trim();
-    if (!nextTitle) return;
-
-    if (browsingProjectId === selectedProjectId) {
-      renameSession(chatSession.id, nextTitle);
-      return;
-    }
-
-    setSessionsByProjectId((current) => {
-      const list = current[browsingProjectId] ?? [];
-      const next = list.map((item) =>
-        item.id === chatSession.id
-          ? { ...item, title: nextTitle, updatedAt: Date.now() }
-          : item,
-      );
-      persistChatSessions(agentSessionScope(browsingProjectId), next);
-      return { ...current, [browsingProjectId]: next };
-    });
-  };
-
-  const handleDeleteBrowseSession = (chatSession: StoredChatSession) => {
-    if (!browsingProjectId) return;
-
-    if (browsingProjectId === selectedProjectId) {
-      deleteSession(chatSession.id);
-      return;
-    }
-
-    setSessionsByProjectId((current) => {
-      const list = current[browsingProjectId] ?? [];
-      const next = list.filter((item) => item.id !== chatSession.id);
-      persistChatSessions(agentSessionScope(browsingProjectId), next);
-      return { ...current, [browsingProjectId]: next };
-    });
+    if (nextTitle) void handleUpdateSession(chatSession, { title: nextTitle })
+      .catch(error => console.warn('Could not rename conversation', error));
   };
 
   const handleCreateProject = async (project: ProjectItem) => {
@@ -415,10 +378,6 @@ function AiAgentPageContent() {
         idempotency_key: project.bootstrapIdempotencyKey || `project-${Date.now()}`,
       });
       setProjects((current) => [result.project, ...current]);
-      setSessionsByProjectId((current) => ({
-        ...current,
-        [result.project.project_id]: [],
-      }));
       setIsNewProjectOpen(false);
       handleNewChatUnderProject(result.project.project_id);
     } catch (error) {
@@ -547,13 +506,21 @@ function AiAgentPageContent() {
 
             <AiAgentProjectTree
               projects={projects}
+              historyLoading={historyLoading}
+              historyError={historyError}
               sessionsByProjectId={sessionsByProjectId}
+              chatActions={{
+                onDeleteSession: setDeleteTarget,
+                onArchiveSession: handleArchiveSession,
+                onPinSession: session => handleUpdateSession(session, { pinned: !session.pinned }),
+              }}
               selectedProjectId={selectedProjectId}
               activeSessionId={activeSessionId}
               onViewProjectChats={handleViewProjectChats}
               onSelectSession={handleSelectSessionUnderProject}
               onNewProject={() => setIsNewProjectOpen(true)}
               onNewChat={() => handleNewChatUnderProject(selectedProjectId)}
+              onNewChatUnderProject={handleNewChatUnderProject}
               onEditProject={(projectId) => {
                 router.push(`/projects/${encodeURIComponent(projectId)}`);
               }}
@@ -623,6 +590,8 @@ function AiAgentPageContent() {
                   value={draft}
                   onChange={setDraft}
                   onSend={handleSendFromBrowse}
+                  options={executionOptions}
+                  onOptionsChange={setExecutionOptions}
                   loading={isLoading}
                   placement="centered"
                   contentMaxWidth="100%"
@@ -634,7 +603,9 @@ function AiAgentPageContent() {
               }
               onUseProject={() => handleUseProject(browsingProjectId)}
               onRenameSession={handleRenameBrowseSession}
-              onDeleteSession={handleDeleteBrowseSession}
+              onDeleteSession={setDeleteTarget}
+              onArchiveSession={handleArchiveSession}
+              onPinSession={session => handleUpdateSession(session, { pinned: !session.pinned })}
               onEditProject={
                 browsingProjectId === GENERAL_PROJECT_VALUE
                   ? undefined
@@ -650,8 +621,6 @@ function AiAgentPageContent() {
                   display: "flex",
                   flexDirection: "column",
                   width: "100%",
-                  maxWidth: AI_AGENT_PAGE_CONTENT_MAX_WIDTH,
-                  mx: "auto",
                   ...(showEmptyState
                     ? {
                         position: "absolute",
@@ -663,11 +632,11 @@ function AiAgentPageContent() {
                 }}
               >
                 <AIAgentPanel
+                  key={`${selectedProjectId}:${newChatRevision}`}
                   variant="sidebar"
                   expanded
+                  pageMode
                   hideComposer
-                  draft={draft}
-                  onDraftChange={setDraft}
                 />
               </AiaBox>
               {showEmptyState ? (
@@ -679,7 +648,10 @@ function AiAgentPageContent() {
                     value={draft}
                     onChange={setDraft}
                     onSend={handleSend}
+                    options={executionOptions}
+                    onOptionsChange={setExecutionOptions}
                     loading={isLoading}
+                    disabled={!projectSenderReady}
                     placement="centered"
                   />
                 </AiAgentEmptyState>
@@ -693,11 +665,16 @@ function AiAgentPageContent() {
             value={draft}
             onChange={setDraft}
             onSend={handleSend}
+            options={executionOptions}
+            onOptionsChange={setExecutionOptions}
             loading={isLoading}
+            disabled={!projectSenderReady}
           />
         ) : null}
       </AiaBox>
 
+      {deleteTarget && <DeleteChatDialog title={deleteTarget.title} onClose={() => setDeleteTarget(null)}
+        onDelete={() => handleDeleteSession(deleteTarget)} />}
       <NewProjectModal
         open={isNewProjectOpen}
         onClose={() => setIsNewProjectOpen(false)}

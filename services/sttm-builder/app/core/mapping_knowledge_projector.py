@@ -192,19 +192,27 @@ class MappingKnowledgeProjector:
             return count
 
         for relationship in self._dict_list(snapshot, "relationships", "joins"):
-            left = str(relationship.get("left_table") or relationship.get("source_table") or "")
-            right = str(relationship.get("right_table") or relationship.get("target_table") or "")
+            from app.agent_tools.structural_precedents import relationship_conditions, relationship_table
+
+            left = relationship_table(relationship.get("left_table") or relationship.get("source_table"))
+            right = relationship_table(relationship.get("right_table") or relationship.get("target_table"))
             join_type = str(relationship.get("join_type") or relationship.get("type") or "INNER")
             condition = relationship.get("sql_predicate") or relationship.get("additional_predicate") or relationship.get("condition") or relationship.get("conditions") or relationship.get("on")
+            conditions = relationship_conditions(condition, left, right)
+            if not conditions:
+                continue
             record(
                 agent_type="STTM_BUILDER",
                 learning_type="table_relationship",
-                summary=f"{left} {join_type} joins {right} using {condition}.",
+                summary=f"{left} {join_type} joins {right} on " + " AND ".join(
+                    f"{item['left_column']} = {item['right_column']}" for item in conditions) + ".",
                 attributes={
                     "left_table": left,
                     "right_table": right,
                     "join_type": join_type,
-                    "condition": condition,
+                    "conditions": conditions,
+                    "literal_filters": [item for item in relationship.get("literal_filters") or []
+                                        if isinstance(item, dict)],
                     "business_purpose": relationship.get("business_purpose"),
                     "cardinality": relationship.get("cardinality"),
                     "fanout_risk": relationship.get("fanout_risk"),

@@ -191,6 +191,7 @@ run_sql_file() {
 }
 
 deploy_procedures() {
+  run_sql_file "FIR structural prerequisites"         "${FIR_DIR}/fir_prerequisites.sql"
   run_sql_file "SP_FIR_COLLECT_FEEDBACK"              "${FIR_DIR}/procedures/sp-fir-collect-feedback.sql"
   run_sql_file "SP_FIR_ENRICH_CONTEXT"                "${FIR_DIR}/procedures/sp-fir-enrich-context.sql"
   run_sql_file "SP_FIR_REFRESH_FEATURES"              "${FIR_DIR}/procedures/sp-fir-refresh-features.sql"
@@ -202,6 +203,8 @@ deploy_procedures() {
   run_sql_file "SP_FIR_GET_AGENT_RECOMMENDATIONS"     "${FIR_DIR}/procedures/sp-fir-get-agent-recommendations.sql"
   run_sql_file "SP_FIR_ORCHESTRATE_BATCH"             "${FIR_DIR}/procedures/sp-fir-orchestrate-batch.sql"
   run_sql_file "SP_FIR_CONSOLIDATE_SEMANTIC_VERSIONS" "${FIR_DIR}/procedures/sp-fir-consolidate-semantic-versions.sql"
+  run_sql_file "FIR admission guards and runner"      "${FIR_DIR}/procedures/sp-fir-run-agent-native.sql"
+  run_sql_file "SP_FIR_INVOKE_AGENT"                  "${FIR_DIR}/procedures/sp-fir-invoke-agent.sql"
   run_sql_file "SP_FIR_READ_DOCUMENTS"                "${FIR_DIR}/procedures/sp-fir-read-documents.sql"
   run_sql_file "SP_FIR_READ_PENDING_RECORDS"          "${FIR_DIR}/procedures/sp-fir-read-pending-records.sql"
   run_sql_file "SP_FIR_READ_SEMANTIC_EVIDENCE"        "${FIR_DIR}/procedures/sp-fir-read-semantic-evidence.sql"
@@ -215,7 +218,6 @@ deploy_procedures() {
   run_sql_file "SP_FIR_PRECOMPUTE_PERMUTATIONS"       "${FIR_DIR}/procedures/sp-fir-precompute-permutations.sql"
   run_sql_file "SP_FIR_SCORE_RECOMMENDATIONS"         "${FIR_DIR}/procedures/sp-fir-score-recommendations.sql"
   run_sql_file "SP_FIR_RECORD_NO_CHANGE"              "${FIR_DIR}/procedures/sp-fir-record-no-change.sql"
-  run_sql_file "SP_FIR_RUN_AGENT_NATIVE"                  "${FIR_DIR}/procedures/sp-fir-run-agent-native.sql"
   run_sql_file "SP_FIR_PROCESS_LEARNING_QUEUE"        "${FIR_DIR}/procedures/sp-fir-process-learning-queue.sql"
   run_sql_file "SP_FIR_STREAM_KEEPALIVE"              "${FIR_DIR}/procedures/sp-fir-stream-keepalive.sql"
 }
@@ -294,6 +296,7 @@ if [[ "${TASKS_ONLY}" == "true" ]]; then
   echo "=========================================="
   echo " FIR task-only deployment"
   echo "=========================================="
+  run_sql_file "FIR structural prerequisites" "${FIR_DIR}/fir_prerequisites.sql"
   run_sql_file "FIR Tasks" "${FIR_DIR}/tasks/fir_tasks.sql"
   if [[ "${RESUME_TASKS}" == "true" ]]; then
     run_sql_file "FIR Grants" "${FIR_DIR}/grants/fir_grants.sql"
@@ -354,6 +357,7 @@ echo ""
 # 6. Tasks
 if [[ "${SKIP_TASKS}" == "false" ]]; then
   echo "[ 6/7 ] Tasks"
+  run_sql_file "FIR structural prerequisites" "${FIR_DIR}/fir_prerequisites.sql"
   run_sql_file "FIR Tasks" "${FIR_DIR}/tasks/fir_tasks.sql"
 
   if [[ "${RESUME_TASKS}" == "false" ]]; then

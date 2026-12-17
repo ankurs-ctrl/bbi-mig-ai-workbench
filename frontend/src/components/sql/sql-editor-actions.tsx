@@ -10,6 +10,8 @@ export type SqlEditorActionsProps = {
   value: string;
   readOnly?: boolean;
   showCopy?: boolean;
+  /** `data-tour` value for the Copy SQL button. */
+  copyTourTarget?: string;
   showUpload?: boolean;
   copyFeedback?: string | null;
   onCopy?: () => void | Promise<void>;
@@ -24,6 +26,7 @@ export function SqlEditorActions({
   value,
   readOnly = false,
   showCopy = false,
+  copyTourTarget,
   showUpload = false,
   copyFeedback,
   onCopy,
@@ -82,7 +85,7 @@ export function SqlEditorActions({
 
       {showCopy ? (
         <AiaTooltip title="Copy SQL" arrow placement="top">
-          <span>
+          <span data-tour={copyTourTarget}>
             <AiaIconButton
               onClick={handleCopy}
               disabled={!value.trim()}

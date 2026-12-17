@@ -1,5 +1,6 @@
 "use client";
 import { AiaBox, AiaLoadingOverlay } from '@/components/ui';
+import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
 
 import { useEffect, useState } from "react";
 import DashboardStats from "./DashboardStats";
@@ -75,7 +76,7 @@ export default function DashboardPage(_props: DashboardPageProps) {
         <QuickStatsPanel sttms={sttms} />
         <RecentMappingsPanel projects={projects} sttms={sttms} />
       </AiaBox>
-      <AiaLoadingOverlay open={isLoading} label="Loading dashboard data…" />
+      <AiaLoadingOverlay blocking zIndex={MODAL_ABOVE_AI_CHAT_Z_INDEX} open={isLoading} label="Loading dashboard data…" />
     </AiaBox>
   );
 }

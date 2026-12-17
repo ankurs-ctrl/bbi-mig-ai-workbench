@@ -231,7 +231,7 @@ def _enrich_claimed(session, job_id, owner):
 
 def _run_agent(session, job_id, asset_id):
     items = session.sql(f"""
-        SELECT WORK_ITEM_ID, ATTEMPT_COUNT
+        SELECT WORK_ITEM_ID, ATTEMPT_COUNT, PAYLOAD
         FROM {NAMESPACE}.TBL_FIR_LEARNING_WORK_ITEMS
         WHERE LEARNING_JOB_ID = {_literal(job_id)}
           AND WORK_ITEM_TYPE = 'agent_semantic_enrichment'
@@ -247,6 +247,10 @@ def _run_agent(session, job_id, asset_id):
         return "already_complete" if completed and int(completed[0]["CNT"] or 0) == 1 else "waiting_for_agent"
     item_id = str(items[0]["WORK_ITEM_ID"])
     attempts = int(items[0]["ATTEMPT_COUNT"] or 0)
+    item = items[0].as_dict() if hasattr(items[0], 'as_dict') else dict(items[0])
+    payload = item.get('PAYLOAD') or {}
+    if isinstance(payload, str):
+        payload = json.loads(payload)
     owner = f"snowflake_catchup:{uuid.uuid4().hex}"
     if attempts >= 2:
         session.sql(f"""
@@ -308,6 +312,7 @@ def _run_agent(session, job_id, asset_id):
             {
                 "task_type": "document_learning",
                 "learning_job_id": job_id,
+                "precomputation_context": payload.get('work_scope') or {},
                 "batch_size": 10,
                 "daily_request_limit": 50,
                 "daily_token_limit": 20000000,
@@ -358,11 +363,32 @@ def _run_agent(session, job_id, asset_id):
                   AND LEASE_EXPIRES_AT > CURRENT_TIMESTAMP()
             """).collect()
             return status
-        if status != "success" or not response.get("agent_invoked") or response.get("errors") or response.get("persisted_agent_outcomes_verified") is not True:
+        if status != "success" or response.get("errors") or response.get("persisted_agent_outcomes_verified") is not True:
             errors = str(response.get("errors") or "").lower()
             if "anaconda" in errors and ("sfdb" in errors or "snowflake database is not installed" in errors):
                 raise RuntimeError("fir_agent_package_unavailable")
             raise RuntimeError(f"Agent returned {status}.")
+        total = response.get('total_evidence_count')
+        remaining = response.get('remaining_evidence_count')
+        verified = response.get('verified_evidence_count')
+        if (type(total) is not int or type(remaining) is not int or type(verified) is not int
+                or total <= 0 or remaining < 0 or verified + remaining != total
+                or type(response.get('scope_complete')) is not bool):
+            raise RuntimeError('Scoped completion was not verified.')
+        if not response['scope_complete']:
+            if remaining <= 0 or response.get('batch_verified_evidence_count', 0) <= 0:
+                raise RuntimeError('Batch made no verified progress.')
+            continued = session.sql(f"""
+                UPDATE {NAMESPACE}.TBL_FIR_LEARNING_WORK_ITEMS
+                SET STATUS = 'pending', ATTEMPT_COUNT = 0,
+                    RESULT = PARSE_JSON(?), ERROR = NULL,
+                    LEASE_OWNER = NULL, LEASE_EXPIRES_AT = NULL, UPDATED_AT = CURRENT_TIMESTAMP()
+                WHERE WORK_ITEM_ID = ? AND LEASE_OWNER = ? AND STATUS = 'running'
+                  AND LEASE_EXPIRES_AT > CURRENT_TIMESTAMP()
+            """, params=[json.dumps(response), item_id, owner]).collect()
+            return 'batch_complete' if _changed(continued) else 'lease_lost'
+        if remaining:
+            raise RuntimeError('Completed scope still has a backlog.')
         completed = session.sql(f"""
             UPDATE {NAMESPACE}.TBL_FIR_LEARNING_WORK_ITEMS
             SET STATUS = 'completed',

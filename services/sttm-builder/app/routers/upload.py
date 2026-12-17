@@ -8,9 +8,12 @@ import re
 import time
 import sys
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Annotated
+from uuid import uuid4
 
 import anyio
+from fastapi.responses import JSONResponse
 
 import sqlglot
 from fastapi import (
@@ -30,7 +33,6 @@ from app.api.deps import (
     get_agent_snowflake_client,
     get_background_session_lease,
     get_project_service,
-    get_semantic_context_service,
     get_snowflake_client,
     get_upload_snowflake_client,
 )
@@ -38,6 +40,7 @@ from app.core.config import Settings, get_settings
 from app.core.bundle_curation import BundleCurationService
 from app.core.cortex_completion import CortexCompletionUnavailable, complete_text
 from app.core.fir_document_ingestion import (
+    enqueue_resolved_document,
     enqueue_fir_document_event,
     merge_table_hints,
     store_excel_asset,
@@ -46,7 +49,7 @@ from app.core.fir_document_ingestion import (
 )
 from app.core.project_service import ProjectService
 from app.core.performance import observe
-from app.core.sql_upload_jobs import SqlUploadJobs, fingerprint as upload_fingerprint, verify_upload_schema, is_upload_configuration_error
+from app.core.sql_upload_jobs import SqlUploadJobs, fingerprint as upload_fingerprint, is_upload_configuration_error
 from app.core.upload_reference_status import (
     UploadLookupContext, classify_reference, identifier_parts, inspect_upload_references, qualified_identifier,
 )
@@ -109,6 +112,7 @@ def _learning_coverage(
             unresolved.append(
                 {
                     **item,
+                    "references": list(dict.fromkeys(str(ref) for ref in unresolved_refs)),
                     "reason": (
                         "unresolved_references"
                         if unresolved_refs
@@ -333,7 +337,7 @@ def _drain_fir_learning_job(
     settings: Settings,
 ) -> None:
     """Drain bounded durable batches without depending on a scheduled task."""
-    prior_progress = -1.0
+    prior_progress: tuple[float, int] | None = None
     for _ in range(12):
         job = pattern_service.process_learning_job(
             learning_job_id,
@@ -342,9 +346,12 @@ def _drain_fir_learning_job(
         )
         if job.status in {"completed", "failed", "paused"}:
             break
-        if job.progress <= prior_progress:
+        # Pattern progress reaches 100% before downstream FIR work starts.
+        finished = job.work_items_by_status
+        progress = (job.progress, finished.get("completed", 0) + finished.get("dead_letter", 0))
+        if prior_progress is not None and progress <= prior_progress:
             break
-        prior_progress = job.progress
+        prior_progress = progress
 
 
 def _drain_fir_learning_on_lease(*, session_lease, learning_job_id: str, worker_id: str, settings: Settings) -> None:
@@ -486,7 +493,7 @@ def _unknown_upload_references(references):
 
 
 def _resolve_existing_mapping_context(
-    project_service: ProjectService,
+    project_service: ProjectService | None,
     *,
     sttm_id: str,
     project_id: str,
@@ -684,7 +691,8 @@ def _finish_sql_upload_enrichment(
                     evidence_class="unvalidated_authored_sql", base_confidence=0.72)
                 deterministic_saved = publish(lambda: pattern_service.upsert_patterns(patterns,_in_transaction=True))
                 job = publish(lambda: pattern_service.create_learning_job(asset_id=asset_id, project_id=project_id,
-                    patterns=patterns, processing_generation=processing_generation))
+                    patterns=patterns, processing_generation=processing_generation,
+                    upload_request_id=publication_owner['REQUEST_ID']))
             else:
                 job = pattern_service.get_latest_job_for_asset(asset_id)
             learning_job_id = job.learning_job_id if job else None
@@ -782,7 +790,8 @@ def _finish_sql_upload_enrichment(
                 priority=priority,
                 workspace_context=enriched_workspace,
                 settings=settings,
-                **({'processing_generation': processing_generation} if processing_generation else {}),
+                **({'processing_generation': processing_generation,
+                    'upload_request_id': publication_owner['REQUEST_ID']} if processing_generation else {}),
             ))
         except Exception:
             failures.append('fir_event_enqueue_failed')
@@ -849,13 +858,8 @@ async def _sql_upload_client_guard(
 @router.post("/sql")
 async def upload_sql(
     background_tasks: BackgroundTasks,
-    client: Annotated[SnowflakeClient, Depends(_sql_upload_client_guard)],
+    client: Annotated[SnowflakeClient, Depends(_sql_upload_client_guard, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
-    semantic_service: Annotated[
-        SemanticContextService,
-        Depends(get_semantic_context_service),
-    ],
-    project_service: Annotated[ProjectService, Depends(get_project_service)],
     file: UploadFile = File(...),
     project_id: str = Form(...),
     upload_request_id: str = Form(""),
@@ -895,7 +899,7 @@ async def upload_sql(
             import_behavior=import_behavior, sttm_id=sttm_id,
             expected_target_table=expected_target_table, logical_target_key=logical_target_key,
             source_system_key=source_system_key, known_tables=known_tables)
-        identity = upload_fingerprint(content, project_id, options)
+        identity = upload_fingerprint(content, project_id, {**options, "filename": file.filename})
         def accept():
             return SqlUploadJobs(client.session, settings).accept(request_id=upload_request_id,
                 project_id=project_id, identity=identity,
@@ -910,12 +914,14 @@ async def upload_sql(
             raise HTTPException(409, str(exc)) from exc
         except Exception as exc:
             if is_upload_configuration_error(exc):
-                raise HTTPException(503, {'code':'sql_upload_dependency_unavailable', 'accepted':False,
-                    'message':'SQL upload is unavailable. An administrator must verify the upload recovery migration and role access.'}) from exc
+                return JSONResponse(status_code=503, content={"detail": {
+                    "code": "sql_upload_dependency_unavailable",
+                    "accepted": False,
+                    "message": "SQL upload is unavailable. An administrator must verify the upload recovery migration and role access.",
+                }})
             raise
         background_tasks.add_task(_resume_sql_upload_job, session_lease=session_lease,
             settings=settings, request_id=upload_request_id, project_id=project_id)
-        from fastapi.responses import JSONResponse
         return JSONResponse(SqlUploadJobs.public(row), status_code=202)
 
     # One awaited worker owns parse/persist/qualification through COMMIT or
@@ -924,7 +930,7 @@ async def upload_sql(
         return await run_in_threadpool(
             _prepare_sql_upload,
             content=content, filename=file.filename, background_tasks=background_tasks,
-            client=client, settings=settings, project_service=project_service,
+            client=client, settings=settings,
             project_id=project_id, mode=mode, source_table_hints=source_table_hints,
             target_table_hint=target_table_hint, workspace_context=workspace_context,
             import_behavior=import_behavior, sttm_id=sttm_id,
@@ -953,7 +959,7 @@ def _resume_sql_upload_job(*, session_lease, settings, request_id, project_id):
             pending = BackgroundTasks()
             response = _prepare_sql_upload(content=payload['sql_text'].encode(),
                 filename=payload['filename'], background_tasks=pending, client=client,
-                settings=settings, project_service=None, project_id=project_id,
+                settings=settings, project_id=project_id,
                 session_lease=session_lease, upload_started=started,
                 processing_generation=row['PROCESSING_ID'], publication_owner=row, **payload['options'])
             response['upload_request_id'] = request_id
@@ -1008,23 +1014,26 @@ def _resume_sql_upload_job(*, session_lease, settings, request_id, project_id):
 
 
 @router.get('/sql/recovery-identity')
-def sql_upload_recovery_identity(client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
-    settings: Annotated[Settings, Depends(get_settings)]):
-    try:
-        verify_upload_schema(client.session, settings.qualify_metadata_object_name('TBL_SQL_UPLOAD_REQUESTS'))
-    except Exception as exc:
-        if is_upload_configuration_error(exc):
-            raise HTTPException(503, {'code':'sql_upload_dependency_unavailable','accepted':False,
-                'message':'SQL upload is unavailable. Verify the recovery migration and caller role access.'}) from exc
-        raise
+def sql_upload_recovery_identity(client: Annotated[SnowflakeClient, Depends(get_upload_snowflake_client, scope="function")]):
+    # Keep recovery reads off the shared metadata session used by chat history.
     row = client.session.sql('SELECT CURRENT_ACCOUNT() ACCOUNT_ID,CURRENT_USER() USER_ID,CURRENT_ROLE() ROLE_ID').collect()[0]
     data = row.as_dict() if hasattr(row,'as_dict') else dict(row)
     return {'scope': hashlib.sha256(json.dumps([data['ACCOUNT_ID'],data['USER_ID'],data['ROLE_ID']]).encode()).hexdigest()}
 
 
+@router.get("/sql/saved")
+def list_saved_sql_uploads(
+    client: Annotated[SnowflakeClient, Depends(get_upload_snowflake_client, scope="function")],
+    settings: Annotated[Settings, Depends(get_settings)],
+    project_id: str = Query(...),
+    sttm_id: str = Query(""),
+):
+    return {"uploads": SqlUploadJobs(client.session, settings).list_saved(project_id, sttm_id)}
+
+
 @router.get('/sql/requests/{request_id}')
 def get_sql_upload_request(request_id: str, background_tasks: BackgroundTasks,
-    client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
+    client: Annotated[SnowflakeClient, Depends(get_upload_snowflake_client, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     project_id: str = Query(...), session_lease=Depends(get_background_session_lease)):
     jobs = SqlUploadJobs(client.session, settings)
@@ -1036,22 +1045,21 @@ def get_sql_upload_request(request_id: str, background_tasks: BackgroundTasks,
         row = jobs.get(alias, project_id)
         if not row or (row.get('REQUEST_PAYLOAD') or {}).get('reuse_request_id'):
             raise HTTPException(409, 'Conflicting upload recovery identity')
-    if SqlUploadJobs.is_current(row) and row['STATUS'] in {'queued','running','preview_ready'}:
+    expires = row.get("LEASE_EXPIRES_AT")
+    recoverable = row["STATUS"] == "queued" or (
+        row["STATUS"] in {"running", "preview_ready"} and expires is not None
+        and expires <= datetime.now(UTC)
+    )
+    if SqlUploadJobs.is_current(row) and recoverable:
         background_tasks.add_task(_resume_sql_upload_job, session_lease=session_lease,
-            settings=settings, request_id=row['REQUEST_ID'], project_id=project_id)
-    public = SqlUploadJobs.public(row)
-    if public.get('result') and public['result'].get('asset_id'):
-        current = get_sql_upload_references(public['result']['asset_id'], client, settings, project_id, row['REQUEST_ID'])
-        if current.get('table_references'):
-            public['result'] = dict(public['result'])
-            public['result']['table_references'] = current['table_references']
-            public['result']['import_preview'] = {**(public['result'].get('import_preview') or {}),
-                'table_references':current['table_references']}
-    return public
+                                  settings=settings, request_id=row["REQUEST_ID"], project_id=project_id)
+    # The preview is committed before catalog enrichment. The References
+    # endpoint publishes later changes without delaying receipt reads.
+    return SqlUploadJobs.public(row)
 
 
 def _prepare_sql_upload(
-    *, content, filename, background_tasks, client, settings, project_service,
+    *, content, filename, background_tasks, client, settings,
     project_id, mode, source_table_hints, target_table_hint, workspace_context,
     import_behavior, sttm_id, expected_target_table, logical_target_key,
     source_system_key, known_tables, session_lease, upload_started,
@@ -1085,9 +1093,9 @@ def _prepare_sql_upload(
     )
     observe("sql_upload.parse.duration_ms", (time.perf_counter() - parse_started) * 1000)
     target_validation_started = time.perf_counter()
+    project_service = None
     if sttm_id:
-        # The injected project service uses a shared cache. Bind this read to the
-        # exclusive upload session before moving it onto the worker thread.
+        # Re-import checks use the same caller session as the upload.
         from app.core.conversation_memory import ConversationMemoryService
 
         project_service = ProjectService(
@@ -1688,19 +1696,12 @@ async def upload_excel(
         store_excel_asset(session, asset_id, file.filename, parsed, project_id, settings=settings)
         source_candidates = merge_table_hints(parsed.source_datasets, source_table_hints)
         target_candidates = merge_table_hints(parsed.target_tables, target_table_hint)
-        references = FIRAssetTableResolver(session, settings).resolve_and_store(
-            asset_id=asset_id,
-            project_id=project_id,
+        ingestion = enqueue_resolved_document(
+            session, asset_id=asset_id, project_id=project_id,
             references=[
                 *[(table, "source") for table in source_candidates],
                 *[(table, "target") for table in target_candidates],
             ],
-        )
-        enqueue_fir_document_event(
-            session,
-            asset_id,
-            project_id,
-            references,
             event_type=(
                 "document.csv_upload"
                 if file.filename.lower().endswith(".csv")
@@ -1709,6 +1710,7 @@ async def upload_excel(
             priority=mode == "learn_from_it",
             settings=settings,
         )
+        references = ingestion['references']
         if settings.fir_target_mapping_patterns_v2:
             pattern_service = TargetMappingPatternService(session, settings)
             patterns = pattern_service.extract_document_patterns(
@@ -1718,8 +1720,16 @@ async def upload_excel(
             extracted_pattern_count = pattern_service.upsert_patterns(patterns, _in_transaction=True)
             job = pattern_service.create_learning_job(
                 asset_id=asset_id, project_id=project_id, patterns=patterns,
+                upload_request_id=ingestion['upload_request_id'],
+                processing_generation=ingestion['processing_generation'],
             )
             learning_job_id = job.learning_job_id
+            session.sql(f"""UPDATE {settings.qualify_metadata_object_name('TBL_SQL_UPLOAD_REQUESTS')}
+                SET RESULT_PAYLOAD=OBJECT_INSERT(RESULT_PAYLOAD,'learning_job_id',TO_VARIANT(?),TRUE)
+                WHERE REQUEST_ID=? AND PROJECT_ID=? AND PROCESSING_ID=?
+                  AND REQUESTED_BY=CURRENT_USER() AND REQUESTED_ROLE=CURRENT_ROLE()""",
+                [learning_job_id, ingestion['upload_request_id'], project_id,
+                 ingestion['processing_generation']]).collect()
         session.sql("COMMIT").collect()
     except Exception as exc:
         session.sql("ROLLBACK").collect()
@@ -1747,6 +1757,8 @@ async def upload_excel(
         "mode": mode,
         "parsed_summary": parsed_payload,
         "table_references": references,
+        "upload_request_id": ingestion['upload_request_id'],
+        "processing_generation": ingestion['processing_generation'],
         "learning_job_id": learning_job_id,
         "extracted_pattern_count": extracted_pattern_count,
         "learning_coverage": learning_coverage,
@@ -1757,8 +1769,8 @@ async def upload_excel(
 @router.post("/trigger-learning")
 async def trigger_learning(
     background_tasks: BackgroundTasks,
-    client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
-    agent_client: Annotated[SnowflakeClient, Depends(get_agent_snowflake_client)],
+    client: Annotated[SnowflakeClient, Depends(_sql_upload_client_guard, scope="function")],
+    agent_client: Annotated[SnowflakeClient, Depends(get_agent_snowflake_client, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
     asset_id: str = Form(...),
     project_id: str = Form(...),
@@ -1771,6 +1783,15 @@ async def trigger_learning(
     request_job_id = None
     receipt = None
     preview = {}
+    if not isinstance(upload_request_id, str) or not upload_request_id:
+        candidates = session.sql(f"""SELECT REQUEST_ID FROM {settings.qualify_metadata_object_name('TBL_SQL_UPLOAD_REQUESTS')}
+            WHERE PROJECT_ID=? AND RESULT_PAYLOAD:asset_id::VARCHAR=?
+              AND REQUESTED_BY=CURRENT_USER() AND REQUESTED_ROLE=CURRENT_ROLE()
+              AND REQUEST_PAYLOAD:reuse_request_id IS NULL AND PROCESSING_ID IS NOT NULL
+            ORDER BY CREATED_AT DESC LIMIT 2""", [project_id, asset_id]).collect()
+        if len(candidates) != 1:
+            raise HTTPException(409, 'Select an exact upload request or re-upload this document before learning.')
+        upload_request_id = candidates[0]['REQUEST_ID']
     if isinstance(upload_request_id, str) and upload_request_id:
         receipt = SqlUploadJobs(session, settings).get(upload_request_id, project_id)
         preview = (receipt or {}).get('RESULT_PAYLOAD') or {}
@@ -1837,8 +1858,9 @@ async def trigger_learning(
     enqueue_fir_document_event(
         session, asset_id, project_id, references or import_preview.get("table_references") or [],
         priority=True, settings=settings,
-        event_type="document.sql_upload" if generation else "document.uploaded",
+        event_type=(receipt.get('REQUEST_PAYLOAD') or {}).get('event_type') or 'document.sql_upload',
         processing_generation=generation,
+        upload_request_id=receipt['REQUEST_ID'] if generation else None,
     )
     if learning_job and learning_job.status not in {"completed", "failed", "paused"}:
         background_tasks.add_task(

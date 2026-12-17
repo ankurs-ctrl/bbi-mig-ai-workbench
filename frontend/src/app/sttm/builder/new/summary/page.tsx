@@ -4,7 +4,8 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useSttmBuilderContext } from "@/features/sttm/context/sttm-builder-context";
 import { SummaryWorkspace } from "@/features/sttm/summary/summary-workspace";
-import { AiaCircularProgress } from "@/components/ui";
+import { AiaLoadingOverlay } from "@/components/ui";
+import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
 
 export default function SummaryPage() {
   const router = useRouter();
@@ -60,10 +61,15 @@ export default function SummaryPage() {
     (!isResolvingAttributes && (mappings.length === 0 || (!activeSttmId && !hasTargetColumns)));
 
   if (isResolvingAttributes || willRedirect) {
+    // Blocks the header and sidebar too, like the other page loaders.
     return (
-      <div className="flex h-full min-h-0 w-full min-w-0 flex-1 items-center justify-center gap-2.5 bg-white">
-        <AiaCircularProgress size={20} />
-        <span className="text-sm text-slate-500">Preparing final mapping &amp; summary…</span>
+      <div className="flex h-full min-h-0 w-full min-w-0 flex-1 bg-white">
+        <AiaLoadingOverlay
+          blocking
+          zIndex={MODAL_ABOVE_AI_CHAT_Z_INDEX}
+          open
+          label="Preparing final mapping & summary…"
+        />
       </div>
     );
   }

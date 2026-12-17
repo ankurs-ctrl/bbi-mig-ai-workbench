@@ -1,0 +1,238 @@
+{
+  "baseline": "supplied ffp_ai_mig_workbench (2).zip",
+  "files": [
+    {
+      "path": "docs/automap-remediation-20261111/CLIENT_SYNC.json",
+      "sha256": "afda9256f917487bd2785b4cfb19217cfb52732e83ab346bb09b3f62bb56cd97",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "docs/automap-remediation-20261111/INSTALL.md",
+      "sha256": "b8c37f5f43906d11aa52e06e05907967ac3ccd557bc6c5ce58d3739bedd43d9a",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "docs/automap-remediation-20261111/LIVE-FULL-RESULT.json",
+      "sha256": "f0e22ae52efffa90b0cb8ce17e611441e5f7cfd052b71139adf580d715e1f4ec",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "docs/automap-remediation-20261111/LIVE-RESULT.json",
+      "sha256": "2c4b3a154b8a6e0ee8433a424633655ccbcd0e5f50cd1b74faa4d845840b7dad",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "docs/automap-remediation-20261111/VALIDATION.md",
+      "sha256": "afa79a1f0787e09728e55e975644bb8b390851458a9f59a37526e1a6a6c514ca",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "docs/session-cache-navigation.md",
+      "sha256": "235843db2a054c2efa84b9017936dc6fe7c3d9046821b2fb68c364f5672379af",
+      "client_zip_sha256": "53c632d700fd82ca5aa9c2c12acb98152dcc2537ce9b83fd28a5aff2b416c5b3"
+    },
+    {
+      "path": "frontend/scripts/test-mapping-status-navigation.cjs",
+      "sha256": "f23c40135e38c64004a56f6d3a809a7ecfe1ebc8d35011e53bcd2f566342bba5",
+      "client_zip_sha256": "89809b599a0ae0e0e328ae758d5641e0eff35247e01fb3ffb0ce24e931f2bc49"
+    },
+    {
+      "path": "frontend/scripts/test-session-redirect.cjs",
+      "sha256": "d9a7654a97528cf29b6778708fc181a2ef1d008e26a87fb7b8a7a8be9e9e18d5",
+      "client_zip_sha256": "3c3738550fe9c5c92981c7cac6590a6481a409759f7459f4098458e417781368"
+    },
+    {
+      "path": "frontend/src/app/sttm/builder/new/mapping/page.tsx",
+      "sha256": "2f5d43c3dc53e4ae7b0f2b776204567aa8d866b3b90489d6d4a4af3322c046bd",
+      "client_zip_sha256": "74d3bde3dd4eb1c6dbe867435dd0b7b0124ddcac2aa5fe2cd7bf6d31f41c5e53"
+    },
+    {
+      "path": "frontend/src/app/workspace-shell.tsx",
+      "sha256": "6097952e3e8bb7d2a4a3850ab8e76b6f5fea23e4021d098d61033637fb697f64",
+      "client_zip_sha256": "19189c1aeca42c4854be3556931c28d69311ba1896f9742b46e706fb3ab9d435"
+    },
+    {
+      "path": "frontend/src/features/layout/session-gate.tsx",
+      "sha256": "10820fc751393b0f69331cc103743189eafaf12475f1afddda2db5c8b1af2265",
+      "client_zip_sha256": "c9cc642b4456d00d55ff64453e23036d4b020501e346bb5076585fb23f6d3792"
+    },
+    {
+      "path": "frontend/src/features/sttm/context/workbench-context.ts",
+      "sha256": "a5f610b9924ad81f3c0e0391b62866db43d65eb4176fd9e96ff92aaa4c13d5d5",
+      "client_zip_sha256": "887b193ec69386d30e64a5ce8b63d5df115d412bc36f9d8df0aee92a8ad8ef18"
+    },
+    {
+      "path": "frontend/src/features/sttm/mapping/mapping-row-candidates.tsx",
+      "sha256": "28fba9b8313150b056a2b1317c7f21388848bf12e0b9b4c3a47a55203b9fc801",
+      "client_zip_sha256": "f95491083255c409eab029f3bc26504a6e6e228449ed6636d869a2f52520290a"
+    },
+    {
+      "path": "frontend/src/features/sttm/mapping/mapping-utils.ts",
+      "sha256": "73ab1ac178c8d962f70c938f91bccae7772187148ae6acd5a37fea3e66c01de6",
+      "client_zip_sha256": "d3ff5c45671bd5cf915c8a6ec34895ca747e4942032c117a7fc2b75e10ab15bd"
+    },
+    {
+      "path": "frontend/src/types/api-contract.ts",
+      "sha256": "73b3176622b7110a18cad1b696d8414bbe721c194d82275593a37964da5e2fb5",
+      "client_zip_sha256": "834d9ed1da9712dd2b14801d1ff99fd1b24a7695fd4afcc281ca92028693666e"
+    },
+    {
+      "path": "infra/snowflake/agents/agent_spec_manifest.json",
+      "sha256": "6804a2df0945148edb9b47fcedf994a1eea2802b4093679e98d14874caab947e",
+      "client_zip_sha256": "db0701c019d4ab4c83c6a5ec81747f4a54caa8532be64f682e3a2683ce405595"
+    },
+    {
+      "path": "infra/snowflake/agents/agent_spec_source_mapping.yaml",
+      "sha256": "3917bb545879bb96892debc0bdf1dd971eda4b073056ce5a71a04eff6b08c5af",
+      "client_zip_sha256": "01e6a716c9a0de68fe190d5b7b1ab73a7949f9b4a2234d8005b176da4a24f023"
+    },
+    {
+      "path": "infra/snowflake/agents/agent_spec_transformation_rule.yaml",
+      "sha256": "3d9785807651e17b65a2071e0762c0a5ca642084d4260262d7ebb93ef0f9e54b",
+      "client_zip_sha256": "dd11d49bf60f288c084ee3fdf8582c2af674c2c1a30cfc0859ee00d44cc72b0c"
+    },
+    {
+      "path": "scripts/reproject_published_automap_learning.py",
+      "sha256": "3e382da2cd8410512f324b0c931eb82cf8a8c9c565a262e37a9fced07a8e7de9",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "scripts/validate_automap_durable_live.py",
+      "sha256": "40b92f2217ea3794eaaf699d0789e418bfb3484e1689c6d762cab323671017d3",
+      "client_zip_sha256": "77de274050aca9c7799de4df5e5586654ae3917c53a95f71c2aadea76f58937b"
+    },
+    {
+      "path": "services/sttm-builder/app/core/auto_mapping_proxy.py",
+      "sha256": "e43119ff2ad3fe5bc7e6bba85df72adc8cda35375ea6bc1be15520d9fb811891",
+      "client_zip_sha256": "76a1f3b1df36839304fab369d8fd83dffa99b2ded034172ddd3838d13bc80cb4"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_admission_context.py",
+      "sha256": "f25e8387f8c727e83690928da2a17f92773d170808009cd0caa1cf568bf6e236",
+      "client_zip_sha256": "cc514b3e45131a231b4c8b5a373a651e86bcd09a8bd764eb63cb78f30869e4cb"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_background_transport.py",
+      "sha256": "19fa798ae699019c58bcc0244c4d8032eeba422bfb035e19e699dd337495657c",
+      "client_zip_sha256": "586e9535ea8df6f41f81d4236de32c980b19a4a9edae1b8b5bc605900261df12"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_dependency_suggestions.py",
+      "sha256": "4bcba44ee67f67936fdf25a669970befede5fe607ae5d6e71481310d0db1b7f5",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_fast_context.py",
+      "sha256": "4e7ecff9d3e78d62bd7f621fcda9ed8af8fe7d4d5b74578aa6856e3909bca3bb",
+      "client_zip_sha256": "7797222e1ff62f0ba8d6a89ba049f277a7041519e5dabf9add81cb7e55d683e3"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_learning_pack.py",
+      "sha256": "07e7b4667bcda6f29956dcd89315c8ca21ebacc981899f53765cc19c95b06ecb",
+      "client_zip_sha256": "457ff153212a57e17a3682c9248d0b905c3da1dd02089426d42f7300f8e4de0b"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_retrieval.py",
+      "sha256": "abd32651cd833854924712f147ac80f357158d4262cf21e7a3fc0a4a9094cd7b",
+      "client_zip_sha256": "4f5cda03f9a7923090a09b44e7cb7e9643d644a4d89e3aea9db761b9c4b31d79"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_row_candidates.py",
+      "sha256": "8c0a40f7f7b05349892911f40a7eed6df2b04df66c9b5f7c7832325a1c96ac55",
+      "client_zip_sha256": "529cc6d90c9620734d96325494061dda94270b2ac6d6b99defbc40079bee343d"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_runtime.py",
+      "sha256": "107f30a65172a72a3111d2ba149a936b00fb3ba0bb47d57173faa8360324009f",
+      "client_zip_sha256": "8bb18c6a7e77dc82f949639c75f903c751f5c7efbaa9f06639245f08fa4cbcad"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_scan.py",
+      "sha256": "9d3dad533a4777e05e6b633a7fa649f91cc82d940be1be58274bed205b412438",
+      "client_zip_sha256": "6bc382513511559c5c783e10cc688387ee918c548646fa072d764071666e69bb"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_scan_context.py",
+      "sha256": "e35aa522184512003cb2204906050e1154361de7a3f38cdbb35c0f1b47ccaacb",
+      "client_zip_sha256": "c509d39d07a2460cc73edd90dd9ce4743140e22a1d00ede8446f97d67d892397"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_source_format.py",
+      "sha256": "aadce0b07c63cbd5c7307acc945240f7ecefbec06a3798ddba3b599602ce7685",
+      "client_zip_sha256": "cac03d2e50d80ed58d4ca0a92593cacc9ab9ed24172c5181f9e657d4884a4167"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_specialist_context.py",
+      "sha256": "3f956ba62fc8bd359290e92e8403f866bc3f55b9b0bea42229fbc6696b0f5e5d",
+      "client_zip_sha256": "5b381b5bd06da3d26c8490468dbfa883ab1d3680c675ad75cf04e6d1f32daf09"
+    },
+    {
+      "path": "services/sttm-builder/app/core/automap_transform.py",
+      "sha256": "bed29623f4aee67b8bbd1ff0aefcc80411b45d647e8789d255451f5027845742",
+      "client_zip_sha256": "b30fd365d61b56a5c1f860dad31373e8e5c495481a01057921ad783fd2c0c1c7"
+    },
+    {
+      "path": "services/sttm-builder/app/core/mapping_contracts.py",
+      "sha256": "67700f6a57fab46f553f06eca7dd63ad0fc14a5ff5ee1ff8a04095fba85079e6",
+      "client_zip_sha256": "ca9c39af0e1416c31c730f62d618f2ce6b11f4429d44abf3e08474c311624b69"
+    },
+    {
+      "path": "services/sttm-builder/app/core/mapping_sql.py",
+      "sha256": "8618cf5bdf4196843c96682fb56b5d9754c99d9ecaccebee7c851adde75c5c8f",
+      "client_zip_sha256": "9c9d5566551db89d79edf169405d21f3cf30e86293ff260f842d4b2d3e0671e2"
+    },
+    {
+      "path": "services/sttm-builder/app/core/project_service.py",
+      "sha256": "8878d842b6d5a8dec1c22d2c7ab803136c827338d665dae06fa9adbdaf6507bf",
+      "client_zip_sha256": "01e5b1a0c9990cb1625dac14633b49f46267757b50c36b1c6d7b7bfd6ce319b4"
+    },
+    {
+      "path": "services/sttm-builder/app/core/sql_failure.py",
+      "sha256": "1b1793b8582703db17ab558099234408021f2c815a67e24469d310732969a0da",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "services/sttm-builder/app/core/sttm_builder.py",
+      "sha256": "fe2c8b85763755cd5b8cc0de175a4c05d09bcb7fec3fac309090c4bbf445c958",
+      "client_zip_sha256": "1268535382e6087c35db9a35336221e964f5eda5e4bbe6bcb8ec1010d835d408"
+    },
+    {
+      "path": "services/sttm-builder/app/core/target_mapping_patterns.py",
+      "sha256": "d2bbc85d53f7ca9831c37d4f92a13283f2740c18d717f99d72208655b8f62333",
+      "client_zip_sha256": "16280a08c6302766fc7c35cd240cb8e7526eb972176b63f12587a49f5c7a8636"
+    },
+    {
+      "path": "services/sttm-builder/app/schema/mapping_sql.py",
+      "sha256": "cdf355193ee00ca2b94927c1f2d5ae13fd6af1ead5646564294ed6f6509e4d27",
+      "client_zip_sha256": "a18c4bcf3f1dcd3621706e80615d87079650b530074071dc751b51d6d59f7134"
+    },
+    {
+      "path": "services/sttm-builder/app/schema/sttm_builder.py",
+      "sha256": "018382e8283764046b93c0a5edf0d523aa17eb984ce923513b1fb0d9dd5b2179",
+      "client_zip_sha256": "973e93a08f5030fafd97198881c25ecc2eb16ec63d2bf71831b3b4583d7fc2da"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_draft_remediation.py",
+      "sha256": "64dc282b6b6efefbbb0485a5960d651de86e7e9696f874ecb9e3b5a4c16e55b4",
+      "client_zip_sha256": null
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_automap_v3.py",
+      "sha256": "561a089defa7059b8a22c89fcf2ffbab1677c6649ff1f1745d71d16d5aec7e65",
+      "client_zip_sha256": "c8dd4d2a6267bd27ae20c946b9d32b1aa69f571a2e6773f2408452aa255b92af"
+    },
+    {
+      "path": "services/sttm-builder/tests/unit/core/test_publication_capture.py",
+      "sha256": "457750d18bdcc58df5a19790ec34db61b33fbaa174fc918cf96b1b8619e0042a",
+      "client_zip_sha256": "42fb0c97815bb9bda0f9048719b043537a76efb721608972f76888a8de4c220f"
+    }
+  ],
+  "deletions": [],
+  "excludes": [
+    "environment files",
+    "credentials",
+    "Git metadata",
+    "dependencies",
+    "built images"
+  ]
+}

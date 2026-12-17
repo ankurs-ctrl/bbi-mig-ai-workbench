@@ -312,3 +312,77 @@ def test_activity_bookkeeping_is_throttled_but_revocation_is_always_read(monkeyp
     cursor.execute.reset_mock();cursor.fetchone.return_value=None
     assert oauth._session_select_row('session',settings,touch=True) is None
     assert cursor.execute.call_count==1  # Revoked on next call, never served from cache.
+
+def expired_refresh_fixture(monkeypatch):
+    from contextlib import contextmanager
+    from datetime import datetime, timedelta, timezone
+    from app.auth import custom_oauth as oauth
+    now=datetime.now(timezone.utc)
+    row={'SESSION_ID':'own','SNOWFLAKE_USER':'user','SNOWFLAKE_ROLE':'ROLE', 'EMAIL':'user@example.test',
+        'DISPLAY_NAME':'User','APP_USER_ID':'1','ACCESS_TOKEN_ENCRYPTED':'old-access',
+        'REFRESH_TOKEN_ENCRYPTED':'old-refresh','ACCESS_TOKEN_EXPIRES_AT':now-timedelta(seconds=1),
+        'REFRESH_TOKEN_EXPIRES_AT':now+timedelta(days=1),'IS_ACTIVE':True}
+    statements=[]
+    class Cursor:
+        rowcount=1
+        def execute(self,sql,params=None):
+            statements.append((sql,params))
+            if 'SET IS_ACTIVE = FALSE' in sql:row['IS_ACTIVE']=False
+            return self
+        def fetchone(self):return row.copy() if row['IS_ACTIVE'] else None
+        def close(self):pass
+    cursor=Cursor()
+    from unittest.mock import Mock
+    connection=Mock();connection.cursor.return_value=cursor
+    @contextmanager
+    def connect(settings):yield connection
+    monkeypatch.setattr(oauth,'get_service_connection',connect)
+    monkeypatch.setattr(oauth,'_session_select_row',lambda *a:oauth._session_record(row) if row['IS_ACTIVE'] else None)
+    monkeypatch.setattr(oauth,'decrypt_refresh_token',lambda *a:'private-refresh')
+    return oauth,row,statements,connection
+
+
+def test_worker_rejected_grant_marks_only_owner_session_inactive_without_repeat(monkeypatch):
+    from unittest.mock import Mock
+    from app.core.exceptions import DelegatedSessionRequired
+    oauth,row,statements,connection=expired_refresh_fixture(monkeypatch)
+    refresh=Mock(side_effect=OAuthTokenExchangeError('Rejected',details=[{'message':'invalid_grant'}]))
+    monkeypatch.setattr(oauth,'_refresh_tokens',refresh)
+    for _ in range(2):
+        with pytest.raises(DelegatedSessionRequired):oauth.resolve_worker_oauth_context('own','user',_settings(),expected_role='ROLE')
+    refresh.assert_called_once();assert not row['IS_ACTIVE']
+    updates=[params for sql,params in statements if 'SET IS_ACTIVE = FALSE' in sql]
+    assert updates==[('own',)]
+    connection.commit.assert_called_once()
+
+
+def test_transient_worker_refresh_failure_is_not_grant_rejection(monkeypatch):
+    from unittest.mock import Mock
+    oauth,row,statements,connection=expired_refresh_fixture(monkeypatch)
+    monkeypatch.setattr(oauth,'_refresh_tokens',Mock(side_effect=OAuthTokenExchangeError('Unavailable',details=[{'message':'server_error'}])))
+    with pytest.raises(OAuthTokenExchangeError):oauth.resolve_worker_oauth_context('own','user',_settings(),expected_role='ROLE')
+    assert row['IS_ACTIVE'];connection.rollback.assert_called_once()
+    assert not any('SET IS_ACTIVE = FALSE' in sql for sql,_ in statements)
+
+
+def test_refresh_rechecks_locked_row_and_reuses_rotation_from_another_process(monkeypatch):
+    from datetime import datetime,timedelta,timezone
+    from unittest.mock import Mock
+    oauth,row,statements,connection=expired_refresh_fixture(monkeypatch)
+    original=oauth._session_record(row)
+    row['ACCESS_TOKEN_EXPIRES_AT']=datetime.now(timezone.utc)+timedelta(hours=1)
+    row['ACCESS_TOKEN_ENCRYPTED']='rotated-by-worker'
+    refresh=Mock();monkeypatch.setattr(oauth,'_refresh_tokens',refresh)
+    result=oauth._refresh_session_if_needed(original,_settings())
+    refresh.assert_not_called();assert result.access_token_encrypted=='rotated-by-worker'
+    assert any(sql.startswith('UPDATE') for sql,_ in statements)
+    connection.commit.assert_called_once()
+
+
+@pytest.mark.parametrize('user,role',[('other','ROLE'),('user','OTHER')])
+def test_delegated_owner_and_role_must_match_before_refresh(monkeypatch,user,role):
+    from unittest.mock import Mock
+    oauth,row,statements,connection=expired_refresh_fixture(monkeypatch)
+    refresh=Mock();monkeypatch.setattr(oauth,'_refresh_tokens',refresh)
+    with pytest.raises(oauth.HTTPException) as exc:oauth.resolve_worker_oauth_context('own',user,_settings(),expected_role=role)
+    assert exc.value.status_code==403;refresh.assert_not_called()

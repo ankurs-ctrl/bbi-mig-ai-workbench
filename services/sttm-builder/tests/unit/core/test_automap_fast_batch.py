@@ -1132,7 +1132,8 @@ def test_native_failure_metadata_does_not_relabel_or_release_unknown_outcome(tra
     _, _, (raw, _, payload) = invoke(builder=builder)
     diagnostic = payload["auto_map_retrieval"]["auto_map_fast_path"]["fast_diagnostics"]
     assert diagnostic["failure_code"] == code
-    assert payload["auto_map_retrieval"]["model_call_count"] == 1
+    assert payload["auto_map_retrieval"]["model_call_count"] == posts
+    assert payload["auto_map_retrieval"]["planned_model_call_count"] == 1
     assert len(transport_harness.state.models) == posts
     assert any(slot["STATE"] in ("HELD", "QUARANTINED") for slot in transport_harness.database.slots)
     if mode == "release_lost_ack":
@@ -1384,3 +1385,51 @@ def test_native_failure_ignores_exception_attributes_even_when_getter_metadata_i
     assert "PRIVATE" not in raw + json.dumps(payload) + caplog.text
     assert models[0]._stop.is_set()
     assert all(slot["STATE"] == "FREE" for slot in transport_harness.database.slots)
+
+
+@pytest.mark.parametrize('custom', [False, True])
+def test_authorized_selected_binding_is_rechecked_after_hydration_without_read_certification(custom):
+    value = fast_payload()
+    value['meta'].update(automap_generation_policy='draft-v3', automap_rules_policy='rules-v2')
+    add_table(value, columns=20, size=1200, connected=True)
+    class UnexaminedBindingAgent(FinalAgent):
+        selected = None
+        def run_detailed(self, messages, **kwargs):
+            self.calls.append((deepcopy(messages), kwargs))
+            packet = unpack(messages)
+            admitted = {item['source_ref'].replace(chr(34), '') for item in packet['context']['selectable_sources']}
+            if self.selected is None:
+                self.selected = next(f'UNUSED.OTHER{index}' for index in range(20)
+                                     if f'UNUSED.OTHER{index}' not in admitted)
+            changes = {'source_attributes': [self.selected], 'source_dependencies': [self.selected]}
+            if custom:
+                changes.update(preprocessing_rule=f'UPPER({self.selected})', preprocessing_rule_type='Custom',
+                               preprocessing_nl_rule='Convert the selected source to uppercase.',
+                               transformation_classification='complex')
+            return answer_for(['NAME0'], NAME0=changes), None, None
+    agent = UnexaminedBindingAgent()
+    builder, req, (raw, _, metadata) = invoke(value, agent)
+    row = builder._parse_envelope(raw)[1].mappings['NAME0']
+    assert len(agent.calls) == 1
+    assert row.source_attributes == [agent.selected]
+    assert row.decision_basis['binding_evidence_hydrated_after_selection'] is True
+    assert not any(issue.severity == 'error' for candidate in row.candidates for issue in candidate.scoring_issues)
+    if custom:
+        assert row.preprocessing_rule == f'UPPER({agent.selected})'
+
+
+def test_success_call_timings_are_bounded_observations_without_request_or_sql():
+    from app.core.automap_batch import runtime_call_timings
+    from app.core.automap_scan import RuntimeCallTrace, RuntimePhase
+    trace = RuntimeCallTrace()
+    trace.enter(RuntimePhase.MODEL_RUN)
+    trace.model_post_attempts = 1
+    trace.sql_failure = {'native_code': '904', 'sql': 'PRIVATE-DO-NOT-EXPOSE'}
+    runtime = SimpleNamespace(_requests={1: SimpleNamespace(runtime_trace=trace, token='PRIVATE')},
+                              _request_stages={1: 'transformation_rule'})
+    result = runtime_call_timings(runtime)
+    assert result[0]['model_post_attempts'] == 1
+    assert result[0]['stage'] == 'transformation_rule'
+    assert result[0]['phase_started_at']['model_run'] > 0
+    assert 'PRIVATE' not in json.dumps(result)
+    assert 'sql_failure' not in result[0]

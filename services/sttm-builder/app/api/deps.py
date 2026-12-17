@@ -1,3 +1,4 @@
+from app.core.datahub import DataHubAdapter
 from collections.abc import Generator
 from contextlib import contextmanager
 from threading import BoundedSemaphore
@@ -12,7 +13,6 @@ from app.auth.models import AppPersona
 from app.core.config import Settings, get_settings
 from app.core.auto_mapping_proxy import AutoMappingProxyClient
 from app.core.bundle_curation import BundleCurationService
-from app.core.datahub import DataHubAdapter
 from app.core.snowflake import (
     SnowflakeClient,
     SnowflakeSessionLeasePool,
@@ -20,6 +20,8 @@ from app.core.snowflake import (
     get_local_cached_client,
     get_local_transaction_pool,
     caller_write_lease,
+    invalidate_local_cached_client,
+    is_expired_snowflake_session,
     using_local_dev_auth,
 )
 from app.core.snowflake_agent import SnowflakeAgentClient
@@ -168,7 +170,14 @@ def _get_snowflake_client_for_workload(
         getattr(request.state, "workbench_timings_ms", {})["session"] = (
             time.perf_counter() - started
         ) * 1000
-        yield client
+        try:
+            with client.request_scope():
+                yield client
+        except Exception as exc:
+            if is_expired_snowflake_session(exc):
+                logger.warning("Discarding expired local Snowflake session for workload=%s", workload.value)
+                invalidate_local_cached_client(settings, effective_role, workload, client)
+            raise
         return
 
     # The cache key contains only a token fingerprint plus the effective role
@@ -184,7 +193,8 @@ def _get_snowflake_client_for_workload(
         getattr(request.state, "workbench_timings_ms", {})["session"] = (
             time.perf_counter() - started
         ) * 1000
-        yield client
+        with client.request_scope():
+            yield client
         return
 
     client = SnowflakeClient(
@@ -197,7 +207,8 @@ def _get_snowflake_client_for_workload(
         time.perf_counter() - started
     ) * 1000
     try:
-        yield client
+        with client.request_scope():
+            yield client
     finally:
         client.close()
 
@@ -390,18 +401,11 @@ def get_semantic_model_service(
     return SemanticModelService(settings)
 
 
-def get_datahub_adapter(
-    settings: Annotated[Settings, Depends(get_settings)],
-) -> DataHubAdapter:
-    return DataHubAdapter(settings)
-
-
 def get_semantic_context_service(
     request: Request,
     client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
     settings: Annotated[Settings, Depends(get_settings)],
     semantic_model_service: Annotated[SemanticModelService, Depends(get_semantic_model_service)],
-    datahub_adapter: Annotated[DataHubAdapter, Depends(get_datahub_adapter)],
 ) -> SemanticContextService:
     access_scope = _access_scope_for_request(request)
     table_selection_service = TableSelectionService(client, settings, access_scope)
@@ -412,7 +416,6 @@ def get_semantic_context_service(
         semantic_model_service=semantic_model_service,
         table_selection_service=table_selection_service,
         derived_source_service=derived_source_service,
-        datahub_adapter=datahub_adapter,
         access_scope=access_scope,
     )
 
@@ -445,7 +448,6 @@ def get_prepared_workspace_context_service(
                     leased_client.session,
                     settings,
                 ),
-                datahub_adapter=DataHubAdapter(settings),
                 access_scope=access_scope,
             )
             return leased_service.refresh_bundle(refresh_request)
@@ -515,6 +517,15 @@ def get_project_service(
         settings=settings,
         memory_service=conversation_memory,
     )
+
+
+def get_custom_rule_service(
+    client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> "CustomRuleService":
+    from app.core.custom_rule_service import CustomRuleService
+
+    return CustomRuleService(session=client.session, settings=settings)
 
 
 def get_transactional_project_service(
@@ -770,3 +781,31 @@ def get_user_service(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> UserService:
     return UserService(client, settings)
+def get_agent_event_snowflake_client(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> Generator[SnowflakeClient | None, None, None]:
+    """Lease the shared client only for bounded event reads.
+
+    A followed event stream creates its own dedicated Snowpark session in the
+    route. Acquiring the cached request lease here would retain it for the full
+    lifetime of the StreamingResponse and could delay answer/cancel commands.
+    """
+
+    if request.query_params.get("follow", "false").strip().lower() == "true":
+        yield None
+        return
+    yield from _get_snowflake_client_for_workload(
+        request,
+        settings,
+        role=None,
+        workload=WarehouseWorkload.CONTROL,
+    )
+
+
+
+
+def get_datahub_adapter(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DataHubAdapter:
+    return DataHubAdapter(settings)

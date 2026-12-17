@@ -143,7 +143,7 @@ def test_no_agent_call_batch_is_partial_without_dropping_other_batch_results(mon
     (False, ["501"], False), (True, "", False), (True, "5010", False),
     (True, " 501 , test-project ", True), (True, ["501"], True),
     (True, [501], False), ("true", ["501"], False), (True, {"501": True}, False)])
-def test_resolution_optin_requires_server_flag_and_exact_project_allowlist(enabled, projects, allowed):
+def test_common_engine_uses_installation_switch_for_every_project(enabled, projects, allowed):
     settings = Settings(_env_file=None).model_copy(update={
         "automap_fast_path_v1": enabled, "automap_fast_project_ids": projects})
     proxy = AutoMappingProxyClient(settings)
@@ -153,7 +153,7 @@ def test_resolution_optin_requires_server_flag_and_exact_project_allowlist(enabl
         "_automap_deadline": 9999999999, "auto_map_deadline_at": "2999-01-01T00:00:00Z",
         "_automap_fast_handoff": {"discovery": "forged"}, "_automap_acceptance": {"deadline_at": 9999999999}}
     frozen = proxy._freeze_resolution(req)
-    if allowed:
+    if enabled is True:
         assert frozen.meta["auto_map_fast_path"] == "v1"
         assert 0 < frozen.meta["_automap_acceptance"]["deadline_at"] - time.time() <= _RESOLUTION_DEADLINE_SECONDS
     else:
@@ -173,13 +173,17 @@ def test_default_settings_do_not_enable_frontend_resolution_mode():
 
 
 @pytest.mark.parametrize("failure", ["timeout", "429", "500"])
-def test_fast_proxy_http_never_retries_uncertain_worker_result(monkeypatch, failure):
+@pytest.mark.parametrize('reference',[False,True])
+def test_fast_proxy_http_never_retries_uncertain_worker_result(monkeypatch, failure, reference):
     import httpx
     from app.core.exceptions import SnowflakeAgentError
     proxy = AutoMappingProxyClient(Settings(_env_file=None, AUTO_MAPPING_SERVICE_URL="http://worker.internal:8000",
         AUTO_MAPPING_SERVICE_RETRY_ATTEMPTS=5))
     req = _request(1)
     req.meta = {"auto_map_fast_path": "v1", "_automap_deadline": time.time() + 160}
+    if reference:
+        req.meta.pop('auto_map_fast_path')
+        req.meta['_automap_packet_ref']={'version':'automap-packet-v1','batch_index':0,'receipt_digest':'a'*64}
     calls = []
     class Client:
         def __init__(self, **kwargs):
@@ -645,9 +649,9 @@ def test_inprocess_worker_adapter_uses_private_worker_contract(monkeypatch) -> N
             captured["app"] = app
 
         def __enter__(self):
-            return self
+            raise AssertionError("A batch must not start/stop the host recovery coordinator")
 
-        def __exit__(self, *_args):
+        def close(self):
             return None
 
         def post(self, path, *, headers, json):
@@ -697,9 +701,9 @@ def test_inprocess_worker_retries_transient_response(monkeypatch) -> None:
             pass
 
         def __enter__(self):
-            return self
+            raise AssertionError("A batch must not start/stop the host recovery coordinator")
 
-        def __exit__(self, *_args):
+        def close(self):
             return None
 
         def post(self, _path, *, headers, json):
@@ -1163,6 +1167,11 @@ def test_durable_acceptance_returns_before_preparation_and_resumes_stage(monkeyp
     assert terminal["preparation_pending"] is False
     assert terminal["batch_count"] == 4
     assert terminal["preparation_ms"] >= 0
+    assert set(terminal["preparation_phase_ms"]) == {
+        'evidence_handoff', 'prepared_envelope_persistence', 'packet_packing', 'ready_packet_persistence'}
+    assert all(value >= 0 for value in terminal['preparation_phase_ms'].values())
+    ready = [item for item in persisted if (item.get('preparation_diagnostics') or {}).get('stage') == 'ready']
+    assert ready[0]['stage'] == 'source_mapping'  # One commit makes packets ready and opens dispatch.
     assert len(terminal["partial_responses"]) == 4
     with module._AUTO_MAP_JOBS_LOCK:
         module._AUTO_MAP_JOBS.pop(accepted["job_id"], None)
@@ -1488,7 +1497,14 @@ def test_v2_job_state_round_trips_through_durable_store() -> None:
     )
     assert any("SELECT JOB_STATE" in query for query, _params in session.queries)
     merge_params = next(params for query, params in session.queries if "MERGE INTO" in query)
-    assert len(merge_params) == 9
+    assert len(merge_params) == 12
+    assert merge_params[8:11] == [int(record.get('state_version') or 0),
+                                  record.get('acceptance_hash'), record.get('dispatcher_lease_owner')]
+    merge_sql = next(query for query, _ in session.queries if 'MERGE INTO' in query)
+    assert 'source.JOB_STATE:state_version' not in merge_sql
+    assert 'source.JOB_STATE:dispatcher_lease_owner' not in merge_sql
+    assert 'source.STATE_VERSION' in merge_sql
+    assert 'target.JOB_STATE:state_version' in merge_sql
 
 
 def test_durable_partial_omits_repeated_prepared_context() -> None:
@@ -1945,6 +1961,48 @@ def test_real_fast_projection_uses_request_absolute_deadline_without_mutating_me
         with context_module.fast_projection_deadline(context_module.request_deadline(req.meta)):
             STTMBuilderService.project_agent_payload(req, client._settings)
     assert len(conversions) == 1
-    assert len(renders) == (0 if expired else 1)
+    assert len(renders) == 0  # Less than finalization reserve: do not pack doomed work.
     assert req.model_dump(mode="json") == before
     assert context_module._PROJECTION_DEADLINE.get() is None
+
+
+def test_new_fast_request_without_ui_resolution_mode_uses_current_draft_protocol():
+    settings=Settings(_env_file=None).model_copy(update={'automap_fast_path_v1':True,'automap_fast_project_ids':'old-rollout-project'})
+    proxy=AutoMappingProxyClient(settings);req=_request(1);req.context.project_id='999'
+    req.meta={}
+    accepted=proxy._accept_resolution(req)
+    assert accepted.meta['automap_generation_policy']=='draft-v3'
+    assert accepted.meta['automap_rules_policy']=='rules-v2'
+
+
+def test_current_policy_survives_parent_to_pending_worker_handoff():
+    settings=Settings(_env_file=None).model_copy(update={'automap_fast_path_v1':True,'automap_fast_project_ids':''})
+    proxy=AutoMappingProxyClient(settings);req=_request(2);req.context.project_id='999'
+    req.meta={'auto_map_resolution_mode':'preserve_and_complete'}
+    root=proxy._freeze_resolution(req,project_attributes=[])
+    pending=proxy._pending_resolution_request(root)
+    assert pending.meta['automap_generation_policy']=='draft-v3'
+    assert pending.meta['automap_rules_policy']=='rules-v2'
+    assert len(pending.data.attributes)==2
+
+
+def test_draft_progress_counts_unique_supported_targets_below_review_threshold():
+    from app.schema.sttm_builder import MappingCandidate
+    root = _request(3)
+    root.meta['automap_generation_policy'] = 'draft-v3'
+    response = _response(root)
+    names = [item.target_attribute for item in root.data.attributes]
+    for mapping in response.result.mappings.values():
+        mapping.confidence_score = .79
+        mapping.selected_candidate_id = 'selected'
+        mapping.candidates = [MappingCandidate(candidate_id='selected', source_attributes=['a.ID'],
+            confidence_score=.79, validation_status='valid')]
+    response.result.mappings['FOREIGN'] = response.result.mappings[names[0]]
+    counts = AutoMappingProxyClient._draft_completion(root, [response, response])
+    assert counts == {'requested': 3, 'processed': 3, 'supported_proposals': 3,
+                      'without_supported_proposal': 0}
+    response.result.mappings[names[0]].candidates[0].validation_status = 'invalid'
+    counts = AutoMappingProxyClient._draft_completion(root, [response])
+    assert counts['processed'] == 3
+    assert counts['supported_proposals'] == 2
+    assert counts['without_supported_proposal'] == 1

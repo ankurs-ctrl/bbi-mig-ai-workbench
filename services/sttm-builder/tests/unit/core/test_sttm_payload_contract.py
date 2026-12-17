@@ -594,7 +594,7 @@ def test_full_registry_derived_source_chat_stays_orchestrator_led() -> None:
 
     assert STTMBuilderService._should_use_analyst(envelope, semantic_refresh) is False
     explicit_generation = envelope.model_copy(update={"operation": STTMOperation.DERIVED_SQL_GENERATE})
-    assert STTMBuilderService._should_use_analyst(explicit_generation, semantic_refresh) is True
+    assert STTMBuilderService._should_use_analyst(explicit_generation, semantic_refresh) is False
 
 
 def test_legacy_semantic_level_is_normalized_to_full_registry() -> None:
@@ -1150,10 +1150,9 @@ def test_auto_map_keeps_selected_join_when_analyst_relationship_is_not_publishab
 
     service._with_semantic_context = semantic_context
     service._with_learning_context = lambda req: req
-    monkeypatch.setattr(
-        "app.core.sttm_builder.attach_agent_execution_context",
-        lambda req, _memory: req,
-    )
+    from unittest.mock import Mock
+    service._conversation_memory=Mock()
+    service._conversation_memory.save_workspace_snapshot.return_value='offline-snapshot'
 
     prepared = service.prepare_auto_map_request(request)
 

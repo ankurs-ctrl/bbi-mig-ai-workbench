@@ -66,6 +66,16 @@ class AuthenticationError(AppError):
     status_code = 401
 
 
+class DelegatedSessionRequired(AuthenticationError):
+    """Detached work must wait for the initiating user's login."""
+    error_code = "authentication_required"
+
+
+class DelegatedCredentialsRotated(AuthenticationError):
+    """The same active caller has newer credentials; resume at a safe boundary."""
+    error_code = "delegated_credentials_rotated"
+
+
 class OAuthTokenExchangeError(AuthenticationError):
     """Snowflake rejected an OAuth authorization-code or refresh exchange."""
 
@@ -111,6 +121,12 @@ class DerivedSourceNameConflictError(ConflictError):
     """A different derived source already uses this name in the project."""
 
     code = ErrorCode.DERIVED_SOURCE_NAME_CONFLICT
+
+
+class CustomRuleNameConflictError(ConflictError):
+    """A different custom rule already uses this name in the project."""
+
+    code = ErrorCode.CUSTOM_RULE_NAME_CONFLICT
 
 
 # ---------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { getAuthenticatedReadScope } from "@/services/authService";
 import { API_ROUTES } from "@/api/routes";
 import {
   buildApiEnvelope,
@@ -25,7 +26,9 @@ export type PreparedWorkspaceContext = {
   cache_status: string;
   cache_source?: "memory" | "durable" | "fresh" | "coalesced" | string;
   readiness?: Record<string, boolean>;
+  automap_readiness?: { version: string; status: string; revision?: string | null; target_count: number; coverage: Record<string, string>; stage_timings_ms: Record<string, number> };
   stage_timings_ms?: Record<string, number>;
+  request_timings_ms?: Record<string, number>;
   warnings?: string[];
   created_at?: string | null;
   updated_at?: string | null;
@@ -55,20 +58,24 @@ function stableRequestKey(payload: PrepareWorkspaceContextRequest): string {
     project_id?: string;
     sttm_id?: string;
   };
-  const stableWorkspace = { ...payload.workspace };
-  [
-    "context_hash",
-    "context_key",
-    "captured_at",
-    "action",
-    "milestone",
-    "conversation_history",
-    "conversation_messages",
-  ].forEach((field) => delete stableWorkspace[field]);
+  const input = payload.workspace;
+  const stableWorkspace: Record<string, unknown> = {};
+  // Match evidence dependencies, excluding hydration, handles and UI bookkeeping.
+  for (const field of ["project_id", "sttm_id", "source_set_hash", "derived_set_hash", "source_tables",
+    "target_table", "driving_table", "driving_relation_id", "selected_columns_by_table", "derived_sources",
+    "relationships", "relation_graph", "mapping_intent", "filters", "raw_mapping_sql"])
+    stableWorkspace[field] = input[field] ?? null;
+  stableWorkspace.mapping_rows = ((input.mapping_rows ?? []) as Array<Record<string, unknown>>)
+    .map(row => ({target_column: row.target_column, target_type: row.target_type ?? null}));
+  stableWorkspace.authored_sql = input.mapping_sql !== input.compiled_mapping_sql ? input.mapping_sql ?? null : null;
+  const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value)
+      .sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, stable(item)])) : value;
   return [
+    getAuthenticatedReadScope() ?? "anonymous",
     workspace.source_set_hash ?? "",
     workspace.derived_set_hash ?? "",
-    JSON.stringify(stableWorkspace),
+    JSON.stringify(stable(stableWorkspace)),
     workspace.project_id ?? "",
     workspace.sttm_id ?? "",
     payload.semantic_registry_version ?? "",
@@ -82,7 +89,8 @@ function stableRequestKey(payload: PrepareWorkspaceContextRequest): string {
 export const preparedContextService = {
   prepare(payload: PrepareWorkspaceContextRequest): Promise<PreparedWorkspaceContext> {
     const key = stableRequestKey(payload);
-    const existing = inflight.get(key);
+    const share = getAuthenticatedReadScope() !== null;
+    const existing = share ? inflight.get(key) : undefined;
     if (existing) return existing;
 
     const request = postEnvelopeData<PreparedWorkspaceContext>(
@@ -92,7 +100,7 @@ export const preparedContextService = {
     ).finally(() => {
       if (inflight.get(key) === request) inflight.delete(key);
     });
-    inflight.set(key, request);
+    if (share) inflight.set(key, request);
     return request;
   },
 

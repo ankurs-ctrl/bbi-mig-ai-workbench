@@ -12,7 +12,10 @@ export function reportSessionFailure(error: unknown) {
 }
 export const cacheScope = () => identity;
 export const cacheRevision = () => revision;
-export function onCacheIdentityChange(listener: () => void) { listeners.add(listener); }
+export function onCacheIdentityChange(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 export function setCacheIdentity(next: string | null) {
   if (identity === next && next !== null) return;
   identity = next; revision++;

@@ -384,6 +384,7 @@ export default function AIAgentPanel({
     applyPendingAiMappingReview,
     skipPendingAiMappingReview,
     applyAllPendingAiMappingReviews,
+    aiMappingReviewApplying,
     mappingCount,
     openPendingDerivedSourceDraft,
     pendingDerivedSourceDraft,
@@ -2652,19 +2653,23 @@ export default function AIAgentPanel({
                 size="small"
                 variant="contained"
                 onClick={applyPendingAiMappingReview}
+                disabled={!!aiMappingReviewApplying}
+                startIcon={aiMappingReviewApplying === "one" ? <AiaCircularProgress size={14} color="inherit" /> : undefined}
                 sx={{
                   textTransform: "none",
                   borderRadius: "999px",
                   boxShadow: "none",
                   backgroundColor: "#1d4ed8",
                   "&:hover": { backgroundColor: "#1e40af", boxShadow: "none" },
+                  "&.Mui-disabled": { backgroundColor: "#1d4ed8", color: "#fff", opacity: 0.7 },
                 }}
               >
-                Apply Changes
+                {aiMappingReviewApplying === "one" ? "Applying..." : "Apply Changes"}
               </AiaButton>
               <AiaButton
                 size="small"
                 variant="outlined"
+                disabled={!!aiMappingReviewApplying}
                 onClick={() =>
                   setDraft(
                     isTransformationReview
@@ -2683,6 +2688,7 @@ export default function AIAgentPanel({
                 size="small"
                 variant="text"
                 onClick={skipPendingAiMappingReview}
+                disabled={!!aiMappingReviewApplying}
                 sx={{ textTransform: "none", color: "#64748b" }}
               >
                 Dismiss
@@ -2692,6 +2698,8 @@ export default function AIAgentPanel({
                   size="small"
                   variant="outlined"
                   onClick={applyAllPendingAiMappingReviews}
+                  disabled={!!aiMappingReviewApplying}
+                  startIcon={aiMappingReviewApplying === "all" ? <AiaCircularProgress size={14} color="inherit" /> : undefined}
                   sx={{
                     textTransform: "none",
                     borderRadius: "999px",
@@ -2699,7 +2707,7 @@ export default function AIAgentPanel({
                     color: "#1d4ed8",
                   }}
                 >
-                  Apply All ({pendingAiMappingReviews.length})
+                  {aiMappingReviewApplying === "all" ? "Applying..." : `Apply All (${pendingAiMappingReviews.length})`}
                 </AiaButton>
               ) : null}
             </AiaStack>

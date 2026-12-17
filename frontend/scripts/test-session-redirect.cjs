@@ -21,7 +21,7 @@ async function homeProbe(valid){
 // The app shell must never be replaced by the initial token-check screen.
 const gateSource=fs.readFileSync(gateFile,'utf8');
 assert.doesNotMatch(gateSource,/Checking your session|Redirecting to sign in|AiaCircularProgress/);
-assert.match(gateSource,/status === "checking" \|\| status === "signed-out"\) return null/);
+assert.match(gateSource,/status === "checking" \|\| status === "signed-out"\)[\s\S]*?data-testid="session-loading"[\s\S]*?Loading your session/);
 const shellSource=fs.readFileSync(path.resolve(__dirname,'../src/app/workspace-shell.tsx'),'utf8');
 assert.match(shellSource,/<AppShellGate>\s*\{showHeader \? <SessionGate>\{children\}<\/SessionGate> : children\}/);
 assert.doesNotMatch(shellSource,/<SessionGate>\{shell\}<\/SessionGate>/);

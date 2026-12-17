@@ -26,6 +26,23 @@ function buildInsertText(before: string, snippet: string) {
   return `${needsSpace ? ' ' : ''}${snippet}`;
 }
 
+const DOTTED_COLUMN_REF = /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+/g;
+
+/** Expands a highlight that touches `table.COLUMN` to the whole reference. A bare caret is left alone. */
+export function expandColumnReferenceRange(
+  value: string,
+  start: number,
+  end: number,
+): { start: number; end: number } {
+  if (start === end) return { start, end };
+  for (const match of value.matchAll(DOTTED_COLUMN_REF)) {
+    const tokenStart = match.index ?? 0;
+    const tokenEnd = tokenStart + match[0].length;
+    if (start < tokenEnd && end > tokenStart) return { start: tokenStart, end: tokenEnd };
+  }
+  return { start, end };
+}
+
 export function insertSqlSnippet(
   current: string,
   snippet: string,
@@ -33,6 +50,11 @@ export function insertSqlSnippet(
   selectionEnd: number,
   options: SqlInsertOptions = {},
 ): InsertResult {
+  if (options.replaceColumnReference) {
+    const expanded = expandColumnReferenceRange(current, selectionStart, selectionEnd);
+    selectionStart = expanded.start;
+    selectionEnd = expanded.end;
+  }
   const selected = current.slice(selectionStart, selectionEnd);
   const before = current.slice(0, selectionStart);
   const after = current.slice(selectionEnd);
@@ -57,7 +79,7 @@ export function insertSqlSnippet(
     return { nextValue, selectionStart: cursor, selectionEnd: cursor };
   }
 
-  const insertedText = buildInsertText(before, snippet);
+  const insertedText = options.separateTokens === false ? snippet : buildInsertText(before, snippet);
   const nextValue = `${before}${insertedText}${after}`;
   const cursor = before.length + insertedText.length;
   return { nextValue, selectionStart: cursor, selectionEnd: cursor };

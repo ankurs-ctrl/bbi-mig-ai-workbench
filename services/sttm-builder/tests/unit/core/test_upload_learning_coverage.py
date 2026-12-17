@@ -23,20 +23,26 @@ def test_workbook_commits_asset_and_job_before_background(monkeypatch):
     parsed = SimpleNamespace(source_datasets=[], target_tables=[], to_dict=lambda: {"column_mappings": []})
     monkeypatch.setattr(upload, "parse_excel_mapping", lambda *_: parsed)
     monkeypatch.setattr(upload, "store_excel_asset", Mock())
-    monkeypatch.setattr(upload, "enqueue_fir_document_event", Mock())
+    monkeypatch.setattr(upload, "enqueue_resolved_document", Mock(return_value={
+        'references': [], 'upload_request_id': 'request', 'processing_generation': 'generation'}))
     monkeypatch.setattr(upload, "FIRAssetTableResolver", Mock())
     monkeypatch.setattr(upload, "TargetMappingPatternService", Mock(return_value=service))
     background = BackgroundTasks()
     lease = Mock()
     result = asyncio.run(upload.upload_excel(
         background_tasks=background, client=SimpleNamespace(session=session), agent_client=Mock(),
-        settings=SimpleNamespace(fir_target_mapping_patterns_v2=True, fir_process_uploads_immediately=True),
+        settings=SimpleNamespace(fir_target_mapping_patterns_v2=True, fir_process_uploads_immediately=True,
+                                 qualify_metadata_object_name=lambda name:name),
         project_service=Mock(), file=UploadFile(filename="mapping.csv", file=BytesIO(b"target,source")),
         project_id="301", mode="auto_populate", source_table_hints="", target_table_hint="",
         sttm_id="", expected_target_table="", logical_target_key="", source_system_key="", session_lease=lease,
     ))
     assert result["learning_job_id"] == "workbook-job"
-    assert [call.args[0] for call in session.sql.call_args_list] == ["BEGIN TRANSACTION", "COMMIT"]
+    statements = [call.args[0] for call in session.sql.call_args_list]
+    assert statements[0] == 'BEGIN TRANSACTION' and statements[-1] == 'COMMIT'
+    assert len(statements) == 3 and 'SET RESULT_PAYLOAD=OBJECT_INSERT' in statements[1]
+    assert service.create_learning_job.call_args.kwargs['upload_request_id'] == 'request'
+    assert service.create_learning_job.call_args.kwargs['processing_generation'] == 'generation'
     assert background.tasks[0].func is upload._drain_fir_learning_on_lease
     assert background.tasks[0].kwargs["session_lease"] is lease
 
@@ -149,7 +155,6 @@ def test_upload_response_preserves_ctes_without_waiting_for_fir_or_model(monkeyp
         return await upload.upload_sql(
         background_tasks=tasks, client=SimpleNamespace(session=session),
         settings=SimpleNamespace(fir_document_lineage_v3=False, fir_target_mapping_patterns_v2=durable),
-        semantic_service=Mock(), project_service=Mock(),
         file=UploadFile(filename="mapping.sql", file=BytesIO(
             b"WITH base AS (SELECT ID FROM DB.S.A), final AS (SELECT ID FROM base) SELECT ID FROM final"
         )), project_id="test", mode="auto_populate", source_table_hints="",
@@ -323,7 +328,6 @@ def test_real_sql_upload_preserves_preview_and_does_not_block_event_loop(monkeyp
     persisted = []
     background = BackgroundTasks()
     lease = Mock(side_effect=AssertionError("Background must not run before response"))
-    shared_project = Mock()
     exclusive_project = Mock()
     exclusive_project.get_sttm_record.return_value = SimpleNamespace(
         project_id="p1", target_table="DB.S.TARGET_TABLE", metadata={},
@@ -384,7 +388,6 @@ def test_real_sql_upload_preserves_preview_and_does_not_block_event_loop(monkeyp
         beat = asyncio.create_task(heartbeat())
         result = await upload.upload_sql(
             background_tasks=background, client=SimpleNamespace(session=session), settings=settings,
-            semantic_service=model, project_service=shared_project,
             file=UploadFile(filename="mapping.sql", file=BytesIO(content)), project_id="p1",
             mode="auto_populate", source_table_hints="", target_table_hint="", workspace_context="",
             import_behavior="preview", sttm_id="existing", expected_target_table="DB.S.TARGET_TABLE",
@@ -411,7 +414,6 @@ def test_real_sql_upload_preserves_preview_and_does_not_block_event_loop(monkeyp
     assert background.tasks[0].kwargs["session_lease"] is lease
     lease.assert_not_called()
     model.assert_not_called()
-    shared_project.get_sttm_record.assert_not_called()
     assert project_factory.call_args.kwargs["session"] is session
     assert len(set(thread_ids)) == 1
     assert [query for query, _ in calls if query in {"BEGIN TRANSACTION", "COMMIT", "ROLLBACK"}] == ["BEGIN TRANSACTION", "COMMIT"]
@@ -441,7 +443,6 @@ def test_worker_rolls_back_on_its_own_thread_before_propagating_persistence_erro
         asyncio.run(upload.upload_sql(
             background_tasks=tasks, client=SimpleNamespace(session=Session()),
             settings=SimpleNamespace(fir_document_lineage_v3=False, fir_target_mapping_patterns_v2=False),
-            semantic_service=Mock(), project_service=Mock(),
             file=UploadFile(filename="mapping.sql", file=BytesIO(b"SELECT ID FROM DB.S.T")),
             project_id="p1", mode="auto_populate", source_table_hints="", target_table_hint="",
             workspace_context="", import_behavior="preview", sttm_id="", expected_target_table="",
@@ -461,7 +462,7 @@ def test_offline_submission_reuses_failed_upload_job_and_reports_its_state(monke
 
     job = FIRLearningJobResponse(learning_job_id='job', status='failed', readiness='failed',
                                 asset_id='asset', project_id='project', failed_work_item_count=1)
-    receipt = {'PROCESSING_ID': 'generation', 'RESULT_PAYLOAD': {'asset_id': 'asset', 'learning_job_id': 'job'}}
+    receipt = {'REQUEST_ID': 'request', 'PROCESSING_ID': 'generation', 'RESULT_PAYLOAD': {'asset_id': 'asset', 'learning_job_id': 'job'}}
     job_store = Mock()
     job_store.get.return_value = receipt
     monkeypatch.setattr(upload, 'SqlUploadJobs', Mock(return_value=job_store))

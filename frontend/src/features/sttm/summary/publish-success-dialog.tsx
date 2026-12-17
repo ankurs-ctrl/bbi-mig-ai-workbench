@@ -1,6 +1,6 @@
 "use client";
 
-import { AiaBox, AiaButton } from "@/components/ui";
+import { AiaBox, AiaButton, useAiaAssistantDock } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { textStyleCssVars } from "@/config/typography-tokens";
 import { CheckCircleRoundedIcon } from "@/utils/icons";
@@ -43,6 +43,7 @@ export default function PublishSuccessDialog({
   onConfirm,
   onStay,
 }: PublishSuccessDialogProps) {
+  const { dockWidth: assistantDockWidth } = useAiaAssistantDock();
   if (!open) return null;
 
   return (
@@ -54,6 +55,7 @@ export default function PublishSuccessDialog({
       sx={{
         position: "fixed",
         inset: 0,
+        right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
         zIndex: 1500,
         px: 2,
         display: "flex",

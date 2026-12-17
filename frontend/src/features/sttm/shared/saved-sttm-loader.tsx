@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { openSttmFromBackend } from "@/features/sttm/store/sttm-builder-slice";
+import { AiaCircularProgress } from "@/components/ui";
+import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
 
 export function SavedSttmLoader({ children }: { children: React.ReactNode }) {
   const params = useParams<{ id: string }>();
@@ -44,7 +46,21 @@ export function SavedSttmLoader({ children }: { children: React.ReactNode }) {
     );
   }
   if (!sttmId || status === "loading" || activeSttmId !== sttmId) {
-    return <div className="flex h-full items-center justify-center text-sm text-slate-500">Loading saved mapping…</div>;
+    // Covers the whole screen (header, sidebar and the AI Assistant button)
+    // so nothing can be clicked until the saved mapping has loaded.
+    return (
+      <div
+        role="status"
+        aria-busy="true"
+        aria-live="polite"
+        data-testid="saved-mapping-loader"
+        className="fixed inset-0 flex flex-col items-center justify-center gap-3 text-sm text-slate-600"
+        style={{ zIndex: MODAL_ABOVE_AI_CHAT_Z_INDEX, backgroundColor: "rgba(255, 255, 255, 0.7)", cursor: "wait" }}
+      >
+        <AiaCircularProgress size={32} />
+        Loading saved mapping…
+      </div>
+    );
   }
   return <>{children}</>;
 }

@@ -15,11 +15,13 @@ export type AllMappingListItem = {
   };
   createdAt: string;
   relativeTime: string;
+  /** Epoch ms of the last update (or creation); drives "Latest first" ordering. */
+  lastActivityAt: number;
   logicalTargetKey?: string;
   sourceSystemKey?: string;
 };
 
-export type MappingSortOption = "latest-first" | "name-asc" | "status";
+export type MappingSortOption = "latest-first" | "name-asc" | "mapping-no";
 
 export type MappingStatusFilter = "all" | "complete" | "in-progress" | "partial" | "draft";
 
@@ -33,7 +35,7 @@ export const MAPPING_STATUS_SUMMARY = {
 export const SORT_OPTIONS: { value: MappingSortOption; label: string }[] = [
   { value: "latest-first", label: "Sort: Latest first" },
   { value: "name-asc", label: "Sort: Name A-Z" },
-  { value: "status", label: "Sort: Status" },
+  { value: "mapping-no", label: "Sort: Mapping No." },
 ];
 
 export const STATUS_FILTERS: { value: MappingStatusFilter; label: string }[] = [
@@ -47,12 +49,6 @@ export const STATUS_FILTERS: { value: MappingStatusFilter; label: string }[] = [
 export function resolveStatusFilterFromParam(statusParam: string | null): MappingStatusFilter {
   return STATUS_FILTERS.find((filter) => filter.value === statusParam)?.value ?? "all";
 }
-
-const STATUS_ORDER: Record<MappingListStatus, number> = {
-  Complete: 0,
-  Partial: 1,
-  Draft: 2,
-};
 
 export function buildMappingStatusSummary(items: AllMappingListItem[]) {
   return {
@@ -95,6 +91,18 @@ export function filterMappings(
       return true;
     }
 
+    // Mapping No. search: "#42" matches only serial 42; a bare "42" also
+    // matches serial 42 and still falls through to the text search below.
+    const serialQuery = /^#?\s*(\d+)$/.exec(normalizedQuery);
+    if (serialQuery) {
+      if (item.index === Number(serialQuery[1])) {
+        return true;
+      }
+      if (normalizedQuery.startsWith("#")) {
+        return false;
+      }
+    }
+
     const haystack = [
       item.name,
       item.qualifiedName,
@@ -119,11 +127,31 @@ export function sortMappings(
     return sorted.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  if (sortBy === "status") {
-    return sorted.sort(
-      (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status],
-    );
+  if (sortBy === "mapping-no") {
+    return sorted.sort((a, b) => a.index - b.index);
   }
 
-  return sorted.sort((a, b) => a.index - b.index);
+  return sorted.sort(
+    (a, b) => b.lastActivityAt - a.lastActivityAt || b.index - a.index,
+  );
+}
+
+export function timestampOf(value?: string | null): number {
+  const time = value ? new Date(value).getTime() : NaN;
+  return Number.isNaN(time) ? 0 : time;
+}
+
+/**
+ * Serial numbers follow creation order (oldest = 1) so they stay fixed when a
+ * mapping is updated and moves to the top of the "Latest first" list.
+ */
+export function serialNumbersByCreation(
+  records: { sttm_id: string; created_at?: string | null }[],
+): Map<string, number> {
+  const ordered = [...records].sort(
+    (a, b) =>
+      timestampOf(a.created_at) - timestampOf(b.created_at) ||
+      a.sttm_id.localeCompare(b.sttm_id),
+  );
+  return new Map(ordered.map((record, position) => [record.sttm_id, position + 1]));
 }

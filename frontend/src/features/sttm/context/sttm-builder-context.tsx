@@ -1,6 +1,6 @@
 "use client";
 import { rowMappingStatus } from '../shared/row-validation-state';
-import { selectionValidationSignature } from "../shared/validation-context";
+import { sourcePreparationSignature } from "../shared/validation-context";
 import { setSourceValidation } from "../store/sttm-builder-slice";
 import { selectSheetCandidate as selectSheetCandidateThunk, undoSheetSuggestion as undoSheetSuggestionAction, selectJoinReviewSources as selectJoinReviewSourcesAction, saveReviewedJoin as saveReviewedJoinAction } from "@/features/sttm/store/sttm-builder-slice";
 
@@ -8,7 +8,6 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, useCal
 import { usePathname } from "next/navigation";
 import { useStore } from "react-redux";
 import type { RootState } from "@/store/store";
-import { workbenchService } from "@/services/workbenchService";
 import { dbService } from "@/services/dbService";
 import { preparedContextService } from "@/services/preparedContextService";
 import { authService, getAuthenticatedReadScope } from "@/services/authService";
@@ -26,6 +25,7 @@ import {
   fetchSchemas,
   fetchTables,
   fetchAttributes,
+  fetchSelectedTableCounts,
   fetchDerivedSources,
   fetchRelationships,
   runAutoMap as runAutoMapThunk,
@@ -274,9 +274,19 @@ export function semanticWorkspaceFingerprint(liveState: SttmBuilderState): strin
       constantValue: persisted.constantValue ?? null,
       attributeName: persisted.attributeName ?? null,
       expression: persisted.expression,
+      ...(persisted.selectedFirmValueNames
+        ? { selectedFirmValueNames: persisted.selectedFirmValueNames }
+        : {}),
       rule: persisted.rule,
       status: rowMappingStatus(persisted),
       nlRule: persisted.nlRule ?? null,
+      ...(persisted.libraryRuleId
+        ? {
+            libraryRuleId: persisted.libraryRuleId,
+            libraryRuleName: persisted.libraryRuleName ?? null,
+            libraryRuleVersion: persisted.libraryRuleVersion ?? null,
+          }
+        : {}),
       loadOrder: persisted.loadOrder ?? null,
       description: persisted.description ?? null,
       targetOrdinal: persisted.targetOrdinal ?? targetOrdinal,
@@ -363,6 +373,7 @@ function criticalWorkspaceFingerprint(liveState: SttmBuilderState): string {
   return JSON.stringify({
     semantics: semanticWorkspaceFingerprint(state),
     outcome: state.autoMapOutcome ?? null,
+    unassignedSqlExpressions: state.unassignedSqlExpressions,
     sourceValidation: state.sourceValidation,
     validationValuesSignature: state.validationValuesSignature,
     rowValidations: state.mappings.map(row=>({id:row.id,validation:row.validation})),
@@ -432,6 +443,7 @@ function persistedWorkspaceSession(state: SttmBuilderState) {
     sourceGroupBySql: state.sourceGroupBySql,
     sourceOrderBySql: state.sourceOrderBySql,
     mappings: state.mappings,
+    unassignedSqlExpressions: state.unassignedSqlExpressions,
     sourceQueryModifiers: state.sourceQueryModifiers,
     selectedMappingIds: state.selectedMappingIds,
     mappingSql: state.mappingSql,
@@ -481,35 +493,26 @@ export function SttmBuilderProvider({
   const semanticRefreshInFlightSignatureRef = useRef<string | null>(null);
   const lastSemanticRefreshSignatureRef = useRef<string | null>(null);
   const backendHydrationAttemptRef = useRef<string | null>(null);
-  const [autoMapAdvancedEnabled, setAutoMapAdvancedEnabled] = useState(false);
-  useEffect(() => {
-    let current = true;
-    setAutoMapAdvancedEnabled(false);
-    if (state.activeProjectId) {
-      void workbenchService.getAutoMapCapabilities(state.activeProjectId).then(capabilities => {
-        if (current) setAutoMapAdvancedEnabled(capabilities.selected_scope && capabilities.reevaluation);
-      }).catch(() => { if (current) setAutoMapAdvancedEnabled(false); });
-    }
-    return () => { current = false; };
-  }, [state.activeProjectId]);
   const [sessionHydrated, setSessionHydrated] = useState(false);
-  const sourceValidationSignature = useMemo(() => selectionValidationSignature(state), [state]);
-  const [editorGate, setEditorGate] = useState<{contextSignature:string;validated:boolean;synced:boolean}|null>(null);
+  const sourceValidationSignature = useMemo(() => sourcePreparationSignature(state), [state]);
+  const [editorGate, setEditorGate] = useState<{mappingId:string|null;contextSignature:string;validated:boolean;synced:boolean}|null>(null);
   const storedSourceValidation = state.sourceValidation ?? null;
-  const sourcePreviewGate = editorGate?.contextSignature === sourceValidationSignature ? editorGate : {
+  const sourcePreviewGate = editorGate?.mappingId === state.activeSttmId && editorGate.contextSignature === sourceValidationSignature ? editorGate : {
     validated: storedSourceValidation?.contextSignature === sourceValidationSignature && storedSourceValidation.valid,
     synced: storedSourceValidation?.contextSignature === sourceValidationSignature && storedSourceValidation.synced,
   };
   const setSourcePreviewGate = useCallback((gate: {validated:boolean;synced:boolean;contextSignature?:string;previewKey?:string;persist?:boolean}) => {
-    const signature = selectionValidationSignature(store.getState().sttmBuilder);
+    const current = store.getState().sttmBuilder;
+    const signature = sourcePreparationSignature(current);
     if (gate.contextSignature && gate.contextSignature !== signature) return;
-    setEditorGate({contextSignature:signature,validated:gate.validated,synced:gate.synced});
+    setEditorGate({mappingId:current.activeSttmId,contextSignature:signature,validated:gate.validated,synced:gate.synced});
     if (gate.persist) dispatch(setSourceValidation({contextSignature:signature,previewKey:gate.previewKey ?? '',valid:gate.validated,synced:gate.synced}));
   }, [dispatch,store]);
   // Held here rather than in the slice so it is never persisted with the
   // workspace, and outlives the mapping page if the user navigates away.
   const [autoMapCompletionNotice, setAutoMapCompletionNotice] =
     useState<AutoMapCompletionNotice | null>(null);
+  const latestAutoMapRequestRef=useRef<string|null>(null);
   const showAutoMapCompletionNotice = useCallback(
     (severity: AutoMapCompletionNotice["severity"], message: string, reviewCount = 0) => {
       setAutoMapCompletionNotice({ id: Date.now(), severity, message, reviewCount });
@@ -833,6 +836,16 @@ export function SttmBuilderProvider({
     ]);
   }, [dispatch, sessionHydrated, isInSttmBuilder, state.activeProjectId]);
 
+  const selectedCountSignature = JSON.stringify([
+    state.activeSttmId,
+    [...state.sources, ...state.targets].filter(table => table.isSelected).map(table => table.qualifiedName).sort(),
+  ]);
+  useEffect(() => {
+    if (!sessionHydrated || !isInSttmBuilder || state.openSttmStatus === 'loading') return;
+    const [, names] = JSON.parse(selectedCountSignature) as [string | null, string[]];
+    if (names.length) void dispatch(fetchSelectedTableCounts(names));
+  }, [dispatch, selectedCountSignature, sessionHydrated, isInSttmBuilder, state.openSttmStatus]);
+
   // Backend snapshots persist selected table/column contracts, but not the
   // transient Redux attribute groups used by Selection and Derived Source UI.
   // Rehydrate only the missing groups when a saved mapping is reopened so a
@@ -853,6 +866,7 @@ export function SttmBuilderProvider({
     const missingSourceNames = selectedSourceNames.filter(
       (qualifiedName) =>
         !loadedSourceNames.has(qualifiedName)
+        && !state.attributeErrors?.[qualifiedName]
         && !sourceAttributesInFlightRef.current.has(qualifiedName),
     );
     const selectedTarget = resolveSelectedTargetTable(state);
@@ -861,7 +875,7 @@ export function SttmBuilderProvider({
       && state.targetAttributeGroup?.qualifiedName === selectedTarget.qualifiedName
       && state.targetAttributeGroup.columns.length > 0,
     );
-    const missingTargetNames = selectedTarget && !targetLoaded
+    const missingTargetNames = selectedTarget && !state.attributeErrors?.[selectedTarget.qualifiedName] && !targetLoaded
       && !targetAttributesInFlightRef.current.has(selectedTarget.qualifiedName)
       ? [selectedTarget.qualifiedName]
       : [];
@@ -950,6 +964,12 @@ export function SttmBuilderProvider({
     state.targetDatabases,
     state.targets,
   ]);
+
+  // Re-entering the builder checks pipeline-published versions once, even if the
+  // selection is unchanged. No polling or active-job evidence refresh is needed.
+  useEffect(() => {
+    if (!isInSttmBuilder) lastPreparedContextSignatureRef.current = null;
+  }, [isInSttmBuilder]);
 
   // Prepare one immutable semantic/FIR/precedent handle after the exact
   // workspace selection settles. Full YAML and FIR evidence stay server-side.
@@ -1300,9 +1320,24 @@ export function SttmBuilderProvider({
       "sttm:run-validation",
       "sttm:before-publish",
     ];
+    const flushForRequestedSave = (event: Event) => {
+      const detail = (event as CustomEvent<{ acknowledged?: boolean; done?: () => void }>).detail;
+      if (detail) {
+        detail.acknowledged = true;
+      }
+      void flushWorkspace()
+        .catch((error) => {
+          console.warn("Unable to flush the draft workspace.", error);
+        })
+        .finally(() => {
+          detail?.done?.();
+        });
+    };
     events.forEach((event) => window.addEventListener(event, flushForExplicitAction));
+    window.addEventListener("sttm:flush-workspace", flushForRequestedSave);
     return () => {
       events.forEach((event) => window.removeEventListener(event, flushForExplicitAction));
+      window.removeEventListener("sttm:flush-workspace", flushForRequestedSave);
     };
   }, [flushWorkspace, isInSttmBuilder, sessionHydrated]);
 
@@ -1614,7 +1649,7 @@ export function SttmBuilderProvider({
         semantic_bundle_hash: state.semanticBundleHash,
         learning_context_id: state.learningContextId,
         learning_context_hash: state.learningContextHash,
-        force: true,
+        force: false,
       });
       dispatch(applyPreparedWorkspaceContext({
         context: prepared,
@@ -1731,6 +1766,7 @@ export function SttmBuilderProvider({
 
       // Chat
       chatMessages: state.chatMessages,
+      agentLogicalConversationId: state.agentLogicalConversationId,
       chatLoading: state.chatLoading,
       assistantSignals: state.assistantSignals,
       assistantInferences: state.assistantInferences,
@@ -1843,7 +1879,6 @@ export function SttmBuilderProvider({
       clearTargets: () => dispatch(clearTargetsAction()),
 
       // Actions — AI
-      autoMapAdvancedEnabled,
       runAutoMap: (options) => {
         if (state.autoMapBlockedByManualEdits) {
           return;
@@ -1857,7 +1892,13 @@ export function SttmBuilderProvider({
             candidateAction: "run_auto_map",
           }),
         );
-        void dispatch(runAutoMapThunk(options)).then((action) => {
+        setAutoMapCompletionNotice(null);
+        const activeRequest=dispatch(runAutoMapThunk(options));
+        latestAutoMapRequestRef.current=activeRequest.requestId;
+        void activeRequest.then((action) => {
+          const current=store.getState().sttmBuilder;
+          if(latestAutoMapRequestRef.current!==action.meta.requestId
+            || current.activeProjectId!==state.activeProjectId || current.activeSttmId!==state.activeSttmId)return;
           if (runAutoMapThunk.rejected.match(action)) {
             showAutoMapCompletionNotice(
               "error",
@@ -1877,6 +1918,7 @@ export function SttmBuilderProvider({
             reviewCount,
           );
         }).finally(() => {
+          if(latestAutoMapRequestRef.current!==activeRequest.requestId)return;
           void dispatch(
             evaluateFirRecommendations({
               checkpoint: "on_auto_map_review",
@@ -1903,8 +1945,8 @@ export function SttmBuilderProvider({
       resetChatSession: () => {
         dispatch(resetChatSessionAction());
       },
-      restoreChatSession: ({ messages }) => {
-        dispatch(restoreChatSessionAction({ messages }));
+      restoreChatSession: ({ messages, logicalConversationId }) => {
+        dispatch(restoreChatSessionAction({ messages, logicalConversationId }));
       },
       submitChatFeedback: ({ messageId, rating, comment }) => {
         const targetMessage = state.chatMessages.find((item) => item.id === messageId);
@@ -1936,69 +1978,8 @@ export function SttmBuilderProvider({
           }),
         );
       },
-      requestSemanticRefresh: async () => {
-        const selectedSourceTables = resolveSelectedSourceTables(state)
-          .map((table) => ({ database: table.qualifiedName.split(".", 3)[0], schema: table.qualifiedName.split(".", 3)[1], table: table.qualifiedName.split(".", 3)[2] }));
-        const selectedDerivedSourceIds = state.derivedSources
-          .filter((source) => source.isSelected)
-          .map((source) => source.id);
-        if (!selectedSourceTables.length && !selectedDerivedSourceIds.length) {
-          return;
-        }
-        const selectedTargetTable = resolveSelectedTargetTable(state);
-        const payload = {
-          project_id: state.activeProjectId,
-          workspace_derived_sources: workspaceDerivedSources(state.derivedSources),
-          selected_source_tables: selectedSourceTables,
-          selected_derived_sources: selectedDerivedSourceIds,
-          target_table: selectedTargetTable
-            ? { database: selectedTargetTable.qualifiedName.split(".", 3)[0], schema: selectedTargetTable.qualifiedName.split(".", 3)[1], table: selectedTargetTable.qualifiedName.split(".", 3)[2] }
-            : null,
-          relationships: state.relationships
-            .filter((join) => join.leftTableId && join.rightTableId && (join.conditions?.length || join.sqlPredicate))
-            .flatMap((join) => {
-              const leftParts = String(join.leftTableId).split(".", 3);
-              const rightParts = String(join.rightTableId).split(".", 3);
-              if (leftParts.length !== 3 || rightParts.length !== 3) return [];
-              return [{
-                left_table: { database: leftParts[0], schema: leftParts[1], table: leftParts[2] },
-                right_table: { database: rightParts[0], schema: rightParts[1], table: rightParts[2] },
-                constraint_name: join.constraintName ?? null,
-                join_type: join.joinType ?? "INNER",
-                source: join.source ?? "USER_DEFINED",
-                locked: join.locked ?? false,
-                sql_predicate: join.sqlPredicate || null,
-                conditions: (join.sqlPredicate ? [] : join.conditions ?? []).map((condition) => ({
-                  left_column: condition.leftColumn,
-                  right_column: condition.rightColumn,
-                  operator: condition.operator ?? "=",
-                  ...joinConnectorPayload(condition.connector),
-                })),
-              }];
-          }),
-          requested_level: "FULL_REGISTRY" as SemanticLevel,
-          force: false,
-        };
-        const signature = JSON.stringify(payload);
-        if (
-          semanticRefreshInFlightSignatureRef.current === signature ||
-          lastSemanticRefreshSignatureRef.current === signature
-        ) {
-          return;
-        }
-        semanticRefreshInFlightSignatureRef.current = signature;
-        try {
-          const refresh = await dbService.refreshSemanticContext(payload);
-          dispatch(applySemanticRefreshAction(refresh));
-          lastSemanticRefreshSignatureRef.current = signature;
-        } catch (error) {
-          console.warn("Semantic refresh request did not complete in the background.", error);
-        } finally {
-          if (semanticRefreshInFlightSignatureRef.current === signature) {
-            semanticRefreshInFlightSignatureRef.current = null;
-          }
-        }
-      },
+      // Compatibility action: one owner loads published semantics and FIR.
+      requestSemanticRefresh: refreshPreparedWorkspaceContext,
       refreshPreparedWorkspaceContext,
       flushWorkspace,
       getWorkspaceSnapshot,
@@ -2028,9 +2009,7 @@ export function SttmBuilderProvider({
       acknowledgeSourceReconciliation: () => {
         dispatch(sourceReconciliationAcknowledgedAction());
       },
-      applyPendingAiMappingReview: () => {
-        dispatch(acceptPendingAiMappingReviews(undefined));
-      },
+      applyPendingAiMappingReview: () => dispatch(acceptPendingAiMappingReviews(undefined)).unwrap(),
       skipPendingAiMappingReview: () => {
         dispatch(skipPendingAiMappingReviewAction());
       },
@@ -2116,6 +2095,7 @@ export function SttmBuilderProvider({
       isPreProcessModalOpen: state.isPreProcessModalOpen,
       activeMappingId: state.activeMappingId,
       pendingAiMappingReviews: state.pendingAiMappingReviews,
+      aiMappingReviewApplying: state.aiMappingReviewApplying ?? null,
       
       // UI Mapping actions
       applySemanticRefresh: (payload) => dispatch(applySemanticRefreshAction(payload)),
@@ -2159,7 +2139,6 @@ export function SttmBuilderProvider({
     workspacePersistenceStatus,
     autoMapCompletionNotice,
     showAutoMapCompletionNotice,
-    autoMapAdvancedEnabled
   ]);
 
   return (

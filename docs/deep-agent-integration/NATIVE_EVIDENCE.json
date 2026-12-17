@@ -1,0 +1,811 @@
+{
+  "verification_environment": "system Snowflake test account, isolated scratch schema",
+  "runs": [
+    {
+      "run_id": "run_57980581c51a4a5b9f99e9ce6a53d71e",
+      "status": "COMPLETED_WITH_REVIEW_ITEMS",
+      "project_id": "1",
+      "mapping_manifest": [
+        {
+          "dependencies": [],
+          "mapping_key": "full_identity_verification",
+          "mapping_name": "Full identity verification",
+          "status": "READY_FOR_REVIEW",
+          "sttm_id": "201",
+          "target_table": "BBI_STTM_TEST_DB.DEEP_VERIFY_20261112.VERIFY_IDENTITY_TARGET"
+        }
+      ],
+      "started_at": "2026-11-12T07:49:47.789754Z",
+      "completed_at": "2026-11-12T08:51:59.190184Z",
+      "elapsed_execution_seconds": 2457.0,
+      "usage": {
+        "model_calls": 32,
+        "tool_calls": 57,
+        "categories": {
+          "cached_tokens": 0,
+          "domain_operations": 57,
+          "input_tokens": 1066135,
+          "output_tokens": 79676,
+          "persistence_cleanup_queries": 14,
+          "progress_narration": 7,
+          "snowflake_queries": 291,
+          "specialist_model_calls": 1
+        }
+      },
+      "all_phases": {
+        "event_counts": {
+          "run.queued": 1,
+          "knowledge.restored": 11,
+          "run.started": 1,
+          "supervisor.turn.started": 15,
+          "supervisor.turn.active": 13,
+          "model.started": 32,
+          "assistant.update": 11,
+          "context.usage": 32,
+          "model.completed": 32,
+          "plan.updated": 16,
+          "tool.started": 4,
+          "trace.action.started": 5,
+          "trace.action.completed": 10,
+          "tool.completed": 4,
+          "plan.source_research_nudged": 1,
+          "run.completed_with_review_items": 2,
+          "assistant.final": 3,
+          "evaluation.completed": 4,
+          "run.resumed": 3,
+          "run.resumed.execution": 10,
+          "tool.denied": 4,
+          "plan.validation_stalled": 1,
+          "plan.continued": 5,
+          "subagent.started": 4,
+          "plan.checkpoint_required": 1,
+          "workflow.checkpoint.planning_continued": 1,
+          "subagent.completed": 2,
+          "plan.approval_required": 1,
+          "run.question.answered": 1,
+          "workflow.resume.started": 2,
+          "run.failed": 1,
+          "command.receipt": 4,
+          "trace.group.started": 3,
+          "source_preparation.started": 1,
+          "source_preparation.completed": 1,
+          "automap.progress": 4,
+          "automap.started": 2,
+          "automap.fir_context": 2,
+          "agent.completed": 1,
+          "automap.batch_completed": 1,
+          "automap.completed": 1,
+          "trace.group.completed": 3,
+          "artifact.created": 1,
+          "workflow.resume.completed": 1,
+          "run.ready_for_review": 1,
+          "workspace.synced": 1
+        },
+        "tool_calls_by_label": {
+          "Verify table contracts": 1,
+          "Prepare migration evidence": 2,
+          "Validate migration plan": 1
+        },
+        "supervisor_provider_calls_completed": 32,
+        "supervisor_input_tokens": 1066135,
+        "supervisor_output_tokens": 79676,
+        "supervisor_duration_ms": 1067733,
+        "contract_rechecks": [
+          "Confirmed the current catalog state of 1 stored table contracts.",
+          "Confirmed the current catalog state of 1 stored table contracts."
+        ]
+      },
+      "before_approval": {
+        "event_counts": {
+          "run.queued": 1,
+          "knowledge.restored": 9,
+          "run.started": 1,
+          "supervisor.turn.started": 15,
+          "supervisor.turn.active": 13,
+          "model.started": 32,
+          "assistant.update": 9,
+          "context.usage": 32,
+          "model.completed": 32,
+          "plan.updated": 15,
+          "tool.started": 4,
+          "trace.action.started": 3,
+          "trace.action.completed": 4,
+          "tool.completed": 4,
+          "plan.source_research_nudged": 1,
+          "run.completed_with_review_items": 2,
+          "assistant.final": 2,
+          "evaluation.completed": 2,
+          "run.resumed": 2,
+          "run.resumed.execution": 8,
+          "tool.denied": 4,
+          "plan.validation_stalled": 1,
+          "plan.continued": 5,
+          "subagent.started": 2,
+          "plan.checkpoint_required": 1,
+          "workflow.checkpoint.planning_continued": 1,
+          "subagent.completed": 1
+        },
+        "tool_calls_by_label": {
+          "Verify table contracts": 1,
+          "Prepare migration evidence": 2,
+          "Validate migration plan": 1
+        },
+        "supervisor_provider_calls_completed": 32,
+        "supervisor_input_tokens": 1066135,
+        "supervisor_output_tokens": 79676,
+        "supervisor_duration_ms": 1067733,
+        "contract_rechecks": []
+      },
+      "after_approval": {
+        "event_counts": {
+          "run.question.answered": 1,
+          "knowledge.restored": 2,
+          "run.resumed.execution": 2,
+          "workflow.resume.started": 2,
+          "subagent.started": 2,
+          "run.failed": 1,
+          "evaluation.completed": 2,
+          "command.receipt": 4,
+          "run.resumed": 1,
+          "trace.group.started": 3,
+          "source_preparation.started": 1,
+          "source_preparation.completed": 1,
+          "automap.progress": 4,
+          "trace.action.started": 2,
+          "trace.action.completed": 6,
+          "assistant.update": 2,
+          "automap.started": 2,
+          "automap.fir_context": 2,
+          "agent.completed": 1,
+          "automap.batch_completed": 1,
+          "automap.completed": 1,
+          "trace.group.completed": 3,
+          "artifact.created": 1,
+          "plan.updated": 1,
+          "subagent.completed": 1,
+          "workflow.resume.completed": 1,
+          "run.ready_for_review": 1,
+          "workspace.synced": 1,
+          "assistant.final": 1
+        },
+        "tool_calls_by_label": {},
+        "supervisor_provider_calls_completed": 0,
+        "supervisor_input_tokens": 0,
+        "supervisor_output_tokens": 0,
+        "supervisor_duration_ms": 0,
+        "contract_rechecks": [
+          "Confirmed the current catalog state of 1 stored table contracts.",
+          "Confirmed the current catalog state of 1 stored table contracts."
+        ]
+      },
+      "artifacts": [
+        {
+          "event_id": "2b0d67c6182f5ad1ed39e6aae276cc35b43735e92153dfefc219c72f777bf6b9",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "evt_a6dd92a7b5424880851504b9294f441b",
+          "refs": [],
+          "details": {
+            "artifact_hash": "a52c7575ee1b9390b0fe1a9f27504d4f1752cb0c3bfb16ea5d463a28dcc77aa9",
+            "artifact_revision": "1"
+          }
+        },
+        {
+          "event_id": "a8d0b8e8e75419d6c0ffffc5e931ecb5c450c5bd7a479a118ad13790d346539e",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "574edba96ad4484ab16736a1d9eaadcf1348bf6094c30be18556f6cdeb32e326",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "b5ef30e0966947955d1020a16fee75a2e3143481ad4043348cbeece275c693d8",
+          "refs": [],
+          "details": null
+        }
+      ],
+      "restored_research": [
+        "No previously verified knowledge exists for this conversation yet.",
+        "Restored 11 previously verified item(s) for this conversation.",
+        "Restored 11 previously verified item(s) for this conversation.",
+        "Restored 11 previously verified item(s) for this conversation.",
+        "Restored 11 previously verified item(s) for this conversation.",
+        "Restored 12 previously verified item(s) for this conversation.",
+        "Restored 12 previously verified item(s) for this conversation.",
+        "Restored 12 previously verified item(s) for this conversation.",
+        "Restored 12 previously verified item(s) for this conversation.",
+        "Restored 12 previously verified item(s) for this conversation.",
+        "Restored 12 previously verified item(s) for this conversation."
+      ],
+      "retries": 3
+    },
+    {
+      "run_id": "run_798e9b76f29a40b7ba1d19f05aa04c87",
+      "status": "NEEDS_REVIEW",
+      "project_id": "101",
+      "mapping_manifest": [
+        {
+          "dependencies": [],
+          "mapping_key": "verify_customer_target",
+          "mapping_name": "VERIFY_CUSTOMER_TARGET",
+          "status": "NEEDS_REVIEW",
+          "sttm_id": "202",
+          "target_table": "BBI_STTM_TEST_DB.DEEP_VERIFY_20261112.VERIFY_CUSTOMER_TARGET"
+        }
+      ],
+      "started_at": "2026-11-12T08:41:04.304041Z",
+      "completed_at": "2026-11-12T08:52:36.535092Z",
+      "elapsed_execution_seconds": 458.0,
+      "usage": {
+        "model_calls": 3,
+        "tool_calls": 51,
+        "categories": {
+          "cached_tokens": 0,
+          "cortex_calls": 1,
+          "domain_operations": 51,
+          "input_tokens": 51875,
+          "output_tokens": 791,
+          "persistence_cleanup_queries": 14,
+          "progress_narration": 3,
+          "snowflake_queries": 371,
+          "specialist_model_calls": 2
+        }
+      },
+      "all_phases": {
+        "event_counts": {
+          "run.queued": 1,
+          "knowledge.restored": 2,
+          "run.started": 1,
+          "supervisor.turn.started": 1,
+          "supervisor.turn.active": 1,
+          "model.started": 3,
+          "assistant.update": 5,
+          "context.usage": 3,
+          "model.completed": 3,
+          "plan.updated": 2,
+          "tool.started": 4,
+          "trace.action.started": 5,
+          "trace.action.completed": 11,
+          "tool.completed": 4,
+          "plan.join_checkpoint_offered": 1,
+          "subagent.started": 2,
+          "run.failed": 1,
+          "evaluation.completed": 2,
+          "command.receipt": 4,
+          "run.resumed": 1,
+          "run.resumed.execution": 1,
+          "workflow.checkpoint.continued": 1,
+          "trace.group.started": 3,
+          "source_preparation.started": 1,
+          "source_preparation.completed": 1,
+          "automap.progress": 4,
+          "automap.started": 2,
+          "automap.fir_context": 2,
+          "agent.completed": 1,
+          "automap.batch_completed": 1,
+          "automap.completed": 1,
+          "trace.group.completed": 3,
+          "artifact.created": 1,
+          "validation.finding": 1,
+          "subagent.completed": 1,
+          "run.ready_for_review": 1,
+          "workspace.synced": 1,
+          "assistant.final": 1
+        },
+        "tool_calls_by_label": {
+          "Verify table contracts": 1,
+          "Prepare migration evidence": 2,
+          "Validate migration plan": 1
+        },
+        "supervisor_provider_calls_completed": 3,
+        "supervisor_input_tokens": 51875,
+        "supervisor_output_tokens": 791,
+        "supervisor_duration_ms": 47149,
+        "contract_rechecks": []
+      },
+      "before_approval": null,
+      "after_approval": null,
+      "artifacts": [
+        {
+          "event_id": "11129184d5aace0d652c7e06e55b44f5e38595ae0b6bfd46fe579b60103dc067",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "evt_d9748e5e11f543bd84bd6abac06613cf",
+          "refs": [],
+          "details": {
+            "artifact_hash": "10d35eb1d3036bfe73c643243dd1fd9df98dd82c26d35d26f7d97240dddcab60",
+            "artifact_revision": "1"
+          }
+        },
+        {
+          "event_id": "2e7cfe2eeada6040041b40be4a7d7c0607f7401965e31542fd4c6c898a730f33",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "b04678bf96f6ad5c589cfeadcea94abc50ec7002a9724952f659cc2cdd17d28b",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "2875ce3e61ab9dabc0d119fb7069fe8b6b4f155cf0b47096dcab102d94c43c87",
+          "refs": [],
+          "details": null
+        }
+      ],
+      "restored_research": [
+        "No previously verified knowledge exists for this conversation yet.",
+        "Restored 149 previously verified item(s) for this conversation."
+      ],
+      "retries": 1
+    },
+    {
+      "run_id": "run_1e1ec1328018435e9a59a8d2e06f1188",
+      "status": "NEEDS_REVIEW",
+      "project_id": "101",
+      "mapping_manifest": [
+        {
+          "dependencies": [],
+          "mapping_key": "verify_customer_target",
+          "mapping_name": "VERIFY_CUSTOMER_TARGET",
+          "status": "NEEDS_REVIEW",
+          "sttm_id": "301",
+          "target_table": "BBI_STTM_TEST_DB.DEEP_VERIFY_20261112.VERIFY_CUSTOMER_TARGET"
+        }
+      ],
+      "started_at": "2026-11-12T09:21:28.852333Z",
+      "completed_at": "2026-11-12T09:53:32.747320Z",
+      "elapsed_execution_seconds": 1451.0,
+      "usage": {
+        "model_calls": 17,
+        "tool_calls": 57,
+        "categories": {
+          "cached_tokens": 0,
+          "cortex_calls": 1,
+          "domain_operations": 57,
+          "input_tokens": 430240,
+          "output_tokens": 38247,
+          "persistence_cleanup_queries": 12,
+          "progress_narration": 4,
+          "snowflake_queries": 292,
+          "specialist_model_calls": 1
+        }
+      },
+      "all_phases": {
+        "event_counts": {
+          "run.queued": 1,
+          "knowledge.restored": 4,
+          "run.started": 1,
+          "supervisor.turn.started": 9,
+          "supervisor.turn.active": 9,
+          "model.started": 17,
+          "assistant.update": 9,
+          "context.usage": 16,
+          "model.completed": 16,
+          "plan.updated": 6,
+          "tool.started": 7,
+          "trace.action.started": 7,
+          "trace.action.completed": 13,
+          "tool.completed": 7,
+          "plan.join_checkpoint_offered": 1,
+          "subagent.started": 2,
+          "subagent.completed": 2,
+          "plan.continued": 5,
+          "run.resumed.execution": 3,
+          "tool.denied": 6,
+          "plan.validation_stalled": 2,
+          "run.completed_with_review_items": 2,
+          "assistant.final": 3,
+          "evaluation.completed": 3,
+          "run.resumed": 2,
+          "plan.host_fallback": 1,
+          "trace.group.started": 3,
+          "source_preparation.started": 1,
+          "source_preparation.completed": 1,
+          "automap.progress": 4,
+          "automap.started": 2,
+          "automap.fir_context": 2,
+          "automap.batch_completed": 1,
+          "agent.completed": 1,
+          "automap.prefill_completed": 1,
+          "automap.completed": 1,
+          "trace.group.completed": 3,
+          "artifact.created": 1,
+          "validation.finding": 1,
+          "command.receipt": 4,
+          "run.ready_for_review": 1,
+          "workspace.synced": 1
+        },
+        "tool_calls_by_label": {
+          "Verify table contracts": 1,
+          "Prepare migration evidence": 2,
+          "Read a project": 1,
+          "Validate migration plan": 3
+        },
+        "supervisor_provider_calls_completed": 16,
+        "supervisor_input_tokens": 430240,
+        "supervisor_output_tokens": 38247,
+        "supervisor_duration_ms": 581092,
+        "contract_rechecks": [
+          "Confirmed the current catalog state of 1 stored table contracts.",
+          "Confirmed the current catalog state of 1 stored table contracts.",
+          "Confirmed the current catalog state of 1 stored table contracts."
+        ]
+      },
+      "before_approval": null,
+      "after_approval": null,
+      "artifacts": [
+        {
+          "event_id": "evt_a7be5dd36c9246c5acd14df3e80ad224",
+          "refs": [],
+          "details": {
+            "artifact_hash": "17342999fc8f68f27dde953bf736bd56a4525799eae63a016caad71b88ec948a",
+            "artifact_revision": "1"
+          }
+        },
+        {
+          "event_id": "bd3da51b5bf00587d1d5a3d2bd293e6db3ae707b7d4594121a356d4c0407b95b",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "2c910a6e9a07aec383e15d59b6ba9238a842f0211cc4c80b4498a67e4e191ea6",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "e5e89c0863897565149a32268190526168bce0ef1ec380b2c1b29e89f0d9bc6a",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "5d6e18d2d2349a7fecbc607f0e992cab3db2dd91e241ead011937ec48c9631be",
+          "refs": [],
+          "details": null
+        }
+      ],
+      "restored_research": [
+        "No previously verified knowledge exists for this conversation yet.",
+        "Restored 10 previously verified item(s) for this conversation.",
+        "Restored 10 previously verified item(s) for this conversation.",
+        "Restored 10 previously verified item(s) for this conversation."
+      ],
+      "retries": 2
+    },
+    {
+      "run_id": "run_70ee2ee454c447d19e56ea90eea000c2",
+      "status": "NEEDS_REVIEW",
+      "project_id": "101",
+      "mapping_manifest": [
+        {
+          "dependencies": [],
+          "mapping_key": "verify_customer_target",
+          "mapping_name": "VERIFY_CUSTOMER_TARGET",
+          "status": "READY_FOR_REVIEW",
+          "sttm_id": "401",
+          "target_table": "BBI_STTM_TEST_DB.DEEP_VERIFY_20261112.VERIFY_CUSTOMER_TARGET"
+        }
+      ],
+      "started_at": "2026-11-12T10:54:10.062220Z",
+      "completed_at": "2026-11-12T11:13:44.180811Z",
+      "elapsed_execution_seconds": 1062.0,
+      "usage": {
+        "model_calls": 8,
+        "tool_calls": 75,
+        "categories": {
+          "cached_tokens": 0,
+          "cortex_calls": 3,
+          "domain_operations": 75,
+          "input_tokens": 168282,
+          "output_tokens": 18798,
+          "persistence_cleanup_queries": 19,
+          "progress_narration": 8,
+          "snowflake_queries": 428,
+          "specialist_model_calls": 3
+        }
+      },
+      "all_phases": {
+        "event_counts": {
+          "run.queued": 1,
+          "knowledge.restored": 3,
+          "run.started": 1,
+          "supervisor.turn.started": 3,
+          "supervisor.turn.active": 3,
+          "model.started": 8,
+          "assistant.update": 11,
+          "context.usage": 8,
+          "model.completed": 8,
+          "plan.updated": 6,
+          "tool.started": 7,
+          "trace.action.started": 7,
+          "trace.action.completed": 17,
+          "tool.completed": 7,
+          "plan.join_checkpoint_offered": 1,
+          "subagent.started": 4,
+          "subagent.completed": 3,
+          "tool.denied": 2,
+          "plan.host_fallback": 2,
+          "trace.group.started": 5,
+          "source_preparation.started": 2,
+          "source_preparation.completed": 2,
+          "automap.progress": 8,
+          "command.receipt": 6,
+          "run.resumed.execution": 2,
+          "automap.started": 3,
+          "automap.fir_context": 3,
+          "automap.batch_completed": 1,
+          "agent.completed": 3,
+          "automap.completed": 2,
+          "trace.group.completed": 6,
+          "artifact.created": 2,
+          "validation.finding": 3,
+          "run.ready_for_review": 2,
+          "workspace.synced": 2,
+          "assistant.final": 2,
+          "evaluation.completed": 1,
+          "run.resumed": 1,
+          "mapping_partition.retry_started": 1
+        },
+        "tool_calls_by_label": {
+          "Verify table contracts": 1,
+          "Prepare migration evidence": 2,
+          "Validate migration plan": 4
+        },
+        "supervisor_provider_calls_completed": 8,
+        "supervisor_input_tokens": 168282,
+        "supervisor_output_tokens": 18798,
+        "supervisor_duration_ms": 277232,
+        "contract_rechecks": [
+          "Confirmed the current catalog state of 1 stored table contracts.",
+          "Confirmed the current catalog state of 1 stored table contracts.",
+          "Confirmed the current catalog state of 1 stored table contracts."
+        ]
+      },
+      "before_approval": null,
+      "after_approval": null,
+      "artifacts": [
+        {
+          "event_id": "327d704759929fc667fe5839a73788dffac91fa21650ee3bb8b2a90cdb59b47a",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "f9c5b43b3b2cc7d24e98be2044a93760f1f7613dd4fb82272ce2205030d8265b",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "evt_c10c4a0b7b984bde92432db3d4354248",
+          "refs": [],
+          "details": {
+            "artifact_hash": "3f9b8424919d0719a375e5091426d9b9b109b7dc3817e7a4823251829245a3b8",
+            "artifact_revision": "1"
+          }
+        },
+        {
+          "event_id": "c5cc79bd72204e996468fc70dc55a2a39ee228857433a09310150b0731c66061",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "b433ed9f40c948ec287f09de55f8e96be3c41a8cdfd9835a06d39d4324f25d18",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "f990153ef92eb3e2c31768403aa5eaa4d20efcbee5db8d05b7b0acd8be6d654c",
+          "refs": [],
+          "details": null
+        },
+        {
+          "event_id": "evt_f95d5f27464b467b9d69885f6fbd162b",
+          "refs": [],
+          "details": {
+            "artifact_hash": "8710f8ccd7b5718b3179ea74ddaf1c8ba0a88265e43f9639f444bac1ca1cfd01",
+            "artifact_revision": "1"
+          }
+        },
+        {
+          "event_id": "1a6204af0123c0da8c55fbe2b594d0bae5f81e282c1a4f14ae9418da3064dc1e",
+          "refs": [],
+          "details": null
+        }
+      ],
+      "restored_research": [
+        "No previously verified knowledge exists for this conversation yet.",
+        "Restored 10 previously verified item(s) for this conversation.",
+        "Restored 10 previously verified item(s) for this conversation."
+      ],
+      "retries": 1
+    }
+  ],
+  "deep-native-artifact-audit": {
+    "run_id": "run_70ee2ee454c447d19e56ea90eea000c2",
+    "sttm_id": "401",
+    "snapshot_id": "snapshot_944a18878d2844e1b632",
+    "post_save_job_id": "job_48bee9dbb19f0d93919b7cd72ae72cc9",
+    "processed_jobs": 1,
+    "mapping_rows_unchanged": true,
+    "fir_event_count": 0,
+    "artifact_ids": [
+      "artifact_6e4c24e4cdea419fb84c"
+    ],
+    "source_decisions": 6,
+    "transformation_decisions": 3
+  },
+  "deep-native-controlled-assertions": {
+    "specialist_artifacts": [
+      {
+        "ARTIFACT_ID": "artifact_6e4c24e4cdea419fb84c",
+        "ARTIFACT_TYPE": "specialist_decision",
+        "ARTIFACT_STATUS": "draft"
+      },
+      {
+        "ARTIFACT_ID": "artifact_a5a3913d1a3d425b9794",
+        "ARTIFACT_TYPE": "extraction_sql",
+        "ARTIFACT_STATUS": "draft"
+      }
+    ],
+    "run_id": "run_70ee2ee454c447d19e56ea90eea000c2",
+    "project_id": "101",
+    "sttm_id": "401",
+    "mapping_name": "VERIFY_CUSTOMER_TARGET",
+    "external_key": "deep-draft:43f24f172fd2d4a4d36152831d930f37",
+    "rows_saved": 10,
+    "mapped": 10,
+    "coverage_percent": 100,
+    "driving_cte_id": "agent_cte_3663aaa11d3ec91c1398a8d7",
+    "cte_ids": [
+      "agent_cte_3663aaa11d3ec91c1398a8d7"
+    ],
+    "independent_explain_query_id": "01c85c47-0109-cd3a-0004-c62a0bc9b756",
+    "independent_preview_query_id": "01c85c47-0109-cd34-0004-c62a0bc9f716",
+    "preview_rows": 2,
+    "preview_columns": 10,
+    "all_controlled_expectations_passed": true,
+    "earlier_mappings_preserved": [
+      "201",
+      "301"
+    ],
+    "target_rows_after": 0,
+    "published_versions": 0,
+    "compiled_sql_sha256": "f89d20e51c9f0a7d21ce98d81e3437cb74bb560871d7fcc216a3ae4fe3f07421",
+    "preview_sql_sha256": "6312f3f55b903e95d0b144d9f0fc67fd7f510febd7492e4596b84f77a2bbd8ed"
+  },
+  "deep-native-approved": {
+    "run_id": "run_57980581c51a4a5b9f99e9ce6a53d71e",
+    "approved_at": 1794472957.328455,
+    "plan_hash": "9783d1af81100a2c7b3517d47c7e226603de8e9d009ef220ba4ae598f0d32689",
+    "plan_revision": 1,
+    "target_columns": 33,
+    "complete_direct_candidates": 33,
+    "checks_before_approval": {
+      "TBL_PROJECTS": 0,
+      "TBL_STTM": 0,
+      "target_data_rows": 0
+    },
+    "stale_digest_http": 409,
+    "approval_http": 200,
+    "duplicate_answer_http": 200,
+    "approval_sequence": 207
+  },
+  "deep-native-identity-assertions": {
+    "run_id": "run_57980581c51a4a5b9f99e9ce6a53d71e",
+    "project_id": "1",
+    "sttm_id": "201",
+    "rows_saved": 33,
+    "mapped": 33,
+    "coverage_percent": 100,
+    "all_exact_direct_sources": true,
+    "compiled_sql_sha256": "98b88f919a6238c102cf43241adbaf50f44468084fd86629ed6a906b9aa8e290",
+    "preview_sql_sha256": "697344498e165f0017e28e483006c1bf65ac866699a710a7f4972e4695eb9d08",
+    "independent_explain_query_id": "01c85bd3-0109-c332-0004-c62a0bc7895a",
+    "independent_preview_query_id": "01c85bd3-0109-c332-0004-c62a0bc7895e",
+    "preview_rows": 3,
+    "preview_columns": 33,
+    "target_rows_after": 0,
+    "published_versions": 0
+  },
+  "deep-native-saved-artifacts": {
+    "projects": [
+      {
+        "PROJECT_ID": 1,
+        "PROJECT_NAME": "Deep verification identity clean 20261112",
+        "AGENT_EXTERNAL_KEY": "agent-run:run_57980581c51a4a5b9f99e9ce6a53d71e:project"
+      },
+      {
+        "PROJECT_ID": 101,
+        "PROJECT_NAME": "Deep controlled customer verification 20261112",
+        "AGENT_EXTERNAL_KEY": "agent-run:run_798e9b76f29a40b7ba1d19f05aa04c87:project"
+      }
+    ],
+    "mappings": [
+      {
+        "STTM_ID": 201,
+        "PROJECT_ID": 1,
+        "STTM_NAME": "Full identity verification",
+        "AGENT_EXTERNAL_KEY": "deep-draft:b9144901a28792147e5cf24120be9bdb"
+      },
+      {
+        "STTM_ID": 202,
+        "PROJECT_ID": 101,
+        "STTM_NAME": "VERIFY_CUSTOMER_TARGET",
+        "AGENT_EXTERNAL_KEY": "deep-draft:f4ec8a876877e7c8ad0d852faa1eeed9"
+      },
+      {
+        "STTM_ID": 301,
+        "PROJECT_ID": 101,
+        "STTM_NAME": "VERIFY_CUSTOMER_TARGET",
+        "AGENT_EXTERNAL_KEY": "deep-draft:f4ec8a876877e7c8ad0d852faa1eeed9"
+      }
+    ],
+    "target_rows": {
+      "VERIFY_IDENTITY_TARGET": 0,
+      "VERIFY_CUSTOMER_TARGET": 0
+    }
+  },
+  "deep-native-before-approval": {
+    "control_plane_migration_reapply_statements": 37,
+    "namespace": "BBI_STTM_TEST_DB.DEEP_VERIFY_20261112",
+    "TBL_PROJECTS": 0,
+    "TBL_STTM": 0,
+    "target_data_rows": 0
+  },
+  "deep-native-baseline-migration-complete": {
+    "namespace": "BBI_STTM_TEST_DB.DEEP_VERIFY_20261112",
+    "files": [
+      {
+        "file": "tbl_agent_fir_360.sql",
+        "create_if_missing_statements": 1
+      },
+      {
+        "file": "tbl_fir_agent_recommendations.sql",
+        "create_if_missing_statements": 1
+      },
+      {
+        "file": "tbl_semantic_view_versions.sql",
+        "create_if_missing_statements": 1
+      },
+      {
+        "file": "fir_v2_schema.sql",
+        "create_if_missing_statements": 24
+      },
+      {
+        "file": "20260723_warehouse_routing_conversation_artifacts.sql",
+        "create_if_missing_statements": 1
+      },
+      {
+        "file": "tbl_agent_fir_360.sql",
+        "additive_statements": 0,
+        "existing_columns_skipped": 0
+      },
+      {
+        "file": "tbl_fir_agent_recommendations.sql",
+        "additive_statements": 0,
+        "existing_columns_skipped": 0
+      },
+      {
+        "file": "tbl_semantic_view_versions.sql",
+        "additive_statements": 0,
+        "existing_columns_skipped": 0
+      },
+      {
+        "file": "fir_v2_schema.sql",
+        "additive_statements": 14,
+        "existing_columns_skipped": 87
+      },
+      {
+        "file": "20260723_warehouse_routing_conversation_artifacts.sql",
+        "additive_statements": 0,
+        "existing_columns_skipped": 19
+      }
+    ],
+    "errors": []
+  }
+}

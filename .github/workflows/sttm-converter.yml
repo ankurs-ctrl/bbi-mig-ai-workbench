@@ -1,1 +1,48 @@
-#sample
+name: STTM converter workflow validation
+
+# The standalone converter service is a scaffold, not a deployment target.
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'services/sttm-converter/**'
+      - '.github/workflows/sttm-converter.yml'
+      - 'scripts/test_component_workflows.py'
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'services/sttm-converter/**'
+      - '.github/workflows/sttm-converter.yml'
+      - 'scripts/test_component_workflows.py'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-workflow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout without persisted credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Validate GitHub Actions syntax
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tool_dir="$(mktemp -d)"
+          trap 'rm -rf "$tool_dir"' EXIT
+          gh release download v1.7.12 --repo rhysd/actionlint \
+            --pattern actionlint_1.7.12_linux_amd64.tar.gz --dir "$tool_dir"
+          printf '%s  %s\n' \
+            '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' \
+            "$tool_dir/actionlint_1.7.12_linux_amd64.tar.gz" | sha256sum --check --strict
+          tar -xzf "$tool_dir/actionlint_1.7.12_linux_amd64.tar.gz" -C "$tool_dir" actionlint
+          "$tool_dir/actionlint" .github/workflows/sttm-converter.yml
+      - name: Test component workflow boundaries
+        run: |
+          python3 -m pip install 'PyYAML==6.0.2'
+          python3 scripts/test_component_workflows.py

@@ -1,6 +1,6 @@
 import type { MappingState } from '@/features/sttm/types/sttm.types';
 
-export type ConfidenceGroupId = 'high' | 'medium' | 'low';
+export type ConfidenceGroupId = 'high' | 'medium' | 'low' | 'unmapped';
 
 export type ConfidenceGroupConfig = {
   id: ConfidenceGroupId;
@@ -13,7 +13,7 @@ export type ConfidenceGroupConfig = {
   badgeColor: string;
 };
 
-export const CONFIDENCE_GROUP_ORDER: ConfidenceGroupId[] = ['high', 'medium', 'low'];
+export const CONFIDENCE_GROUP_ORDER: ConfidenceGroupId[] = ['high', 'medium', 'low', 'unmapped'];
 
 export const CONFIDENCE_GROUP_CONFIG: Record<ConfidenceGroupId, ConfidenceGroupConfig> = {
   high: {
@@ -38,11 +38,21 @@ export const CONFIDENCE_GROUP_CONFIG: Record<ConfidenceGroupId, ConfidenceGroupC
   },
   low: {
     id: 'low',
-    title: 'LOW CONFIDENCE / UNMAPPED',
+    title: 'LOW CONFIDENCE',
     rangeLabel: 'Confidence: 0-60%',
     backgroundColor: '#fef2f2',
     dotColor: '#dc2626',
     titleColor: '#b91c1c',
+    badgeBackground: '#f1f5f9',
+    badgeColor: '#64748b',
+  },
+  unmapped: {
+    id: 'unmapped',
+    title: 'UNMAPPED',
+    rangeLabel: 'No mapping yet',
+    backgroundColor: '#f8fafc',
+    dotColor: '#94a3b8',
+    titleColor: '#475569',
     badgeBackground: '#f1f5f9',
     badgeColor: '#64748b',
   },
@@ -72,9 +82,19 @@ type ConfidenceGroupInput = {
   manuallySaved?: boolean;
 };
 
+/** Confidence shown for every manual mapping: the user mapped it, so they are fully confident. */
+export const MANUAL_CONFIDENCE_PERCENT = 100;
+
+/** A mapping the user saved by hand (cleared rows stay unmapped). */
+export function isSavedManualMapping(
+  mapping: Pick<ConfidenceGroupInput, 'manuallySaved' | 'status'>,
+): boolean {
+  return Boolean(mapping.manuallySaved) && mapping.status != null && mapping.status !== 'UNMAPPED';
+}
+
 /**
  * Resolve confidence band for sorting/grouping.
- * A manual save never overrides an existing measured confidence score.
+ * Saved manual mappings are always High; others follow their confidence score.
  */
 export function getConfidenceGroup(
   mappingOrScore:
@@ -88,12 +108,16 @@ export function getConfidenceGroup(
     mappingOrScore != null
     && typeof mappingOrScore === 'object'
   ) {
-    if (mappingOrScore.manuallySaved && mappingOrScore.status === 'MAPPED' && mappingOrScore.confidenceScore == null) {
+    if (isSavedManualMapping(mappingOrScore)) {
       return 'high';
+    }
+    if (mappingOrScore.status === 'UNMAPPED') {
+      return 'unmapped';
     }
     const percent = normalizeConfidencePercent(mappingOrScore.confidenceScore);
     if (percent == null) {
-      return 'low';
+      // Rows waiting on Auto-map have no result yet.
+      return mappingOrScore.status === 'PROCESSING' ? 'unmapped' : 'low';
     }
     if (percent >= 80) return 'high';
     if (percent >= 60) return 'medium';
@@ -111,18 +135,27 @@ export function getConfidenceGroup(
 }
 
 function mappingSortScore(mapping: MappingState): number {
-  if (mapping.manuallySaved && mapping.status === 'MAPPED' && mapping.confidenceScore == null) {
-    return 100;
+  if (isSavedManualMapping(mapping)) {
+    return MANUAL_CONFIDENCE_PERCENT;
   }
   return normalizeConfidencePercent(mapping.confidenceScore) ?? -1;
 }
 
-export function sortMappingsByConfidenceGroups(mappings: MappingState[]): MappingState[] {
-  return [...mappings].sort((left, right) => {
-    const leftNeedsReview = left.status !== 'MAPPED' ? 0 : 1;
-    const rightNeedsReview = right.status !== 'MAPPED' ? 0 : 1;
-    if (leftNeedsReview !== rightNeedsReview) return leftNeedsReview - rightNeedsReview;
+/**
+ * The version of a row that decides its group and position. Rows with unsaved
+ * edits pass their pre-edit snapshot, so they stay where they were until Save.
+ */
+export type ConfidenceRankSource = (mapping: MappingState) => MappingState;
 
+const rankAsIs: ConfidenceRankSource = (mapping) => mapping;
+
+export function sortMappingsByConfidenceGroups(
+  mappings: MappingState[],
+  rankSource: ConfidenceRankSource = rankAsIs,
+): MappingState[] {
+  return [...mappings].sort((leftRow, rightRow) => {
+    const left = rankSource(leftRow);
+    const right = rankSource(rightRow);
     const leftGroup = getConfidenceGroup(left);
     const rightGroup = getConfidenceGroup(right);
     const groupOrder =
@@ -131,7 +164,7 @@ export function sortMappingsByConfidenceGroups(mappings: MappingState[]): Mappin
 
     const leftScore = mappingSortScore(left);
     const rightScore = mappingSortScore(right);
-    if (leftScore !== rightScore) return leftScore - rightScore;
+    if (leftScore !== rightScore) return rightScore - leftScore;
 
     const ordinalDifference = (left.targetOrdinal ?? Number.MAX_SAFE_INTEGER)
       - (right.targetOrdinal ?? Number.MAX_SAFE_INTEGER);
@@ -143,14 +176,15 @@ export function sortMappingsByConfidenceGroups(mappings: MappingState[]): Mappin
 
 export function countMappingsByConfidenceGroup(
   mappings: MappingState[],
+  rankSource: ConfidenceRankSource = rankAsIs,
 ): Record<ConfidenceGroupId, number> {
   return mappings.reduce(
     (counts, mapping) => {
-      const group = getConfidenceGroup(mapping);
+      const group = getConfidenceGroup(rankSource(mapping));
       counts[group] += 1;
       return counts;
     },
-    { high: 0, medium: 0, low: 0 } satisfies Record<ConfidenceGroupId, number>,
+    { high: 0, medium: 0, low: 0, unmapped: 0 } satisfies Record<ConfidenceGroupId, number>,
   );
 }
 

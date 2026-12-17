@@ -6,10 +6,57 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICE_DIR="${ROOT_DIR}/services/sttm-builder"
 VENV_DIR="${SERVICE_DIR}/.venv"
 ENV_FILE="${SERVICE_DIR}/.env.local"
+EXTERNAL_ENV=false
+if [[ "${1:-}" == "--env-file" ]]; then
+  [[ $# -eq 2 && -f "$2" ]] || { echo "Usage: $0 [--env-file existing-config]" >&2; exit 1; }
+  ENV_FILE="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+  EXTERNAL_ENV=true
+elif [[ $# -gt 0 ]]; then
+  echo "Usage: $0 [--env-file existing-config]" >&2; exit 1
+fi
 ENV_EXAMPLE="${SERVICE_DIR}/.env.example"
 PORT="${PORT:-8000}"
 HOST="${HOST:-0.0.0.0}"
 RELOAD="${RELOAD:-true}"
+SAFE_LOCAL_STARTUP="${SAFE_LOCAL_STARTUP:-false}"
+if [[ "${SAFE_LOCAL_STARTUP}" != "true" && "${SAFE_LOCAL_STARTUP}" != "false" ]]; then
+  printf '%s\n' 'SAFE_LOCAL_STARTUP must be true or false.' >&2; exit 1
+fi
+# Read the acknowledgement only from the launching process, never from dotenv.
+SAFE_LOCAL_SHARED_DEV_ACK="${SAFE_LOCAL_SHARED_DEV_ACK:-}"
+if [[ -n "${SAFE_LOCAL_SHARED_DEV_ACK}" ]]; then
+  [[ "${SAFE_LOCAL_STARTUP}" == "true" && "${SAFE_LOCAL_SHARED_DEV_ACK}" == "deployed-matching-code-and-shared-queue-accepted" ]] || {
+    printf '%s\n' 'Shared DEV requires SAFE_LOCAL_STARTUP=true and the explicit deployment/shared-queue acknowledgement.' >&2; exit 1;
+  }
+fi
+# PAT is opt-in from the launching process only, never from dotenv.
+SAFE_LOCAL_PAT_MODE="${SAFE_LOCAL_PAT_MODE:-false}"
+case "${SAFE_LOCAL_PAT_MODE}" in
+  true)
+    [[ "${SAFE_LOCAL_STARTUP}" == "true" && -n "${SAFE_LOCAL_SHARED_DEV_ACK}" ]] || {
+      printf '%s\n' 'PAT mode requires safe shared DEV startup with explicit acknowledgement.' >&2; exit 1;
+    } ;;
+  false) ;;
+  *) printf '%s\n' 'SAFE_LOCAL_PAT_MODE must be true or false.' >&2; exit 1 ;;
+esac
+export SAFE_LOCAL_PAT_MODE
+if [[ "${SAFE_LOCAL_STARTUP}" == "true" ]]; then
+  [[ "${EXTERNAL_ENV}" == "true" ]] || { printf '%s\n' 'Safe local startup requires an external env file.' >&2; exit 1; }
+  export HOST=127.0.0.1 RELOAD=false COCO_ENABLED=false
+  export MIGRATION_AGENT_ENABLED=false DEV_SNAPSHOT_CACHE_MODE=off
+  if [[ -n "${SAFE_LOCAL_SHARED_DEV_ACK}" ]]; then
+    export APP_ENV=local MIGRATION_AGENT_ENABLED=true
+    export AUTH_MODE=ingress_headers LOCAL_DEV_AUTH_ENABLED=true
+    export SNOWFLAKE_AUTHENTICATOR=externalbrowser LOCAL_DEV_BYPASS_METADATA=false
+    if [[ "${SAFE_LOCAL_PAT_MODE}" == "true" ]]; then
+      export SNOWFLAKE_AUTHENTICATOR=PROGRAMMATIC_ACCESS_TOKEN
+    fi
+    export SPCS_EXECUTE_AS_CALLER_ENABLED=true
+    # Diagnostic prefix only; it does not route or isolate shared queue claims.
+    export MIGRATION_AGENT_WORKER_ID=local-dev
+  fi
+  PORT=8000
+fi
 
 log() {
   printf '[sttm-backend] %s\n' "$*"
@@ -59,6 +106,11 @@ venv_python_path() {
 }
 
 ensure_env_file() {
+  if [[ "${EXTERNAL_ENV}" == "true" ]]; then
+    [[ -f "${ENV_FILE}" ]] || die "Configured environment file is missing."
+    log "Using existing external configuration without modifying it."
+    return 0
+  fi
   if [[ -f "${ENV_FILE}" ]]; then
     sync_env_file
     return 0
@@ -100,6 +152,11 @@ sync_env_file() {
 
 env_value() {
   local key="$1"
+  # Match load_dotenv(override=False) and uvicorn's process-first precedence.
+  if [[ -v "${key}" ]]; then
+    printf '%s\n' "${!key}"
+    return 0
+  fi
   [[ -f "${ENV_FILE}" ]] || return 0
 
   local line
@@ -179,6 +236,30 @@ validate_local_auth_config() {
   fi
 }
 
+validate_safe_local_target() {
+  [[ "${SAFE_LOCAL_STARTUP}" == "true" ]] || return 0
+  local venv_python
+  venv_python="$(venv_python_path)" || die "Prepare the isolated backend virtual environment first."
+  "${venv_python}" - "${ENV_FILE}" <<'PY'
+import os
+import sys
+from dotenv import dotenv_values
+# Match dotenv's process-environment precedence without displaying credentials.
+values = {**dotenv_values(sys.argv[1]), **os.environ}
+expected = {
+    "SNOWFLAKE_ACCOUNT": "MHSUEJT-GD01711",
+    "SNOWFLAKE_DATABASE": "FFP_HDP_DLAB_DB_DEV",
+    "SNOWFLAKE_SCHEMA": "SCH_STTM_METADATA",
+}
+if any(str(values.get(key, "")).upper() != value for key, value in expected.items()):
+    sys.exit("Safe local startup refused: effective Snowflake target is not the approved DEV account/database/schema.")
+if os.environ.get("SAFE_LOCAL_PAT_MODE") == "true":
+    if any(not str(values.get(key) or "").strip() for key in
+           ("SNOWFLAKE_USER", "SNOWFLAKE_ROLE", "SNOWFLAKE_PASSWORD")):
+        sys.exit("PAT mode requires nonempty SNOWFLAKE_USER, SNOWFLAKE_ROLE and SNOWFLAKE_PASSWORD; no SSO fallback.")
+PY
+}
+
 ensure_venv() {
   local bootstrap_python
   bootstrap_python="$(find_python)" || die "Python 3 is required but was not found."
@@ -216,6 +297,7 @@ install_deps() {
     return 0
   fi
 
+  [[ "${SAFE_LOCAL_STARTUP}" != "true" ]] || die "Prepare locked backend dependencies before safe startup."
   log "Installing backend dependencies"
   "${venv_python}" -m pip install --upgrade pip
   "${venv_python}" -m pip install -e "${SERVICE_DIR}"
@@ -234,7 +316,13 @@ start_backend() {
   log "Health check: http://127.0.0.1:${PORT}/health"
   log "Docs: http://127.0.0.1:${PORT}/docs"
   log "Local note: Snowflake ingress auth headers are not present on localhost."
-  if [[ "$(to_lower "$(env_value AUTH_MODE)")" == "custom_oauth" ]]; then
+  if [[ -n "${SAFE_LOCAL_SHARED_DEV_ACK}" ]]; then
+    if [[ "${SAFE_LOCAL_PAT_MODE}" == "true" ]]; then
+      log "Local auth mode: explicit Snowflake PAT as the configured real user; metadata bypass disabled; no SSO fallback."
+    else
+      log "Local auth mode: interactive Snowflake externalbrowser SSO as the configured real user; metadata bypass disabled."
+    fi
+  elif [[ "$(to_lower "$(env_value AUTH_MODE)")" == "custom_oauth" ]]; then
     log "Local auth mode: custom Snowflake OAuth."
     log "Use the frontend login button to start the OAuth flow."
   else
@@ -246,24 +334,47 @@ start_backend() {
   fi
 
   cd "${SERVICE_DIR}"
+  # The Deep API only queues runs; its durable worker must also be present.
+  # Load the same existing environment without copying or changing it.
+  if [[ "${SAFE_LOCAL_STARTUP}" == "true" && -z "${SAFE_LOCAL_SHARED_DEV_ACK}" ]]; then
+    log "Deep submissions and worker disabled: shared DEV queue is not isolated."
+  else
+    APP_ENV="${APP_ENV:-local}" "${venv_python}" -c 'import os,runpy,sys; from dotenv import load_dotenv; load_dotenv(sys.argv[1],override=False); runpy.run_module("app.agent_worker_main",run_name="__main__")' "${ENV_FILE}" &
+    local deep_worker_pid=$!
+    # Capture the numeric PID now; function locals are gone when EXIT runs.
+    trap "kill ${deep_worker_pid} 2>/dev/null || true" EXIT
+  fi
   if (( ${#reload_args[@]} > 0 )); then
     APP_ENV="${APP_ENV:-local}" \
     APP_NAME="${APP_NAME:-BBI AI Migration Workbench API}" \
     APP_VERSION="${APP_VERSION:-local}" \
     PORT="${PORT}" \
-    "${venv_python}" -m uvicorn app.main:app --host "${HOST}" --port "${PORT}" "${reload_args[@]}"
+    "${venv_python}" -m uvicorn app.main:app --env-file "${ENV_FILE}" --host "${HOST}" --port "${PORT}" "${reload_args[@]}"
   else
     APP_ENV="${APP_ENV:-local}" \
     APP_NAME="${APP_NAME:-BBI AI Migration Workbench API}" \
     APP_VERSION="${APP_VERSION:-local}" \
     PORT="${PORT}" \
-    "${venv_python}" -m uvicorn app.main:app --host "${HOST}" --port "${PORT}"
+    "${venv_python}" -m uvicorn app.main:app --env-file "${ENV_FILE}" --host "${HOST}" --port "${PORT}"
   fi
 }
 
 main() {
   ensure_env_file
+  validate_safe_local_target
   validate_local_auth_config
+  if [[ -n "${SAFE_LOCAL_SHARED_DEV_ACK}" ]]; then
+    log "Shared DEV Deep enabled by operator acknowledgement of successful matching-code deployment and shared-queue risk."
+    if [[ "${SAFE_LOCAL_PAT_MODE}" == "true" ]]; then
+      log "Explicit PAT mode; no SSO fallback; metadata authorization stays enabled. Use only authorized new drafts."
+    else
+      log "Interactive browser SSO required; metadata authorization stays enabled. Use only authorized new drafts."
+    fi
+    log "Local worker prefix: local-dev. Remote workers may claim runs; report actual execution worker evidence, never infer locality from localhost."
+  fi
+  if [[ "${STTM_PREFLIGHT_ONLY:-false}" == "true" ]]; then
+    return 0
+  fi
   ensure_venv
   install_deps
   start_backend

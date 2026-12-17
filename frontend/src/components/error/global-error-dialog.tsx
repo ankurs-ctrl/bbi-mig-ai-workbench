@@ -36,6 +36,7 @@ export function GlobalErrorDialog({ open, payload, onClose }: GlobalErrorDialogP
       maxWidth="sm"
       fullWidth
       aria-labelledby="global-error-dialog-title"
+      disableEnforceFocus={false}
       // Always above app modals (~1400), menus (~1600), and loading overlays (~9999).
       slotProps={{
         root: {

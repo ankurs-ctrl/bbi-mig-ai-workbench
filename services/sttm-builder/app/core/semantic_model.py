@@ -2,6 +2,7 @@ import json
 import hashlib
 import logging
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -46,6 +47,40 @@ class SemanticModelService:
     @staticmethod
     def _sql_literal(value: str) -> str:
         return "'" + value.replace("'", "''") + "'"
+
+    # Registry objects differ between deployments (tables vs. LATEST_*_V views
+    # with fewer columns). Their column lists are read once per process.
+    _object_columns_cache: dict[str, frozenset[str]] = {}
+    _object_columns_lock = threading.Lock()
+
+    def _projection(self, session: Session, fqn: str, alias: str, wanted: list[str]) -> str:
+        """``alias.COL`` for each wanted column the object has, ``NULL AS COL`` otherwise.
+
+        Optional registry columns must not fail the whole read: a missing
+        description column previously discarded every column semantic.
+        """
+        key = fqn.upper()
+        with self._object_columns_lock:
+            columns = self._object_columns_cache.get(key)
+        if columns is None:
+            parts = [part.strip('"') for part in fqn.split(".")]
+            columns = frozenset()
+            if len(parts) == 3:
+                try:
+                    rows = session.sql(
+                        f'SELECT COLUMN_NAME FROM "{parts[0]}".INFORMATION_SCHEMA.COLUMNS '
+                        "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?", params=[parts[1].upper(), parts[2].upper()],
+                    ).collect()
+                    columns = frozenset(str((row.as_dict() if hasattr(row, "as_dict") else dict(row)).get("COLUMN_NAME") or "").upper()
+                                        for row in rows)
+                except Exception as exc:  # noqa: BLE001 - fall back to selecting every wanted column
+                    logger.warning("Could not read registry columns for %s: %s", fqn, exc)
+            if columns:
+                with self._object_columns_lock:
+                    self._object_columns_cache[key] = columns
+        if not columns:
+            return ", ".join(f"{alias}.{column}" for column in wanted)
+        return ", ".join(f"{alias}.{column}" if column in columns else f"NULL AS {column}" for column in wanted)
 
     def submit(self, req: GenerateRequest) -> tuple[str, int]:
         """Register a pending job, return (job_id, total_tasks)."""
@@ -133,6 +168,32 @@ class SemanticModelService:
 
         return {"generated": generated, "skipped": skipped}
 
+    def published_registry_version(self, session, tables):
+        """One bounded metadata fingerprint read; never generate semantic assets."""
+        if not tables:
+            return "empty-selection"
+        requested = ",".join("(" + ",".join(self._sql_literal(value.upper()) for value in
+            (table.database, table.schema, table.table)) + ")" for table in tables)
+        registries = list(dict.fromkeys((self._table_views_table, self._native_views_table,
+                                        self._column_views_table, self._table)))
+        branches = [f"SELECT {index} AS REGISTRY, HASH_AGG(t.*) AS ASSET_STAMP, COUNT(*) AS ASSET_COUNT "
+            f"FROM {registry} t JOIN requested r ON UPPER(t.{'DB_NAME' if registry == self._table else 'DATABASE_NAME'})=r.DB "
+            "AND UPPER(t.SCHEMA_NAME)=r.SCH AND UPPER(t.TABLE_NAME)=r.TBL"
+            for index, registry in enumerate(registries)]
+        curated = self._settings.qualify_metadata_object_name('TBL_SEMANTIC_VIEW_VERSIONS')
+        branches.append(f"SELECT {len(registries)} AS REGISTRY, HASH_AGG(t.*) AS ASSET_STAMP, COUNT(*) AS ASSET_COUNT "
+            f"FROM {curated} t JOIN requested r ON UPPER(t.SEMANTIC_VIEW_FQN)=r.DB||'.'||r.SCH||'.'||r.TBL "
+            "WHERE COALESCE(LOWER(t.VALIDATION_STATUS), 'unvalidated') IN ('validated','approved','active','confirmed')")
+        try:
+            rows = session.sql("WITH requested(DB,SCH,TBL) AS (SELECT * FROM VALUES " + requested + ") "
+                               + " UNION ALL ".join(branches) + " ORDER BY REGISTRY").collect()
+            import hashlib
+            return hashlib.sha256(json.dumps([row.as_dict() for row in rows], sort_keys=True, default=str).encode()).hexdigest()
+        except Exception as exc:
+            # Missing legacy/optional registries must not authorize a stale cache hit.
+            logger.warning("Published semantic version unavailable error_type=%s", type(exc).__name__)
+            return None
+
     def get_table_records(
         self,
         session: Session,
@@ -192,25 +253,17 @@ class SemanticModelService:
             ")"
             for table in tables
         )
+        projection = self._projection(session, self._table_views_table, "t", [
+            "VIEW_ID", "DATABASE_NAME", "SCHEMA_NAME", "TABLE_NAME", "FQN", "VERSION", "STATUS", "ROW_COUNT",
+            "COLUMN_COUNT", "COLUMN_SET_HASH", "LAST_ALTERED_TS", "SEMANTIC_VIEW", "GENERATED_AT",
+        ])
         try:
             rows = session.sql(f"""
                 WITH requested(DATABASE_NAME, SCHEMA_NAME, TABLE_NAME) AS (
                     SELECT * FROM VALUES {values_sql}
                 )
                 SELECT
-                    t.VIEW_ID,
-                    t.DATABASE_NAME,
-                    t.SCHEMA_NAME,
-                    t.TABLE_NAME,
-                    t.FQN,
-                    t.VERSION,
-                    t.STATUS,
-                    t.ROW_COUNT,
-                    t.COLUMN_COUNT,
-                    t.COLUMN_SET_HASH,
-                    t.LAST_ALTERED_TS,
-                    t.SEMANTIC_VIEW,
-                    t.GENERATED_AT,
+                    {projection},
                     t.GENERATED_AT AS UPDATED_AT
                 FROM {self._table_views_table} AS t
                 INNER JOIN requested AS r
@@ -292,19 +345,18 @@ class SemanticModelService:
             ")"
             for table in tables
         )
+        projection = self._projection(session, self._native_views_table, "n", [
+            "NATIVE_VIEW_ID", "DATABASE_NAME", "SCHEMA_NAME", "TABLE_NAME", "SOURCE_FQN", "TABLE_VIEW_ID",
+            "VIEW_NAME", "TARGET_DB", "TARGET_SCHEMA", "TARGET_FQN", "DDL_TEXT", "CA_YAML_MODEL", "FACTS_COUNT",
+            "DIMENSIONS_COUNT", "JOINS_COUNT", "HAS_LOW_CONFIDENCE_JOINS", "HAS_FLAGGED_EXCLUDED", "PK_CONFIRMED",
+            "PHASE2_ENABLED", "STATUS", "CREATED_AT", "GENERATED_BY", "ERROR_MESSAGE",
+        ])
         try:
             rows = session.sql(f"""
                 WITH requested(DATABASE_NAME, SCHEMA_NAME, TABLE_NAME) AS (
                     SELECT * FROM VALUES {values_sql}
                 )
-                SELECT
-                    n.NATIVE_VIEW_ID, n.DATABASE_NAME, n.SCHEMA_NAME, n.TABLE_NAME,
-                    n.SOURCE_FQN, n.TABLE_VIEW_ID, n.VIEW_NAME, n.TARGET_DB,
-                    n.TARGET_SCHEMA, n.TARGET_FQN, n.DDL_TEXT, n.CA_YAML_MODEL,
-                    n.FACTS_COUNT, n.DIMENSIONS_COUNT, n.JOINS_COUNT,
-                    n.HAS_LOW_CONFIDENCE_JOINS, n.HAS_FLAGGED_EXCLUDED,
-                    n.PK_CONFIRMED, n.PHASE2_ENABLED, n.STATUS, n.CREATED_AT,
-                    n.GENERATED_BY, n.ERROR_MESSAGE
+                SELECT {projection}
                 FROM {self._native_views_table} n
                 INNER JOIN requested r
                     ON UPPER(n.DATABASE_NAME) = r.DATABASE_NAME
@@ -444,14 +496,16 @@ class SemanticModelService:
             ")"
             for table in tables
         )
+        projection = self._projection(session, self._column_views_table, "c", [
+            "DATABASE_NAME", "SCHEMA_NAME", "TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "ATTRIBUTE_VIEW",
+            "VIEW_ID", "TABLE_VIEW_ID", "COLUMN_DESCRIPTION", "GENERATED_AT",
+        ])
         try:
             rows = session.sql(f"""
                 WITH requested(DATABASE_NAME, SCHEMA_NAME, TABLE_NAME) AS (
                     SELECT * FROM VALUES {values_sql}
                 )
-                SELECT c.DATABASE_NAME, c.SCHEMA_NAME, c.TABLE_NAME, c.COLUMN_NAME,
-                       c.DATA_TYPE, c.ATTRIBUTE_VIEW, c.VIEW_ID, c.TABLE_VIEW_ID,
-                       c.COLUMN_DESCRIPTION, c.GENERATED_AT, c.GENERATED_AT AS UPDATED_AT
+                SELECT {projection}, c.GENERATED_AT AS UPDATED_AT
                 FROM {self._column_views_table} c
                 INNER JOIN requested r
                     ON UPPER(c.DATABASE_NAME) = r.DATABASE_NAME

@@ -1,37 +1,34 @@
 "use client";
 import {
-  AiaAvatar,
   AiaBox,
   AiaButton,
+  AiaIconButton,
   AiaTableBody,
   AiaTableCellPrimitive,
   AiaTableContainer,
   AiaTableHead,
   AiaTablePrimitive,
   AiaTableRowPrimitive,
+  AiaTooltip,
 } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 import CircularProgress from '@mui/material/CircularProgress';
 
 import {
-  AutoAwesomeRoundedIcon,
   EastRoundedIcon,
-  GridViewRoundedIcon,
   TerminalRoundedIcon,
   GridOnRoundedIcon,
 } from '@/utils/icons';
 
+import AdminResourceActions from '@/features/administration/resources/AdminResourceActions';
 import type { AllMappingListItem } from "./all-mappings-data";
 import MappingStatusBadge from "./mapping-status-badge";
 import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
 import {
-  MAPPINGS_BORDER_RADIUS,
   mappingsBodyCellSx,
   mappingsBodyEmphasisSx,
   mappingsHeaderCellSx,
   mappingsMutedTextSx,
-  mappingsPrimaryColor,
-  mappingsPrimaryTextColor,
 } from "./mappings-ui-styles";
 
 const TABLE_COLUMNS = [
@@ -47,7 +44,7 @@ const mappingsTableContainerSx = {
   maxHeight: "calc(100vh - 320px)",
   overflow: "auto",
   "& table": {
-    minWidth: 1100,
+    minWidth: 960,
   },
   "& .MuiTableCell-root": {
     borderBottom: "1px solid #edf2f7",
@@ -55,11 +52,14 @@ const mappingsTableContainerSx = {
     px: 1.5,
     verticalAlign: "top",
     ...mappingsBodyCellSx,
+    // Long names without spaces wrap inside their own column instead of running into the next one.
+    overflowWrap: "anywhere",
   },
   "& .MuiTableHead-root .MuiTableCell-root": {
     borderBottom: "1px solid #e5e7eb",
     py: 1.25,
     ...mappingsHeaderCellSx,
+    whiteSpace: "nowrap",
     backgroundColor: "#fafafa",
     position: "sticky",
     top: 0,
@@ -123,24 +123,18 @@ export default function AllMappingsTable({ rows, onOpen, onUploadSql, onUploadEx
             </AiaTableRowPrimitive>
           ) : (
             rows.map((item, rowIndex) => (
-            <AiaTableRowPrimitive key={item.id} hover>
-              <AiaTableCellPrimitive sx={{ width: 40, ...mappingsMutedTextSx }}>
+            <AiaTableRowPrimitive
+              key={item.id}
+              hover
+              // The whole row opens the mapping.
+              onClick={() => onOpen(item)}
+              sx={{ cursor: "pointer" }}
+            >
+              <AiaTableCellPrimitive sx={{ width: 40, whiteSpace: "nowrap", overflowWrap: "normal", ...mappingsMutedTextSx }}>
                 {item.index}
               </AiaTableCellPrimitive>
 
-              <AiaTableCellPrimitive sx={{ minWidth: 260 }}>
-                <AiaBox className="flex items-start gap-2">
-                  <AiaBox
-                    className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center"
-                    sx={{
-                      backgroundColor: "#F3F4F6",
-                      color: "#6B7280",
-                      borderRadius: MAPPINGS_BORDER_RADIUS,
-                    }}
-                  >
-                    <GridViewRoundedIcon sx={{ fontSize: 14 }} />
-                  </AiaBox>
-
+              <AiaTableCellPrimitive sx={{ minWidth: 200 }}>
                   <AiaBox className="min-w-0">
                     <AiaText sx={{ ...mappingsBodyEmphasisSx, textTransform: "uppercase" }}>
                       {item.name}
@@ -155,44 +149,30 @@ export default function AllMappingsTable({ rows, onOpen, onUploadSql, onUploadEx
                       </AiaText>
                     </AiaBox>
                   </AiaBox>
-                </AiaBox>
               </AiaTableCellPrimitive>
 
-              <AiaTableCellPrimitive sx={{ minWidth: 300, maxWidth: 400 }}>
-                <AiaBox className="flex items-start gap-1.5">
-                  <AutoAwesomeRoundedIcon
-                    sx={{ fontSize: 12, color: "#6366F1", mt: "1px", flexShrink: 0 }}
-                  />
-                  <AiaText sx={mappingsBodyCellSx}>{item.aiSummary}</AiaText>
-                </AiaBox>
+              <AiaTableCellPrimitive sx={{ minWidth: 200, maxWidth: 400 }}>
+                <AiaText sx={mappingsBodyCellSx}>{item.aiSummary}</AiaText>
               </AiaTableCellPrimitive>
 
-              <AiaTableCellPrimitive sx={{ minWidth: 160 }}>
-                <AiaBox className="flex items-center gap-2">
-                  <AiaAvatar
-                    sx={{
-                      width: 28,
-                      height: 28,
-                      bgcolor: mappingsPrimaryColor,
-                      color: mappingsPrimaryTextColor,
-                      fontSize: 11,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {item.createdBy.initials}
-                  </AiaAvatar>
-                  <AiaText sx={mappingsBodyCellSx}>{item.createdBy.name}</AiaText>
-                </AiaBox>
+              <AiaTableCellPrimitive sx={{ minWidth: 110 }}>
+                <AiaText sx={mappingsBodyCellSx}>{item.createdBy.name}</AiaText>
               </AiaTableCellPrimitive>
 
-              <AiaTableCellPrimitive sx={{ minWidth: 130, whiteSpace: "nowrap" }}>
+              <AiaTableCellPrimitive sx={{ minWidth: 130, whiteSpace: "nowrap", overflowWrap: "normal" }}>
                 <AiaText sx={mappingsBodyEmphasisSx}>{item.createdAt}</AiaText>
                 <AiaText className="mt-0.5" sx={mappingsMutedTextSx}>
                   {item.relativeTime}
                 </AiaText>
               </AiaTableCellPrimitive>
 
-              <AiaTableCellPrimitive align="right" sx={{ minWidth: 250 }}>
+              <AiaTableCellPrimitive
+                align="right"
+                sx={{ whiteSpace: "nowrap", overflowWrap: "normal" }}
+                // Buttons here do their own thing; they must not also open the row.
+                onClick={(event) => event.stopPropagation()}
+              >
+                <AdminResourceActions kind="mapping" id={item.id} name={item.name}/>
                 <AiaButton
                   variant="text"
                   size="small"
@@ -211,18 +191,18 @@ export default function AllMappingsTable({ rows, onOpen, onUploadSql, onUploadEx
                 >
                   Excel
                 </AiaButton>
-                <AiaButton
-                  variant="outlined"
-                  size="small"
-                  color="primary"
-                  data-tour={rowIndex === 0 ? TOUR_TARGETS.mappingsOpenButton : undefined}
-                  customColor="var(--aia-button-color)"
-                  customBorderColor="var(--aia-button-color)"
-                  endIcon={<EastRoundedIcon />}
-                  onClick={() => onOpen(item)}
-                >
-                  Open
-                </AiaButton>
+                {/* Same blue Open arrow as the Projects table. */}
+                <AiaTooltip title="Open">
+                  <AiaIconButton
+                    size="small"
+                    aria-label={`Open ${item.name}`}
+                    data-tour={rowIndex === 0 ? TOUR_TARGETS.mappingsOpenButton : undefined}
+                    onClick={() => onOpen(item)}
+                    sx={{ color: "#2563EB" }}
+                  >
+                    <EastRoundedIcon fontSize="small" />
+                  </AiaIconButton>
+                </AiaTooltip>
               </AiaTableCellPrimitive>
             </AiaTableRowPrimitive>
             ))

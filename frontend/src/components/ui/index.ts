@@ -31,6 +31,7 @@ export {
   AiaDialogContent,
   AiaDialogActions,
 } from './aia-dialog';
+export { AiaAssistantDockContext, useAiaAssistantDock, type AiaAssistantDockState } from './aia-assistant-dock';
 
 export { AiaTooltip } from './aia-tooltip';
 export type { AiaTooltipProps } from './aia-tooltip';

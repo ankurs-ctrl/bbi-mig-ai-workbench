@@ -151,7 +151,7 @@ def test_real_fixture_apply_target_hydration_currency_and_save_lifecycle(upload)
     lifecycle = json.loads(next(line.split(':', 1)[1] for line in result.stdout.splitlines()
                                 if line.startswith('HYDRATION_RESULT:')))
     assert lifecycle == dict(mapped=35, hydrated=45, ctes=4, applySaves=1,
-                             editSaves=1, hydrationCompiles=0, editCompiles=1)
+                             editSaves=1, hydrationCompiles=0, editCompiles=0)
 
 
 def compile_frontend_rows(result):

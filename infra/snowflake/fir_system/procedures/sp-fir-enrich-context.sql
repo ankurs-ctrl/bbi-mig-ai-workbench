@@ -281,12 +281,13 @@ def _readable_evidence(
     return list(dict.fromkeys(evidence_ids))
 
 
-def _semantic_evidence(session, table_fqns, cache=None):
+def _semantic_evidence(session, table_fqns, cache=None, project_id=None):
     cache = {} if cache is None else cache
     evidence = []
     for table_fqn in sorted(set(value for value in table_fqns if value)):
-        if table_fqn in cache:
-            evidence.append(cache[table_fqn])
+        cache_key = (str(project_id or ''), table_fqn)
+        if cache_key in cache:
+            evidence.append(cache[cache_key])
             continue
         table_rows = _rows(session, f"""
             SELECT * FROM {SEM_TABLE_SOURCE}
@@ -301,18 +302,20 @@ def _semantic_evidence(session, table_fqns, cache=None):
             WHERE UPPER(COALESCE(SOURCE_FQN, CONCAT_WS('.', DATABASE_NAME, SCHEMA_NAME, TABLE_NAME))) = ?
         """, [table_fqn])
         curated_rows = _rows(session, f"""
-            SELECT VERSION_ID, VERSION_NUMBER, VERSION_LABEL, BUSINESS_GLOSSARY,
+            SELECT DISTINCT VERSION_ID, VERSION_NUMBER, VERSION_LABEL, BUSINESS_GLOSSARY,
                    RELATIONSHIP_RULES, TRANSFORMATION_PATTERNS, COLUMN_SEMANTICS,
                    DERIVED_SOURCE_PATTERNS, QA_PAIRS, CONFIDENCE, VALIDATION_STATUS,
-                   LEARNING_SOURCES
-            FROM {NS}.TBL_SEMANTIC_VIEW_VERSIONS
+                   LEARNING_SOURCES, UPDATED_AT
+            FROM {NS}.TBL_SEMANTIC_VIEW_VERSIONS curated,
+                 LATERAL FLATTEN(INPUT => curated.PROJECT_IDS) member
             WHERE UPPER(SEMANTIC_VIEW_FQN) = ?
               AND STATUS = 'active'
-              AND VALIDATION_STATUS = 'validated'
+              AND VALIDATION_STATUS = 'validated' AND IS_ARRAY(PROJECT_IDS)
+              AND member.VALUE::VARCHAR = NULLIF(?,'')
             ORDER BY VERSION_NUMBER DESC, UPDATED_AT DESC
             LIMIT 1
-        """, [table_fqn])
-        cache[table_fqn] = {
+        """, [table_fqn, str(project_id or '')])
+        cache[cache_key] = {
             "table_fqn": table_fqn,
             "table_semantic": table_rows[0] if table_rows else None,
             "column_semantics": column_rows,
@@ -320,7 +323,7 @@ def _semantic_evidence(session, table_fqns, cache=None):
             "curated_semantic": curated_rows[0] if curated_rows else None,
             "semantic_ready": bool(table_rows),
         }
-        evidence.append(cache[table_fqn])
+        evidence.append(cache[cache_key])
     return evidence
 
 
@@ -342,7 +345,11 @@ def enrich_context(session, batch_size=100):
         FROM {NS}.TBL_AGENT_FIR_360 f
         LEFT JOIN {NS}.TBL_FIR_CONTEXT_EVIDENCE e
           ON e.EVIDENCE_CONTEXT_ID = f.EVIDENCE_CONTEXT_ID
-        WHERE (
+        LEFT JOIN (SELECT DISTINCT FIR_RECORD_ID FROM {NS}.TBL_FIR_AGENT_RECOMMENDATIONS
+                   WHERE STATUS='active' AND COALESCE(ARRAY_SIZE(EVIDENCE_IDS),0)=0
+                     AND UPDATED_AT < DATEADD('hour', -{_RETRY_AFTER_HOURS}, CURRENT_TIMESTAMP())) missing
+          ON missing.FIR_RECORD_ID=f.FIR_RECORD_ID
+        WHERE COALESCE(f.SOURCE_EVENT_TYPE,'') <> 'semantic.precomputed' AND ((
                 f.EVIDENCE_CONTEXT_ID IS NULL
                 AND f.PROCESSING_STAGE IN ('pending', 'completed')
               )
@@ -358,19 +365,12 @@ def enrich_context(session, batch_size=100):
                 AND COALESCE(e.UPDATED_AT, f.UPDATED_AT)
                     < DATEADD('hour', -{_RETRY_AFTER_HOURS}, CURRENT_TIMESTAMP())
               )
-           OR EXISTS (
-                SELECT 1
-                FROM {NS}.TBL_FIR_AGENT_RECOMMENDATIONS r
-                WHERE r.FIR_RECORD_ID = f.FIR_RECORD_ID
-                  AND r.STATUS = 'active'
-                  AND COALESCE(ARRAY_SIZE(r.EVIDENCE_IDS), 0) = 0
-                  AND r.UPDATED_AT < DATEADD('hour', -{_RETRY_AFTER_HOURS}, CURRENT_TIMESTAMP())
-              )
+           OR missing.FIR_RECORD_ID IS NOT NULL
            OR (
                 e.EVIDENCE_CONTEXT_ID IS NOT NULL
                 AND COALESCE(e.EVIDENCE_PAYLOAD:inference_ready::BOOLEAN, FALSE) = FALSE
                 AND e.UPDATED_AT < DATEADD('hour', -{_RETRY_AFTER_HOURS}, CURRENT_TIMESTAMP())
-              )
+              ))
         -- Never-enriched records first, then newest, so fresh activity is
         -- reflected in the next recommendations instead of queueing behind
         -- an old backlog.
@@ -378,15 +378,7 @@ def enrich_context(session, batch_size=100):
         LIMIT ?
     """, [batch_size])
     # Record-independent context is loaded once per run, not once per record.
-    prior_candidates = _rows(session, f"""
-        SELECT INFERENCE_ID, INFERENCE_GOAL_ID, SUBJECT_KEY, STRUCTURED_ANSWER,
-               CONFIDENCE, CONFIDENCE_BAND, VALIDATION_STATUS, EVIDENCE_IDS,
-               CONTEXT_KEY, PROJECT_ID, STTM_ID
-        FROM {NS}.TBL_WORKBENCH_INFERENCES
-        WHERE STATUS = 'active'
-          AND COALESCE(CONFIDENCE, 0) >= 0.55
-        ORDER BY UPDATED_AT DESC LIMIT 500
-    """)
+    prior_candidates = {}
     goals = _rows(session, f"""
         SELECT INFERENCE_GOAL_ID, NAME, SUBJECT_TYPE, TRIGGER_MILESTONES,
                GOAL_OWNER, CATEGORY, RESPONSE_STORAGE, OUTPUT_TARGETS,
@@ -410,11 +402,13 @@ def enrich_context(session, batch_size=100):
             snapshots = _rows(session, f"""
                 SELECT SNAPSHOT_ID, SNAPSHOT_PAYLOAD, CONTEXT_HASH, SEMANTIC_BUNDLE_ID
                 FROM {NS}.TBL_WORKSPACE_SNAPSHOTS
-                WHERE (? <> '' AND SNAPSHOT_ID = ?)
-                   OR (? <> '' AND CONTEXT_KEY = ?)
+                WHERE TO_VARCHAR(PROJECT_ID)=?
+                  AND ((? <> '' AND SNAPSHOT_ID = ?)
+                    OR (? = '' AND ? <> '' AND CONTEXT_KEY = ?))
                 ORDER BY CREATED_AT DESC
                 LIMIT 1
-            """, [snapshot_id, snapshot_id, context_key, context_key])
+            """, [str(record.get('PROJECT_ID') or ''), snapshot_id, snapshot_id,
+                  snapshot_id, context_key, context_key])
             snapshot_row = snapshots[0] if snapshots else {}
             snapshot = _json(snapshot_row.get("SNAPSHOT_PAYLOAD"), {})
             if snapshot_row.get("SNAPSHOT_ID"):
@@ -427,21 +421,22 @@ def enrich_context(session, batch_size=100):
             asset_references = _rows(session, f"""
                 SELECT * FROM {NS}.TBL_FIR_ASSET_TABLE_REFERENCES
                 WHERE ? <> '' AND SQL_ASSET_ID = ?
-                  AND COALESCE(ATTRIBUTES:verification_generation::STRING,'') = COALESCE(NULLIF(?,''),(
-                    SELECT PROCESSING_ID FROM {NS}.TBL_SQL_UPLOAD_REQUESTS
-                    WHERE RESULT_PAYLOAD:asset_id::STRING = ?
-                      AND REQUEST_PAYLOAD:reuse_request_id IS NULL
-                    ORDER BY CREATED_AT DESC LIMIT 1
-                  ),'')
-            """, [asset_id, asset_id, str(payload.get('processing_generation') or ''), asset_id])
+                  AND TO_VARCHAR(PROJECT_ID)=?
+                  AND ATTRIBUTES:verification_generation::STRING = NULLIF(?,'')
+                  AND EXISTS (SELECT 1 FROM {NS}.TBL_SQL_UPLOAD_REQUESTS upload
+                    WHERE upload.REQUEST_ID=? AND upload.PROCESSING_ID=?
+                      AND upload.PROJECT_ID=? AND upload.RESULT_PAYLOAD:asset_id::VARCHAR=?)
+            """, [asset_id, asset_id, str(record.get('PROJECT_ID') or ''),
+                  str(payload.get('processing_generation') or ''), str(payload.get('upload_request_id') or ''),
+                  str(payload.get('processing_generation') or ''), str(record.get('PROJECT_ID') or ''), asset_id])
             asset_rows = _rows(session, f"""
                 SELECT SQL_ASSET_ID, PROJECT_ID, TITLE, SQL_KIND, DIALECT,
                        DESCRIPTION, TAGS, ATTRIBUTES,
                        LEFT(SQL_TEXT, 50000) AS DOCUMENT_TEXT
                 FROM {NS}.TBL_WORKBENCH_CLIENT_SQL_ASSETS
-                WHERE ? <> '' AND SQL_ASSET_ID = ? AND STATUS = 'active'
+                WHERE ? <> '' AND SQL_ASSET_ID = ? AND STATUS = 'active' AND TO_VARCHAR(PROJECT_ID)=?
                 LIMIT 1
-            """, [asset_id, asset_id])
+            """, [asset_id, asset_id, str(record.get('PROJECT_ID') or '')])
             document_asset = asset_rows[0] if asset_rows else None
             document_sources = [
                 str(item.get("RESOLVED_FQN") or "").upper()
@@ -461,7 +456,7 @@ def enrich_context(session, batch_size=100):
             if not target_table and document_targets:
                 target_table = document_targets[0]
             all_tables = list(dict.fromkeys(value for value in [*source_tables, target_table] if value))
-            semantic = _semantic_evidence(session, all_tables, semantic_cache)
+            semantic = _semantic_evidence(session, all_tables, semantic_cache, record.get('PROJECT_ID'))
             derived = []
             for derived_id in derived_ids:
                 derived.extend(_rows(session, f"""
@@ -484,7 +479,17 @@ def enrich_context(session, batch_size=100):
             sttm_id = str(record.get("STTM_ID") or "")
             subject_prefixes = [value.upper() for value in all_tables if value]
             prior_inferences = []
-            for candidate in prior_candidates:
+            if project_id not in prior_candidates:
+                prior_candidates[project_id] = _rows(session, f"""
+                    SELECT INFERENCE_ID, INFERENCE_GOAL_ID, SUBJECT_KEY, STRUCTURED_ANSWER,
+                           CONFIDENCE, CONFIDENCE_BAND, VALIDATION_STATUS, EVIDENCE_IDS,
+                           CONTEXT_KEY, PROJECT_ID, STTM_ID
+                    FROM {NS}.TBL_WORKBENCH_INFERENCES
+                    WHERE STATUS='active' AND COALESCE(CONFIDENCE,0)>=0.55
+                      AND TO_VARCHAR(PROJECT_ID)=? AND ? <> ''
+                    ORDER BY UPDATED_AT DESC LIMIT 500
+                """, [project_id, project_id])
+            for candidate in prior_candidates[project_id]:
                 subject_key = str(candidate.get("SUBJECT_KEY") or "").upper()
                 is_relevant = (
                     candidate.get("CONTEXT_KEY") == context_key
@@ -497,7 +502,7 @@ def enrich_context(session, batch_size=100):
                         for prefix in subject_prefixes
                     )
                 )
-                if is_relevant:
+                if is_relevant and project_id and str(candidate.get('PROJECT_ID') or '') == project_id:
                     prior_inferences.append(candidate)
                 if len(prior_inferences) >= 100:
                     break

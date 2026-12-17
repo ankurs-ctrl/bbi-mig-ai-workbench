@@ -5,6 +5,7 @@ import {
   buildApiEnvelope,
   deleteApiData,
   getApiData,
+  patchEnvelopeData,
   postEnvelopeData,
   putEnvelopeData,
 } from "@/api/axiosInstance";
@@ -29,6 +30,8 @@ export type ProjectRecord = {
   total_mappings: number;
   mapped_count: number;
   coverage_percent: number;
+  firm_value_count?: number;
+  sql_upload_count?: number;
   metadata?: JsonRecord | null;
   linked_project_ids?: string[];
 };
@@ -64,7 +67,19 @@ export type STTMDetail = {
   agent_artifacts: JsonRecord[];
 };
 
+export type SqlImportRecoverySelection = {
+  current_snapshot_id: string;
+  import_snapshot_id: string;
+};
+
+export type SqlImportRecoveryPreview = SqlImportRecoverySelection & { aliases: string[] };
+
+export function previewSqlImportRecovery(sttmId: string) {
+  return getApiData<SqlImportRecoveryPreview | null>(API_ROUTES.sttms.sqlImportRecovery(sttmId), { skipGlobalError: true });
+}
+
 export type STTMAutosavePayload = {
+  sql_import_recovery?: SqlImportRecoverySelection;
   workspace_snapshot: JsonRecord;
   action?: string;
   session_id?: string | null;
@@ -84,6 +99,8 @@ export type STTMAutosaveResult = {
   has_unpublished_draft: boolean;
   semantic_bundle_id?: string | null;
   semantic_bundle_hash?: string | null;
+  /** False when the save matched the latest snapshot (not an edit). */
+  content_changed?: boolean;
   post_save_job_id?: string | null;
   post_save_job_status?: string | null;
   [key: string]: unknown;
@@ -147,6 +164,18 @@ export type ProjectBootstrapResponse = {
   template: ProjectTemplateRecord;
   bootstrap_status: string;
   unavailable_target_tables: string[];
+};
+
+export type ProjectCustomRuleRecord = {
+  rule_id: string;
+  project_id: string;
+  rule_name: string;
+  description?: string | null;
+  expression: string;
+  version: number;
+  is_latest?: boolean;
+  status?: string;
+  reused?: boolean;
 };
 
 export type ProjectAttributeRecord = {
@@ -271,6 +300,38 @@ export function invalidateProjectSummaries() {
   }
 }
 
+export function removeResourceFromListings(kind: 'project' | 'mapping', id: string) {
+  summaryMutationRevision += 1;
+  summaryInFlight = null; projectsInFlight = null;
+  const cached = getCachedProjectsSummary();
+  if (cached) {
+    const removed = cached.sttms.filter(row => kind === 'project' ? row.project_id === id : row.sttm_id === id);
+    summaryCache = {expiresAt: Date.now() + PROJECT_METADATA_CACHE_TTL_MS, data: {
+      projects: cached.projects.filter(row => kind !== 'project' || row.project_id !== id).map(row => {
+        const children = removed.filter(mapping => mapping.project_id === row.project_id);
+        if (!children.length) return row;
+        const total = Math.max(0, row.total_mappings - children.reduce((sum, item) => sum + item.mapping_count, 0));
+        const mapped = Math.max(0, row.mapped_count - children.reduce((sum, item) => sum + item.mapped_count, 0));
+        return {...row, sttm_count: Math.max(0, row.sttm_count - children.length), total_mappings: total, mapped_count: mapped,
+          coverage_percent: total ? Math.round(mapped / total * 10000) / 100 : 0,
+          complete_count: Math.max(0, row.complete_count - children.filter(item => item.status === 'COMPLETE').length),
+          partial_count: Math.max(0, row.partial_count - children.filter(item => item.status === 'PARTIAL').length),
+          draft_count: Math.max(0, row.draft_count - children.filter(item => item.status === 'DRAFT').length)};
+      }),
+      sttms: cached.sttms.filter(row => !removed.includes(row)),
+    }};
+    writeSessionCache(PROJECT_SUMMARY_SESSION_CACHE_KEY, summaryCache);
+    removed.forEach(row => invalidateMappingDetail(row.sttm_id));
+    projectsCache = {expiresAt: summaryCache.expiresAt, data: summaryCache.data.projects};
+    writeSessionCache(PROJECTS_SESSION_CACHE_KEY, projectsCache);
+  }
+  if (projectsCache && kind === 'project') {
+    projectsCache = {...projectsCache, data: projectsCache.data.filter(row => row.project_id !== id)};
+    writeSessionCache(PROJECTS_SESSION_CACHE_KEY, projectsCache);
+  }
+  notifyProjectMetadata();
+}
+
 function invalidateMappingDetail(sttmId: string) {
   sttmDetailRevisions.set(sttmId,(sttmDetailRevisions.get(sttmId) ?? 0)+1);
   const pointer=sttmLatestPointers.get(sttmId);
@@ -342,6 +403,12 @@ function colorForRecord(record: ProjectRecord) {
   return PROJECT_COLOR_OPTIONS[index];
 }
 
+/** The description, or "" when there is none (older projects saved a placeholder sentence). */
+export function projectDescriptionText(value?: string | null) {
+  const text = (value ?? "").trim();
+  return text && !/^No description yet\.?$/i.test(text) ? text : "";
+}
+
 export function projectRecordToItem(record: ProjectRecord): ProjectItem {
   const color = colorForRecord(record);
   const createdBy = personFor(record.created_by, record.created_at);
@@ -350,16 +417,20 @@ export function projectRecordToItem(record: ProjectRecord): ProjectItem {
   return {
     id: record.project_id,
     name: record.project_name,
-    description: record.description || "No description yet.",
+    description: projectDescriptionText(record.description),
     themeColor: color.color,
     themeBg: color.bg,
     themeBorder: color.color,
     coveragePercent: Math.round(record.coverage_percent || 0),
     coverageBarColor: color.color,
-    totalMappings: record.total_mappings || record.sttm_count || 0,
+    // The number of mappings (STTMs), as the dashboard and All Mappings count them.
+    // ``total_mappings`` counts target-column rows and only feeds coverage.
+    totalMappings: record.sttm_count || 0,
     completeCount: record.complete_count || 0,
     partialCount: record.partial_count || 0,
     draftCount: record.draft_count || 0,
+    firmValueCount: record.firm_value_count || 0,
+    sqlUploadCount: record.sql_upload_count || 0,
     createdBy,
     lastModifiedBy: modifiedBy,
     domain: typeof record.metadata?.domain === "string" ? record.metadata.domain : undefined,
@@ -505,39 +576,228 @@ export async function createProjectFromTemplate(params: {
   return result;
 }
 
-export async function listProjectSttms(projectId: string): Promise<STTMRecord[]> {
+/** One project's mappings (STTMs) with their row counts — the per-project mappings API. */
+export type MappingStatusTotals = { total: number; complete: number; partial: number; draft: number };
+export type STTMListItem = STTMRecord & { serial: number; project_name?: string | null };
+export type MappingsPage = {
+  items: STTMListItem[];
+  total: number;
+  totals: MappingStatusTotals;
+  projects: { project_id: string; project_name: string }[];
+};
+export type MappingsPageParams = {
+  q?: string;
+  status?: string;
+  sort?: string;
+  offset?: number;
+  limit?: number;
+  /** With projectId "all": only this project's mappings. */
+  project?: string;
+};
+
+/**
+ * One page of mappings, searched, filtered and sorted by the server.
+ * Use projectId "all" for every project (the Mappings screen).
+ */
+export async function getMappingsPage(
+  projectId: string,
+  params: MappingsPageParams,
+  signal?: AbortSignal,
+): Promise<MappingsPage> {
+  const query: Record<string, string | number> = { limit: params.limit ?? 10 };
+  if (params.q) query.q = params.q;
+  if (params.status && params.status !== "all") query.status = params.status;
+  if (params.sort && params.sort !== "latest-first") query.sort = params.sort;
+  if (params.offset) query.offset = params.offset;
+  if (params.project && params.project !== "all") query.project = params.project;
+  const result = await getApiData<Partial<MappingsPage>>(API_ROUTES.projects.sttms(projectId), {
+    params: query,
+    signal,
+    skipGlobalError: true,
+    timeout: 45000,
+    headers: { "Cache-Control": "no-cache" },
+  });
+  const items = result.items ?? [];
+  return {
+    items,
+    total: result.total ?? items.length,
+    totals: result.totals ?? { total: items.length, complete: 0, partial: 0, draft: 0 },
+    projects: result.projects ?? [],
+  };
+}
+
+export async function listProjectSttms(projectId: string, signal?: AbortSignal): Promise<STTMRecord[]> {
   return getApiData<STTMRecord[]>(API_ROUTES.projects.sttms(projectId), {
     skipGlobalError: true,
-    timeout: 15000,
+    timeout: 45000,
+    signal,
+    headers: { "Cache-Control": "no-cache" },
   });
+}
+
+// Projects seen on the Projects screen, so the project screen can show its header
+// (name, description, counts) without another request.
+const OPENED_PROJECT_STORAGE_PREFIX = "aia-opened-project:";
+const knownProjectRecords = new Map<string, ProjectRecord>();
+
+export function rememberProjectRecords(records: ProjectRecord[]) {
+  for (const record of records) knownProjectRecords.set(String(record.project_id), record);
+}
+
+/** Called when a project is opened; kept for this browser tab so a reload still has the header. */
+export function rememberOpenedProject(projectId: string) {
+  const record = knownProjectRecords.get(String(projectId));
+  if (!record || typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(scopedStorageKey(OPENED_PROJECT_STORAGE_PREFIX + projectId), JSON.stringify(record));
+  } catch {
+    // The in-memory copy is still used.
+  }
+}
+
+/** The project's details from the Projects screen, if it has been seen in this tab. */
+export function getRememberedProject(projectId: string): ProjectRecord | null {
+  const known = knownProjectRecords.get(String(projectId));
+  if (known) return known;
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.sessionStorage.getItem(scopedStorageKey(OPENED_PROJECT_STORAGE_PREFIX + projectId));
+      if (raw) return JSON.parse(raw) as ProjectRecord;
+    } catch {
+      // Fall through to the cached summary.
+    }
+  }
+  return getCachedProjectsSummary()?.projects.find((item) => String(item.project_id) === String(projectId)) ?? null;
 }
 
 const projectAttributeRequests = new Map<string, Promise<ProjectAttributeRecord[]>>();
 let projectAttributeRevision = 0;
+const projectAttributeCache = new Map<string, {records: ProjectAttributeRecord[]; expiresAt: number}>();
+const PROJECT_ATTRIBUTE_CACHE_MS = 60_000;
+
+export function readCachedProjectAttributes(projectId: string): ProjectAttributeRecord[] | undefined {
+  const scope = getAuthenticatedReadScope();
+  if (typeof window === "undefined" || scope === null) return undefined;
+  const key = JSON.stringify([scope, projectId]);
+  const cached = projectAttributeCache.get(key);
+  if (!cached) return undefined;
+  if (cached.expiresAt <= Date.now()) {
+    projectAttributeCache.delete(key);
+    return undefined;
+  }
+  return cached.records.map(record => ({...record}));
+}
 
 export function invalidateProjectAttributeRequests() {
   projectAttributeRevision += 1;
   projectAttributeRequests.clear();
+  projectAttributeCache.clear();
 }
 
-export async function listProjectAttributes(projectId: string, signal?: AbortSignal): Promise<ProjectAttributeRecord[]> {
+export async function listProjectCustomRules(projectId: string): Promise<ProjectCustomRuleRecord[]> {
+  const payload = await getApiData<unknown>(API_ROUTES.projects.customRules(projectId), {
+    skipGlobalError: true,
+    timeout: 30000,
+  });
+  const rows = Array.isArray(payload) ? payload : [];
+  return rows
+    .map((row): ProjectCustomRuleRecord | null => {
+      if (!row || typeof row !== "object") return null;
+      const record = row as Record<string, unknown>;
+      const ruleId = String(record.rule_id ?? "").trim();
+      const ruleName = String(record.rule_name ?? "").trim();
+      const expression = String(record.expression ?? "").trim();
+      if (!ruleId || !ruleName || !expression) return null;
+      const version = Number(record.version ?? 1);
+      return {
+        rule_id: ruleId,
+        project_id: String(record.project_id ?? projectId),
+        rule_name: ruleName,
+        description: String(record.description ?? "").trim() || null,
+        expression,
+        version: Number.isFinite(version) ? version : 1,
+        is_latest: record.is_latest !== false,
+        status: String(record.status ?? "ACTIVE"),
+        reused: record.reused === true,
+      } satisfies ProjectCustomRuleRecord;
+    })
+    .filter((row): row is ProjectCustomRuleRecord => Boolean(row))
+    .sort((left, right) => left.rule_name.localeCompare(right.rule_name));
+}
+
+export async function saveProjectCustomRule(
+  projectId: string,
+  payload: {
+    rule_name: string;
+    description?: string | null;
+    expression: string;
+    origin_sttm_id?: string | null;
+    on_conflict?: "ask" | "overwrite";
+  },
+): Promise<ProjectCustomRuleRecord> {
+  return postEnvelopeData<ProjectCustomRuleRecord>(
+    API_ROUTES.projects.customRules(projectId),
+    buildApiEnvelope("projects.custom_rules.save", payload, { project_id: projectId }),
+    { skipGlobalError: true },
+  );
+}
+
+export async function renameProjectCustomRule(
+  projectId: string,
+  ruleId: string,
+  payload: { rule_name: string; expression: string },
+): Promise<ProjectCustomRuleRecord> {
+  return patchEnvelopeData<ProjectCustomRuleRecord>(
+    API_ROUTES.projects.customRule(projectId, ruleId),
+    buildApiEnvelope("projects.custom_rules.rename", payload, {
+      project_id: projectId,
+      rule_id: ruleId,
+    }),
+    { skipGlobalError: true },
+  );
+}
+
+export async function deleteProjectCustomRule(
+  projectId: string,
+  ruleId: string,
+): Promise<ProjectCustomRuleRecord> {
+  return deleteApiData<ProjectCustomRuleRecord>(
+    API_ROUTES.projects.customRule(projectId, ruleId),
+    { skipGlobalError: true },
+  );
+}
+
+export async function listProjectAttributes(
+  projectId: string,
+  signal?: AbortSignal,
+  options?: { bypassCache?: boolean; useCached?: boolean },
+): Promise<ProjectAttributeRecord[]> {
   const scope = getAuthenticatedReadScope();
   const revision = projectAttributeRevision;
   const key = JSON.stringify([scope, projectId]);
   if (signal?.aborted) throw new DOMException('Aborted','AbortError');
-  // Re-read completed requests: Values may change in another tab or session.
-  // Cancelable callers own their request. SSR and unknown identities never share.
+  // Only authenticated workspace consumers may opt into completed reads.
   const share = typeof window !== "undefined" && scope !== null && !signal;
+  if (share && options?.useCached && !options.bypassCache) {
+    const cached = readCachedProjectAttributes(projectId);
+    if (cached) return cached;
+  }
+  // A fresh read bypasses completed caches, but identical in-flight reads
+  // still share one caller-scoped request (several workspace hooks mount together).
   const existing = share ? projectAttributeRequests.get(key) : undefined;
   if (existing) return existing.then(records => records.map(record => ({ ...record })));
   const pending = getApiData<unknown>(API_ROUTES.projects.attributes(projectId), {
     skipGlobalError: true,
     timeout: 30000,
     signal,
+    // Local dev can replay an older copy of this GET from disk. This flag
+    // tells that copy to step aside and read the rows stored now.
+    params: options?.bypassCache || options?.useCached ? { force_refresh: 1 } : undefined,
   }).then(payload => {
     if (revision !== projectAttributeRevision) throw new Error("Project values changed during retrieval; reload them.");
     if (share && scope !== getAuthenticatedReadScope()) throw new Error("Authenticated session changed; reload project values.");
     const records = normalizeProjectAttributeRecords(payload, projectId);
+    if (share) projectAttributeCache.set(key, {records, expiresAt: Date.now() + PROJECT_ATTRIBUTE_CACHE_MS});
     return records;
   });
   if (share) projectAttributeRequests.set(key, pending);
@@ -556,7 +816,7 @@ export async function createProjectAttribute(
   const result = await postEnvelopeData<ProjectAttributeRecord>(
     API_ROUTES.projects.attributes(projectId),
     buildApiEnvelope("projects.attributes.create", payload, { project_id: projectId }),
-    { signal },
+    { signal, skipGlobalError: true },
   );
   invalidateProjectAttributeRequests();
   return result;
@@ -570,22 +830,49 @@ export async function upsertProjectAttributes(
     attribute_value: string;
   }>,
   signal?: AbortSignal,
+  onConflict?: "review" | "keep" | "replace",
 ): Promise<{
   attributes: ProjectAttributeRecord[];
   created_count: number;
   unchanged_count: number;
+  conflicting_names?: string[];
 }> {
-  const result = await postEnvelopeData<{ attributes: ProjectAttributeRecord[]; created_count: number; unchanged_count: number }>(
+  const result = await postEnvelopeData<{ attributes: ProjectAttributeRecord[]; created_count: number; unchanged_count: number; conflicting_names?: string[] }>(
     API_ROUTES.projects.batchUpsertAttributes(projectId),
     buildApiEnvelope(
       "projects.attributes.batch_upsert",
-      { attributes },
+      { attributes, on_conflict: onConflict },
       { project_id: projectId },
     ),
-    { signal },
+    { signal, skipGlobalError: true },
   );
   invalidateProjectAttributeRequests();
   return result;
+}
+
+export type ProjectAttributeUsages = {
+  attribute_id: string;
+  attribute_name: string;
+  mappings: string[];
+  custom_rules: string[];
+};
+
+/** Mappings and custom rules in the project that use this firm value by name. */
+export async function getProjectAttributeUsages(
+  projectId: string,
+  attributeId: string,
+  signal?: AbortSignal,
+): Promise<ProjectAttributeUsages> {
+  const result = await getApiData<Partial<ProjectAttributeUsages>>(
+    API_ROUTES.projects.attributeUsages(projectId, attributeId),
+    { signal, skipGlobalError: true, timeout: 30000, headers: { "Cache-Control": "no-cache" } },
+  );
+  return {
+    attribute_id: result.attribute_id ?? attributeId,
+    attribute_name: result.attribute_name ?? "",
+    mappings: result.mappings ?? [],
+    custom_rules: result.custom_rules ?? [],
+  };
 }
 
 export async function updateProjectAttribute(
@@ -604,6 +891,7 @@ export async function updateProjectAttribute(
       project_id: projectId,
       attribute_id: attributeId,
     }),
+    { skipGlobalError: true },
   );
   invalidateProjectAttributeRequests();
   return result;
@@ -613,7 +901,9 @@ export async function deleteProjectAttribute(
   projectId: string,
   attributeId: string,
 ): Promise<void> {
-  await deleteApiData(API_ROUTES.projects.attribute(projectId, attributeId));
+  await deleteApiData(API_ROUTES.projects.attribute(projectId, attributeId), {
+    skipGlobalError: true,
+  });
   invalidateProjectAttributeRequests();
 }
 
@@ -638,6 +928,54 @@ export async function importProjectAttributes(
  * Avoids the N+1 pattern of listing projects then fetching per-project STTMs.
  * The caller groups STTMs by project_id client-side.
  */
+export type ProjectsSummaryTotals = {
+  project_count: number;
+  total_mappings: number;
+  complete: number;
+  in_progress: number;
+};
+
+export type ProjectsPage = {
+  projects: ProjectRecord[];
+  /** Number of projects matching the search, across all pages. */
+  total: number;
+  /** Footer totals across all matching projects. */
+  totals: ProjectsSummaryTotals;
+};
+
+/**
+ * One page of projects from the projects summary API, searched and paged by the server
+ * (``q`` matches name or description). Each project carries its firm value and SQL upload
+ * counts. Not cached, so other screens keep the full projects summary.
+ */
+export async function getProjectsPage(
+  params: { q?: string; offset?: number; limit?: number },
+  signal?: AbortSignal,
+): Promise<ProjectsPage> {
+  const query: Record<string, string | number> = {};
+  if (params.q) query.q = params.q;
+  if (params.offset) query.offset = params.offset;
+  if (params.limit) query.limit = params.limit;
+  const result = await getApiData<{
+    projects?: ProjectRecord[];
+    total?: number | null;
+    totals?: ProjectsSummaryTotals | null;
+  }>(API_ROUTES.projects.summary, {
+    params: query,
+    signal,
+    skipGlobalError: true,
+    timeout: 30000,
+    headers: { "Cache-Control": "no-cache" },
+  });
+  const projects = result.projects ?? [];
+  rememberProjectRecords(projects);
+  return {
+    projects,
+    total: result.total ?? projects.length,
+    totals: result.totals ?? { project_count: projects.length, total_mappings: 0, complete: 0, in_progress: 0 },
+  };
+}
+
 export async function getAllProjectsSummary(refresh = false): Promise<ProjectsSummary> {
   const cachedSummary = getCachedProjectsSummary();
   if (!refresh && cachedSummary) {
@@ -652,6 +990,7 @@ export async function getAllProjectsSummary(refresh = false): Promise<ProjectsSu
   const mutationRevision = summaryMutationRevision;
   const detailVersions = new Map(sttmDetailRevisions);
   summaryInFlight = getApiData<ProjectsSummary>(API_ROUTES.projects.summary, {
+    headers: {'Cache-Control': 'no-cache'},
     skipGlobalError: true,
     timeout: 45000,
   })
@@ -676,6 +1015,7 @@ export async function getAllProjectsSummary(refresh = false): Promise<ProjectsSu
       };
       writeSessionCache(PROJECT_SUMMARY_SESSION_CACHE_KEY, summaryCache);
       writeSessionCache(PROJECTS_SESSION_CACHE_KEY, projectsCache);
+      rememberProjectRecords(summary.projects);
       notifyProjectMetadata();
       return summary;
     })
@@ -703,10 +1043,27 @@ export async function getSttm(
   sttmId: string,
   options?: { includeHistory?: boolean; forceRefresh?: boolean },
 ): Promise<STTMDetail> {
-  if (options?.includeHistory) {
-    return getApiData<STTMDetail>(`${API_ROUTES.sttms.get(sttmId)}?include_history=true`);
-  }
-  if (options?.forceRefresh) {
+  const detail = options?.includeHistory
+    ? await getApiData<STTMDetail>(`${API_ROUTES.sttms.get(sttmId)}?include_history=true`)
+    : await readSttmDetail(sttmId, Boolean(options?.forceRefresh), true);
+  rememberMappingProject(detail.project);
+  return detail;
+}
+
+/**
+ * The mapping's project, so Back from the mapping can show the project screen header at once.
+ * A record from the Projects screen is kept when there is one: it also has the firm value
+ * and SQL upload counts.
+ */
+function rememberMappingProject(project?: ProjectRecord | null) {
+  if (!project?.project_id) return;
+  const id = String(project.project_id);
+  if (!knownProjectRecords.has(id)) rememberProjectRecords([project]);
+  rememberOpenedProject(id);
+}
+
+async function readSttmDetail(sttmId: string, forceRefresh: boolean, retrySuperseded: boolean): Promise<STTMDetail> {
+  if (forceRefresh) {
     sttmDetailRevisions.set(sttmId,(sttmDetailRevisions.get(sttmId) ?? 0)+1);
     sttmLatestPointers.delete(sttmId);
     sttmDetailRequests.delete(sttmId);
@@ -715,11 +1072,11 @@ export async function getSttm(
     }
   }
   const pointer = sttmLatestPointers.get(sttmId);
-  if (!options?.forceRefresh && pointer && cacheScope()) {
+  if (!forceRefresh && pointer && cacheScope()) {
     const immutableSnapshot = sttmDetailBySnapshotId.get(pointer.snapshotId);
     if (immutableSnapshot) return immutableSnapshot;
   }
-  const sessionDetail = options?.forceRefresh
+  const sessionDetail = forceRefresh
     ? null
     : readSessionCache<STTMDetail>(`${STTM_DETAIL_SESSION_PREFIX}${sttmId}`);
   if (hasSessionEntry(sessionDetail)) {
@@ -736,9 +1093,15 @@ export async function getSttm(
   const revision = cacheRevision();
   const metadataRevision = projectMetadataRevision;
   const detailRevision = sttmDetailRevisions.get(sttmId) ?? 0;
-  const request = getApiData<STTMDetail>(`${API_ROUTES.sttms.get(sttmId)}${options?.forceRefresh ? '?force_refresh=true' : ''}`)
-    .then((detail) => {
-      if (revision !== cacheRevision() || metadataRevision !== projectMetadataRevision || detailRevision !== (sttmDetailRevisions.get(sttmId) ?? 0)) throw new Error("Session changed during mapping retrieval.");
+  const request = getApiData<STTMDetail>(`${API_ROUTES.sttms.get(sttmId)}${forceRefresh ? '?force_refresh=true' : ''}`)
+    .then((detail): STTMDetail | Promise<STTMDetail> => {
+      if (revision !== cacheRevision()) throw new Error("Session changed during mapping retrieval.");
+      if (metadataRevision !== projectMetadataRevision || detailRevision !== (sttmDetailRevisions.get(sttmId) ?? 0)) {
+        const replacement = sttmDetailRequests.get(sttmId);
+        if (replacement && replacement !== request) return replacement;
+        if (!retrySuperseded) throw new Error("The mapping was refreshed while it was loading. Please retry.");
+        return readSttmDetail(sttmId, true, false);
+      }
       const snapshot = detail.latest_snapshot ?? {};
       const snapshotId = String(
         detail.sttm.last_snapshot_id ?? snapshot.snapshot_id ?? `draft:${sttmId}`,
@@ -776,6 +1139,10 @@ export async function autosaveSttm(
   sttmDetailRevisions.set(sttmId,(sttmDetailRevisions.get(sttmId) ?? 0)+1);
   sttmDetailRequests.delete(sttmId);
   const pointer = sttmLatestPointers.get(sttmId);
+  if (payload.sql_import_recovery) {
+    invalidateMappingDetail(sttmId);
+    return result;
+  }
   const priorDetail = pointer ? sttmDetailBySnapshotId.get(pointer.snapshotId) : null;
   if (priorDetail) {
     const nextDetail: STTMDetail = {
@@ -810,6 +1177,9 @@ export async function autosaveSttm(
       expiresAt: Date.now() + PROJECT_METADATA_CACHE_TTL_MS,
     });
   }
+  // A real edit moves the mapping to the top of "Latest first" lists; a save that
+  // matched the latest snapshot (e.g. reopening a mapping) must not.
+  const contentChanged = result.content_changed !== false;
   if (!summaryCache) {
     getCachedProjectsSummary();
   }
@@ -835,6 +1205,7 @@ export async function autosaveSttm(
             mapped_count:mappedCount ?? sttm.mapped_count,
             coverage_percent:mappingRows?.length ? Math.round(((mappedCount ?? 0)/mappingRows.length)*100)
               : mappingRows ? 0 : sttm.coverage_percent,
+            ...(contentChanged ? {updated_at:new Date().toISOString()} : {}),
           };
           return JSON.stringify(next) === JSON.stringify(sttm) ? sttm : {...next,last_snapshot_id:result.snapshot_id};
         }),
@@ -857,6 +1228,9 @@ export async function autosaveSttm(
       projectsCache = {data:nextSummaryCache.data.projects, expiresAt:nextSummaryCache.expiresAt};
       writeSessionCache(PROJECT_SUMMARY_SESSION_CACHE_KEY, nextSummaryCache);
       writeSessionCache(PROJECTS_SESSION_CACHE_KEY, projectsCache);
+      // The local timestamp moves the row to the top now; only the server knows the
+      // real modified time, so mark the summary stale and let it refresh in the background.
+      if (contentChanged) invalidateProjectSummaries();
       notifyProjectMetadata();
     }
   }

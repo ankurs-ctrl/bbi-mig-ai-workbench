@@ -8,10 +8,11 @@ import {
   AssignmentOutlinedIcon,
   AutoAwesomeRoundedIcon,
   ForwardIcon,
+  FunctionsRoundedIcon,
 } from "@/utils/icons";
 import { SIDEBAR_NAV_TOKENS } from "@/config/sidebar-nav-tokens";
 
-export type SttmSidebarIconKind = "source" | "target" | "derived" | "ai" | "firm";
+export type SttmSidebarIconKind = "source" | "target" | "derived" | "ai" | "firm" | "rules";
 
 const ICON_BY_KIND = {
   source: ForwardIcon,
@@ -19,6 +20,7 @@ const ICON_BY_KIND = {
   derived: AccountTreeRoundedIcon,
   ai: AutoAwesomeRoundedIcon,
   firm: AssignmentOutlinedIcon,
+  rules: FunctionsRoundedIcon,
 } as const;
 
 export function SttmSidebarSectionIcon({

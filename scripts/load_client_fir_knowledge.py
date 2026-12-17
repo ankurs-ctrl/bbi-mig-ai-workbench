@@ -23,9 +23,8 @@ from app.core.conversation_memory import ConversationMemoryService
 from app.core.derived_source import DerivedSourceService
 from app.core.exceptions import AppError
 from app.core.excel_parser import parse_excel_mapping
-from app.core.fir_asset_resolver import FIRAssetTableResolver
 from app.core.fir_document_ingestion import (
-    enqueue_fir_document_event,
+    enqueue_resolved_document,
     merge_table_hints,
     store_excel_asset,
     store_sql_asset,
@@ -333,7 +332,7 @@ def _inspect_asset(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _persist_asset(
+def _persist_asset_in_transaction(
     *,
     session: Any,
     settings: Settings,
@@ -368,24 +367,29 @@ def _persist_asset(
         f"Resolving source and target tables for: {asset['path'].name}",
         file=sys.stderr,
     )
-    references = FIRAssetTableResolver(session, settings).resolve_and_store(
-        asset_id=asset["asset_id"],
-        project_id=project_id,
+    result = enqueue_resolved_document(
+        session, asset_id=asset['asset_id'], project_id=project_id,
         references=[
-            *[(table, "source") for table in asset["source_candidates"]],
-            *[(table, "target") for table in asset["target_candidates"]],
+            *[(table, 'source') for table in asset['source_candidates']],
+            *[(table, 'target') for table in asset['target_candidates']],
         ],
+        event_type=asset['event_type'],
+        priority=asset['mode'] in {'learn_from_it', 'auto_populate'}, settings=settings,
     )
-    enqueue_fir_document_event(
-        session,
-        asset["asset_id"],
-        project_id,
-        references,
-        event_type=asset["event_type"],
-        priority=asset["mode"] in {"learn_from_it", "auto_populate"},
-        settings=settings,
-    )
-    return references
+    asset.update({key: result[key] for key in ('upload_request_id', 'processing_generation')})
+    return result['references']
+
+
+def _persist_asset(*, session: Any, settings: Settings, project_id: str, asset: dict[str, Any]) -> list[dict[str, Any]]:
+    session.sql('BEGIN TRANSACTION').collect()
+    try:
+        references = _persist_asset_in_transaction(session=session, settings=settings,
+                                                  project_id=project_id, asset=asset)
+        session.sql('COMMIT').collect()
+        return references
+    except Exception:
+        session.sql('ROLLBACK').collect()
+        raise
 
 
 def _public_asset_result(

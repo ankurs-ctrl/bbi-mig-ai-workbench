@@ -16,8 +16,30 @@ export const APPROVAL_RESPONSE_PATTERN =
   /^(yes|yep|yeah|ok|okay|sure|approve|approved|apply|apply it|please apply|go ahead|looks good|do it|use it)[.! ]*$/i;
 export const SKIP_RESPONSE_PATTERN = /^(skip|pass|next one|next)[.! ]*$/i;
 
+export type AiAgentSendOptions = { runMode: "auto" | "plan"; effort: "auto" | "light" | "medium" | "high"; modelName: string | null; continueResearchRunId?: string };
+
 export type AiAgentSendApi = {
-  send: (rawMessage: string) => boolean;
+  send: (rawMessage: string, options?: AiAgentSendOptions) => boolean;
+  hasConversation?: boolean;
+  scopeProjectId?: string | null;
+  isRunning?: boolean;
+  inputBlocked?: boolean;
+  canQueue?: boolean;
+  waitingForAnswer?: boolean;
+  queueMessage?: (message: string, mode: 'queue' | 'steer', options: AiAgentSendOptions) => Promise<void>;
+  steerQueuedMessage?: (id: string) => Promise<void>;
+  removeQueuedMessage?: (id: string) => Promise<void>;
+  pendingMessages?: import('@/services/migrationAgentService').PendingDeepMessage[];
+  inboxError?: string | null;
+  deepAvailable?: boolean;
+  assistantMode?: "quick" | "deep";
+  onAssistantModeChange?: (mode: "quick" | "deep") => void;
+  modelOptions?: string[];
+  attachFile?: (file: File) => Promise<void>;
+  attachmentUploading?: boolean;
+  attachments?: Array<{ id: string; name: string }>;
+  cancel?: () => void;
+  contextUsage?: import("./context-meter").ContextUsage | null;
   isLoading: boolean;
 };
 

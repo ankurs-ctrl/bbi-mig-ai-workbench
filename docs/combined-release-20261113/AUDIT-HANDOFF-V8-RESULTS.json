@@ -1,0 +1,56 @@
+{
+  "status": "passed_corrected_native_acceptance",
+  "supersedes": "v7; child-batch policy was stripped in v7",
+  "focused_backend_checks": {
+    "parent_job_ownership": 209,
+    "fast_batch": 166,
+    "deployment_bootstrap": 179
+  },
+  "frontend_source": "unchanged; v7 490 checks and TypeScript passed",
+  "native_mixed": {
+    "status": "passed",
+    "elapsed_seconds": 156.64,
+    "proposals": 40,
+    "unresolved": 0,
+    "control_session_capacity": 6,
+    "execution_occupied_after": 0,
+    "output_matches_expected": true,
+    "fir_recipe_used": true
+  },
+  "native_loan": [
+    {
+      "status": "completed",
+      "seconds": 325.99,
+      "targets": 33,
+      "positive_confidence": 32,
+      "rule_stages": {
+        "direct": 29,
+        "rule_complete": 3,
+        "missing_dependency": 1
+      }
+    },
+    {
+      "status": "completed",
+      "seconds": 276.3,
+      "targets": 33,
+      "positive_confidence": 32,
+      "rule_stages": {
+        "direct": 27,
+        "rule_complete": 5,
+        "missing_dependency": 1
+      }
+    }
+  ],
+  "all_native_posts_ownership_verified": true,
+  "spcs_five_replica_acceptance": "not performed",
+  "universal_200_second_guarantee": false,
+  "environment_files_changed": false,
+  "loan_model_submissions": {
+    "AGT_SOURCE_MAPPING": 13,
+    "AGT_TRANSFORMATION_RULE": 6
+  },
+  "mixed_model_submissions": {
+    "AGT_SOURCE_MAPPING": 5,
+    "AGT_TRANSFORMATION_RULE": 2
+  }
+}

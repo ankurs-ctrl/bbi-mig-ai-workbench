@@ -1,6 +1,9 @@
 'use client';
 import { AiaText } from '@/components/ui/aia-text';
 import { useState } from 'react';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
+import {useAppDispatch, useAppSelector} from '@/store/hooks';
+import {fetchAttributes} from '@/features/sttm/store/sttm-builder-slice';
 import { AiaCard } from '@/components/ui';
 import { AiaBox } from '@/components/ui';
 
@@ -13,6 +16,7 @@ import { CheckIcon, MoreVertIcon, TableChartOutlinedIcon } from '@/utils/icons';
 
 import { useSttmBuilderContext } from '@/features/sttm/context/sttm-builder-context';
 import { AiaChip } from '@/components/ui/aia-chip';
+import { TOUR_TARGETS } from '@/features/tour/constants/tour-targets';
 import { BODY_SX, SECONDARY_TEXT_SX, TYPOGRAPHY_TOKENS } from '@/config/typography-tokens';
 import type { TableNode } from '@/features/sttm/types/sttm.types';
 import {
@@ -37,6 +41,8 @@ export default function SourceTargetItem({
   const { sourceInfo, targetInfo, drivingTableId, setDrivingTable,
     sourceAttributeGroups, targetAttributeGroup, errorState } = useSttmBuilderContext();
 
+  const dispatch = useAppDispatch();
+  const attributeError = useAppSelector(state => state.sttmBuilder.attributeErrors?.[item.qualifiedName]);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const open = Boolean(anchorEl);
 
@@ -81,6 +87,8 @@ export default function SourceTargetItem({
     <>
       <AiaCard
         variant="outlined"
+        // Every source card carries the anchor; the tour highlights the first one.
+        data-tour={type === 'source' ? TOUR_TARGETS.sttmSelectedSourceTable : undefined}
         onClick={(event) => selectHandler(item.tableId, event)}
         sx={workspaceCardSx(isSelected)}
       >
@@ -107,6 +115,8 @@ export default function SourceTargetItem({
             </AiaText>
 
             {isDrivingTable && (
+              // AiaChip does not forward data-* props, so the tour anchor sits on a wrapper.
+              <AiaBox component="span" data-tour={TOUR_TARGETS.sttmDrivingBadge} sx={{ display: 'inline-flex', flexShrink: 0 }}>
               <AiaChip
                 label="Driving"
                 size="small"
@@ -121,6 +131,7 @@ export default function SourceTargetItem({
                   "& .MuiChip-label": { px: 0.75, py: 0 },
                 }}
               />
+              </AiaBox>
             )}
           </AiaBox>
           <AiaText
@@ -156,10 +167,11 @@ export default function SourceTargetItem({
             }}
           >
             {columnCount !== null ? `${columnCount} cols`
-              : errorState.attributes ? 'Columns unavailable' : 'Loading columns...'}
+              : attributeError ? 'Columns unavailable' : 'Loading columns...'}
           </AiaText>
         </AiaBox>
 
+        {attributeError && <AiaIconButton size="small" title={attributeError} aria-label={`Retry columns for ${item.tableName}`} onClick={event => {event.stopPropagation(); void dispatch(fetchAttributes({qualifiedNames: [item.qualifiedName], side: type}));}}><RefreshRoundedIcon fontSize="small"/></AiaIconButton>}
         {type === 'source' && (
           <AiaBox sx={{ ml: 0.5 }} onClick={(e) => e.stopPropagation()}>
             <AiaIconButton

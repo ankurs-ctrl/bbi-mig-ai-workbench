@@ -1,0 +1,36 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');const path=require('node:path');const ts=require('typescript');const Module=require('node:module');
+const filename=path.resolve(__dirname,'../src/features/sttm/store/sttm-builder-slice.ts');
+const tree=ts.createSourceFile(filename,fs.readFileSync(filename,'utf8'),ts.ScriptTarget.Latest,true);
+const names=new Set(['authoredSqlKeyFromState','compiledSqlDisplayKey','selectRetainedCompiledSql']);
+const functions=tree.statements.filter(node=>ts.isFunctionDeclaration(node)&&names.has(node.name?.text)).map(node=>node.getText(tree)).join('\n');
+let summary;
+function walk(node){if(ts.isPropertyAssignment(node)&&node.name.getText(tree)==='recordSqlAssistantSummary')summary=node.initializer.getText(tree);ts.forEachChild(node,walk);}walk(tree);
+const loaded=new Module(filename,module);
+loaded._compile(ts.transpileModule(`const computeAuthoredSqlSemanticKey=input=>JSON.stringify(input);${functions}\nmodule.exports={compiledSqlDisplayKey,selectRetainedCompiledSql,record:(${summary})};`,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,filename);
+const {compiledSqlDisplayKey,selectRetainedCompiledSql,record}=loaded.exports;
+const state={activeProjectId:'P',activeSttmId:'M',sources:[],targets:[],derivedSources:[],relationships:[],mappings:[{targetColumn:'ID',expression:'t.ID'}],sourceQuerySql:'SELECT * FROM T',compiledMappingPreviewSql:'SELECT t.ID FROM T t',compiledMappingReady:false,chatMessages:[],assistantUnreadCount:0};
+state.compiledMappingDisplayKey=compiledSqlDisplayKey(state);
+assert.equal(selectRetainedCompiledSql(state),'SELECT t.ID FROM T t');assert.equal(state.compiledMappingReady,false);
+state.semanticContextItems=[{new:'published asset'}];state.loading=true;state.confidence=.9;
+assert.equal(selectRetainedCompiledSql(state),'SELECT t.ID FROM T t');
+for(const patch of [{activeProjectId:'Q'},{activeSttmId:'other'},{sourceQuerySql:'SELECT * FROM OTHER'},{mappings:[{targetColumn:'ID',expression:'t.OTHER'}]},{drivingTableId:'other'},{sourceFilterSql:'ID>10'}])assert.equal(selectRetainedCompiledSql({...state,...patch}),null);
+record(state,{payload:{id:'sql-result:M:one',content:'Compilation passed.'}});
+record(state,{payload:{id:'sql-result:M:one',content:'Compilation passed.'}});
+record(state,{payload:{id:'sql-result:M:hydrated',content:'Compilation passed.'}});
+assert.equal(state.chatMessages.length,1);assert.equal(state.assistantUnreadCount,1);
+record(state,{payload:{id:'sql-result:M:one',content:'The SQL check found an unavailable input.'}});
+assert.equal(state.chatMessages.length,1);assert.equal(state.chatMessages[0].role,'assistant');
+console.log('Saved SQL is display-only, rejects authored edits and ignores metadata hydration; detailed summaries are deduplicated in Assistant chat.');
+
+// Catalog hydration cannot erase a later-arriving column response for the same target.
+let catalog;
+function inspect(node){if(ts.isCallExpression(node)&&node.arguments[0]?.getText(tree)==='fetchTables.fulfilled')catalog=node.arguments[1].getText(tree);ts.forEachChild(node,inspect);}inspect(tree);
+const catalogModule=new Module(filename,module);
+catalogModule._compile(ts.transpileModule(`module.exports=(resolveSelectedSourceTables,sqlIdentifierKey)=>(${catalog});`,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,filename);
+const hydrate=catalogModule.exports(value=>value.sources??[],value=>value.toUpperCase());
+const target={tableId:'D.S.T',qualifiedName:'D.S.T',tableName:'T',isSelected:true,columns:2,columnItems:[{name:'ID'},{name:'NAME'}]};
+const contract={qualifiedName:'D.S.T',columns:target.columnItems};
+const workspace={targets:[target],targetDatabases:[{dbId:'D',schemas:[{schemaId:'D:S',tables:[{...target,columnItems:[]}]}]}],targetAttributeGroup:contract,loadState:{tablesBySchema:{}}};
+hydrate(workspace,{payload:{type:'target',dbId:'D',schemaId:'D:S',tables:[{table_name:'T',column_count:0}],cached:false}});
+assert.equal(workspace.targetAttributeGroup,contract);assert.equal(workspace.targets[0].columns,2);assert.equal(workspace.targets[0].columnItems.length,2);

@@ -6,11 +6,14 @@ before archive I/O and consumer validation. Uncertain exchanges remain occupied.
 """
 from __future__ import annotations
 
+import time
+
 from copy import deepcopy
 from dataclasses import asdict, replace
 from enum import Enum
 import hashlib
 import json
+import re
 import logging
 from threading import Event, Lock
 
@@ -36,6 +39,7 @@ class RuntimeFailureKind(str, Enum):
     ADMISSION_UNAVAILABLE = "admission_unavailable"
     CAPACITY_BLOCKED = "admission_capacity_blocked"
     ADMISSION_CONTENDED = "admission_contended"
+    OPERATION_RECORDED = "operation_already_recorded"
     ADMISSION_INVARIANT = "admission_invariant"
     STOPPED = "stopped"
     TRANSPORT = "transport"
@@ -43,8 +47,10 @@ class RuntimeFailureKind(str, Enum):
 
 
 def _runtime_failure_kind(error):
+    error = getattr(error, "admission_cause", None) or error
     from app.core.automap_runtime import ArchiveDeadlineExpired, ArchiveStorageFailure, RuntimeConfigurationError
     from app.core.automap_admission import AdmissionCapacityBlocked, AdmissionClaimUncertain, AdmissionContended, AdmissionError, AdmissionUnavailable
+    from app.core.automap_operation_tracking import OperationAlreadyRecorded
     from app.core.automap_scan import ScanStopped
     for error_type, kind in (
         (ArchiveDeadlineExpired, RuntimeFailureKind.ARCHIVE_DEADLINE),
@@ -54,6 +60,7 @@ def _runtime_failure_kind(error):
         (AdmissionContended, RuntimeFailureKind.ADMISSION_CONTENDED),
         (AdmissionCapacityBlocked, RuntimeFailureKind.CAPACITY_BLOCKED),
         (AdmissionUnavailable, RuntimeFailureKind.ADMISSION_UNAVAILABLE),
+        (OperationAlreadyRecorded, RuntimeFailureKind.OPERATION_RECORDED),
         (AdmissionError, RuntimeFailureKind.ADMISSION_INVARIANT),
         (ScanStopped, RuntimeFailureKind.STOPPED),
     ):
@@ -89,6 +96,9 @@ class FastModelRuntime:
     def __init__(self, *, bundle, service, req, decision, store, deadline, specialist_backend=None, failure_archive=None):
         self.bundle = bundle
         self._service, self._decision = service, decision
+        self._store = store
+        self._req = req
+        self._request_stages = {}
         self._deadline = deadline
         self._failure_archive = failure_archive
         self._operation = req.operation.value
@@ -106,9 +116,22 @@ class FastModelRuntime:
         self._stage_calls = dict.fromkeys(STAGE_CALL_LIMITS, 0)
         self._backends = {}
         self._failure_diagnostics = None
-        self._snapshot_text = self._archive_text({
-            "protocol": "automap_exact_snapshot_v1", "state": _snapshot(vars(store)),
-        }, bundle.scope.snapshot_id)
+        packet = getattr(req, 'meta', {}).get('_automap_frozen_packet')
+        execution = getattr(getattr(req, 'context', None), 'execution_context', None)
+        if (isinstance(packet, dict) and getattr(execution, 'snapshot_id', None)
+                and getattr(service._settings, 'automap_durable_runs_v2', False)):
+            # The owner-scoped parent job already committed the complete run
+            # evidence and packet receipts. Archive only the immutable reference
+            # here, rather than copying the full catalog for every model batch.
+            snapshot = {'protocol': 'automap_prepared_snapshot_v2', 'state': {
+                'shared_snapshot_id': execution.snapshot_id,
+                'prepared_context_hash': req.context.prepared_context_hash,
+                'root_request_id': str(req.request_id), 'packet_version': packet['version'],
+                'packet_digest': packet['receipt_digest'], 'packet_message_digest': packet['message_digest'],
+                'context_hash': req.meta['_automap_fast_handoff']['context_hash']}}
+        else:
+            snapshot = {'protocol': 'automap_exact_snapshot_v1', 'state': _snapshot(vars(store))}
+        self._snapshot_text = self._archive_text(snapshot, bundle.scope.snapshot_id)
         self.snapshot_archive_ref = _hash(self._snapshot_text)
         self._snapshot_committed = False
         self._guarded = bundle.admission.wrap_backend(bundle.backend)
@@ -138,6 +161,10 @@ class FastModelRuntime:
         archive = self.bundle.archive if archive is None else archive
         if self.admission_wait_seconds and hasattr(archive,'with_deadline'):
             archive = archive.with_deadline(archive._deadline+self.admission_wait_seconds)
+        from app.core.automap_runtime import SnowflakeReductionArchive
+        if isinstance(archive, SnowflakeReductionArchive):
+            archive.put_verified(reference, text, on_read=(lambda: trace.enter(read_phase)) if trace is not None and read_phase is not None else None)
+            return reference
         archive.put(reference, text)
         if trace is not None and read_phase is not None:
             trace.enter(read_phase)
@@ -173,7 +200,8 @@ class FastModelRuntime:
         return deepcopy(self._failure_diagnostics)
 
     def _metadata(self, request, call_index, request_ref, diagnostics):
-        return {"call_index": call_index, "job_id": self.bundle.admission.job_id,
+        return {**{key: self._req.meta[meta_key] for key,meta_key in (("generation_policy","automap_generation_policy"),("rules_policy","automap_rules_policy")) if meta_key in self._req.meta},
+            "call_index": call_index, "job_id": self.bundle.admission.job_id,
             "generation": request.generation, "shard_id": request.shard_id,
             "request_digest": request_digest(request), "snapshot_archive_ref": self.snapshot_archive_ref,
             "request_archive_ref": request_ref, "transport": [asdict(item) for item in diagnostics],
@@ -182,7 +210,12 @@ class FastModelRuntime:
     def _record_failure(self, error, request, call_index, request_ref, diagnostics):
         metadata = {**self._metadata(request, call_index, request_ref, diagnostics),
                     "failure_code": _diagnostic_reason(error).value,
-                    "failure_kind": _runtime_failure_kind(error).value}
+                    "failure_kind": _runtime_failure_kind(error).value,
+                    **({"control_outcome": error.control_outcome} if getattr(error,"control_outcome",None) else {}),
+                    **({"pre_submission_failure": True} if getattr(error,"admission_cause",None) is not None else {})}
+        if getattr(error,'sql_failure',None):
+            from app.core.sql_failure import sql_failure_details
+            metadata['sql_failure'] = sql_failure_details(error)
         from app.core.automap_scan import ScanStopped, ScanStopReason
         if isinstance(error, ScanStopped) and type(error.reason) is ScanStopReason:
             metadata["stop_reason"] = error.reason.value
@@ -220,6 +253,14 @@ class FastModelRuntime:
         result. Never manufacture a thread ID from the legacy extractor's UUID
         fallback or parse one from model-authored text.
         """
+        if (getattr(self._req, 'meta', None) or {}).get('automap_rules_policy') == 'rules-v2' and stage != 'transformation_rule':
+            cutoff = getattr(self, '_source_schedule_deadline', None)
+            if cutoff is None:
+                now = time.monotonic()
+                self._source_schedule_deadline = now + max(0, self._deadline - now) * .6
+            reserve = 2 if self._max_calls >= 4 else 1 if self._max_calls >= 2 else 0
+            if time.monotonic() >= self._source_schedule_deadline + self.admission_wait_seconds or call_index > self._max_calls - reserve:
+                raise TimeoutError('Source scheduling budget reserved for transformation and finalization')
         if not self._lock.acquire(blocking=False):
             raise ValueError("Fast runtime permits only one operation at a time per batch")
         request, request_ref, diagnostics = None, None, ()
@@ -242,14 +283,43 @@ class FastModelRuntime:
                 operation=operation, target="agent", decision=self._decision)
             if type(messages) is not list or any(type(message) is not dict for message in messages):
                 raise ValueError("Fast model requires normalized user messages")
-            message = _json(SnowflakeAgentClient._normalize_messages(deepcopy(messages)))
+            from app.core.automap_evidence_tool import enabled, EvidenceToolContext, tool_hint, requested_targets
+            normalized = SnowflakeAgentClient._normalize_messages(deepcopy(messages))
+            operation_targets = requested_targets(normalized, self._target_ids)
+            tool = None
+            if enabled(self._service._settings, stage) and stage in {'source_mapping','transformation_rule'}:
+                tool = EvidenceToolContext(runtime=self, store=self._store, request=None, stage=stage,
+                    message_chars=0, message_bytes=0)
+                tool.body['targets'] = list(operation_targets)
+                tool.body['records'] = [record for record in tool.body['records'] if set(record['targets']).intersection(operation_targets)]
+                from app.core.automap_evidence_tool import message_context_handle
+                prepared_handle = message_context_handle(normalized)
+                if prepared_handle:
+                    tool.handle = prepared_handle
+                with_hint = deepcopy(normalized)
+                if not prepared_handle:
+                    with_hint[0]['content'].append(tool_hint(tool.handle, operation_targets))
+                candidate_message = _json(with_hint)
+                if len(candidate_message) <= self._budget.max_chars and len(candidate_message.encode()) <= self._budget.max_bytes:
+                    normalized = with_hint
+                else:
+                    tool = None
+            packet = self._req.meta.get('_automap_frozen_packet')
+            if stage == 'source_mapping' and call_index == 1 and isinstance(packet, dict):
+                from app.core.automap_retrieval import digest
+                if digest(normalized) != packet.get('message_digest'):
+                    raise ValueError('Frozen Auto-map final dispatch digest mismatch')
+            message = _json(normalized)
+            if tool is not None:
+                tool.max_chars = max(0, min(32000, self._budget.max_chars-len(message)))
+                tool.max_bytes = max(0, min(32000, self._budget.max_bytes-len(message.encode())))
             if len(message) > self._budget.max_chars or len(message.encode("utf-8")) > self._budget.max_bytes:
                 raise AgentPayloadBudgetError("Complete normalized fast model messages exceed the budget")
             # The namespace includes the trusted factory job, not a request's job
             # or agent override. A second parse attempt gets a different identity.
             shard_id = _hash(_json([self.bundle.admission.job_id, operation, call_index]))
             request = ScanRequest(scope=self.bundle.scope, generation=self.bundle.scope.snapshot_id,
-                shard_id=shard_id, target_ids=self._target_ids, record_ids=(),
+                shard_id=shard_id, target_ids=operation_targets, record_ids=(),
                 message=message, output_budget=self._output_budget, deadline=self._deadline + self.admission_wait_seconds,
                 _cancel=self._cancel, _stop=self._stop, runtime_trace=RuntimeCallTrace(),
                 capacity_wait_limit_seconds=max(0,getattr(self._service._settings,'automap_queue_seconds',900)-self.admission_wait_seconds))
@@ -257,9 +327,11 @@ class FastModelRuntime:
             _request_body(request, new_thread=True)  # Reject history/tools before admission or archive I/O.
             self._requests[call_index] = request
             self._stage_calls[stage] += 1
+            self._request_stages[call_index] = stage
             self._backends[call_index] = backend
             request_text = self._archive_text({
                 "protocol": "automap_fast_model_request_v1",
+                "parent_request_id": str(self._req.request_id),
                 "snapshot_archive_ref": self.snapshot_archive_ref,
                 "job_id": self.bundle.admission.job_id, "call_index": call_index,
                 "operation": operation, "agent_fqn": backend._config.agent,
@@ -273,18 +345,37 @@ class FastModelRuntime:
             request = replace(request, request_archive_ref=request_ref)
             self._requests[call_index] = request
             trace = request.runtime_trace
-            if not self._snapshot_committed:
-                self._save_text(self._snapshot_text, trace=trace, read_phase=RuntimePhase.SNAPSHOT_READBACK)
+            from app.core.automap_runtime import SnowflakeReductionArchive
+            archive = self.bundle.archive
+            if self.admission_wait_seconds and hasattr(archive, 'with_deadline'):
+                archive = archive.with_deadline(archive._deadline + self.admission_wait_seconds)
+            initial = {self.snapshot_archive_ref: self._snapshot_text, request_ref: request_text}
+            if (not self._snapshot_committed and isinstance(archive, SnowflakeReductionArchive)
+                    and archive.can_put_many(initial)):
+                archive.put_many_verified(initial,
+                    on_read=lambda: trace.enter(RuntimePhase.REQUEST_READBACK))
                 self._snapshot_committed = True
+            else:
+                if not self._snapshot_committed:
+                    self._save_text(self._snapshot_text, trace=trace, read_phase=RuntimePhase.SNAPSHOT_READBACK)
+                    self._snapshot_committed = True
+                request.check_active()
+                trace.enter(RuntimePhase.REQUEST_WRITE)
+                self._save_text(request_text, trace=trace, read_phase=RuntimePhase.REQUEST_READBACK)
             request.check_active()
-            trace.enter(RuntimePhase.REQUEST_WRITE)
-            self._save_text(request_text, trace=trace, read_phase=RuntimePhase.REQUEST_READBACK)
-            request.check_active()
+            if tool is not None:
+                tool.request = request
+                try:
+                    tool.register(archive)
+                except Exception as exc:
+                    # Optional evidence availability never invalidates the complete
+                    # supplied packet. Never include native SQL/error text here.
+                    logger.warning('Auto-map optional evidence registration unavailable error_type=%s', type(exc).__name__)
             cached = backend.find_result(request) if hasattr(backend,'find_result') else None
             if cached is not None:
                 return cached, None, {'fast_diagnostics':{**self._metadata(request,call_index,request_ref,()),
                     'reused_terminal_result':True,'model_post_attempts':0}}
-            trace.enter(RuntimePhase.ADMISSION_WAIT)
+            trace.enter(RuntimePhase.ADMISSION_WAIT if getattr(self.bundle.admission.store,"shared_capacity_limit",True) else RuntimePhase.OPERATION_CLAIM)
             with self.bundle.admission(request) as admitted:
                 if admitted is not True:
                     raise ValueError("Fast model dispatch requires global admission")
@@ -306,19 +397,30 @@ class FastModelRuntime:
             # provider completion and model-schema correctness are separate.
             trace.enter(RuntimePhase.RESPONSE_WRITE)
             metadata = {**self._metadata(request, call_index, request_ref, diagnostics),
-                "stage": stage, "global_admission": True, "pool_capacity": self.bundle.admission.store.capacity}
-            response_ref = self._save_text(self._archive_text({
-                "protocol": "automap_fast_model_response_v1", "request_archive_ref": request_ref,
-                "raw": raw, "fast_diagnostics": metadata,
-            }, request.generation), trace=trace, read_phase=RuntimePhase.RESPONSE_READBACK)
+                "stage": stage, "global_admission": getattr(self.bundle.admission.store,"shared_capacity_limit",True),
+                "operation_tracking": True, "pool_capacity": self.bundle.admission.store.capacity if getattr(self.bundle.admission.store,"shared_capacity_limit",True) else None}
+            receipt_reader = getattr(backend, 'verified_result_receipt', None)
+            response_ref = receipt_reader(request, raw) if callable(receipt_reader) else None
+            if response_ref is None:
+                response_ref = self._save_text(self._archive_text({
+                    "protocol": "automap_fast_model_response_v1", "request_archive_ref": request_ref,
+                    "raw": raw, "fast_diagnostics": metadata,
+                }, request.generation), trace=trace, read_phase=RuntimePhase.RESPONSE_READBACK,
+                    archive=self._failure_archive)
+            elif not isinstance(response_ref, str) or not re.fullmatch('[0-9a-f]{64}', response_ref):
+                raise ValueError('Invalid verified terminal result receipt')
             trace.archived_responses = 1
             trace.enter(RuntimePhase.FINAL_CHECK)
-            request.check_active()
+            final_deadline = getattr(self._failure_archive, '_deadline', request.deadline)
+            replace(request, deadline=final_deadline).check_active()
+            trace.finish()
             return raw, None, {"fast_diagnostics": {**metadata, **trace.snapshot(), "response_archive_ref": response_ref}}
         except BaseException as error:
             # A new operation is allowed only after a returned, durably archived
             # terminal answer. HTTP failures, lost ACKs and archive errors stop.
             self._stop.set()
+            if request is not None and request.runtime_trace is not None:
+                request.runtime_trace.finish()
             if request is not None and request_ref is not None:
                 self._record_failure(error, request, call_index, request_ref, diagnostics)
             raise
@@ -341,6 +443,8 @@ class FastSessionModelRuntime(FastModelRuntime):
         from threading import BoundedSemaphore
         import time
         self._service, self._decision = service, decision
+        self._req = req
+        self._request_stages = {}
         self._operation = req.operation.value
         self._deadline = deadline
         self._stop, self._cancel = Event(), Event()
@@ -360,15 +464,25 @@ class FastSessionModelRuntime(FastModelRuntime):
         from app.core.automap_input_budget import input_limits
         from app.core.automap_shards import MessageBudget
         self._budget = MessageBudget(*input_limits(service._settings))
-        capacity = service._settings.automap_fast_max_in_flight
-        key = (self._agent._base_url, capacity)
-        with _SESSION_GATES_LOCK:
-            self._gate = _SESSION_GATES.setdefault(key, BoundedSemaphore(capacity))
-        self.capacity = capacity
+        limited = getattr(service._settings, 'automap_shared_capacity_limit', True)
+        self.capacity = service._settings.automap_fast_max_in_flight if limited else None
+        self._gate = None
+        if limited:
+            key = (self._agent._base_url, self.capacity)
+            with _SESSION_GATES_LOCK:
+                self._gate = _SESSION_GATES.setdefault(key, BoundedSemaphore(self.capacity))
         self.snapshot_archive_ref = store.snapshot_hash
 
     def run(self, messages, call_index, *, stage='source_mapping'):
         import time
+        if (getattr(self._req, 'meta', None) or {}).get('automap_rules_policy') == 'rules-v2' and stage != 'transformation_rule':
+            cutoff = getattr(self, '_source_schedule_deadline', None)
+            if cutoff is None:
+                now = time.monotonic()
+                self._source_schedule_deadline = now + max(0, self._deadline - now) * .6
+            reserve = 2 if self._max_calls >= 4 else 1 if self._max_calls >= 2 else 0
+            if time.monotonic() >= self._source_schedule_deadline + self.admission_wait_seconds or call_index > self._max_calls - reserve:
+                raise TimeoutError('Source scheduling budget reserved for transformation and finalization')
         if not self._lock.acquire(blocking=False):
             raise ValueError('Concurrent calls within one Auto-map batch are forbidden')
         acquired = False
@@ -386,12 +500,14 @@ class FastSessionModelRuntime(FastModelRuntime):
                 raise AgentPayloadBudgetError('Complete Auto-map packet exceeds the input budget')
             operation = 'sttm.transform' if stage == 'transformation_rule' else self._operation
             self._service._model_guard.assert_model_target_allowed(operation=operation, target='agent', decision=self._decision)
-            acquired = self._gate.acquire(timeout=max(0, self._deadline - time.monotonic()))
-            if not acquired:
-                raise TimeoutError('Auto-map in-flight capacity deadline exceeded')
+            if self._gate is not None:
+                acquired = self._gate.acquire(timeout=max(0, self._deadline - time.monotonic()))
+                if not acquired:
+                    raise TimeoutError('Auto-map in-flight capacity deadline exceeded')
             self.check_active()
             self._requests[call_index] = _hash(wire)
             self._stage_calls[stage] += 1
+            self._request_stages[call_index] = stage
             run_options = {"agent": self._agents[stage]}
             if getattr(self._service._settings, "automap_local_request_specs", False):
                 from app.core.automap_local_session import local_run_spec
@@ -402,7 +518,7 @@ class FastSessionModelRuntime(FastModelRuntime):
             self.check_active()
             return raw, thread, {**(payload or {}), 'fast_diagnostics': {
                 'call_index': call_index, 'job_id': self._job_id, 'stage': stage,
-                'global_admission': False, 'admission': 'process_semaphore',
+                'global_admission': False, 'admission': 'process_semaphore' if self._gate is not None else 'per_job_scheduler',
                 'pool_capacity': self.capacity, 'request_digest': _hash(wire)}}
         except BaseException:
             self._stop.set()

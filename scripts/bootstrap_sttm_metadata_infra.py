@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
+import hashlib
 import io
 import json
 import os
@@ -27,10 +29,15 @@ SKILLS_STAGE_NAME = "STTM_AGENT_SKILLS"
 BASE_SQL_FILES = [
     ROOT_DIR / "infra/snowflake/fir_system/tables/tbl_fir_agent_recommendations.sql",
     ROOT_DIR / "infra/snowflake/create-table-ddl.sql",
+    ROOT_DIR / "infra/snowflake/project-bootstrap-lock.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260929_deep_run_knowledge.sql",
+    ROOT_DIR / "infra/snowflake/automap-evidence-tool.sql",
+    ROOT_DIR / "infra/snowflake/automap-call-operations.sql",
     ROOT_DIR / "infra/snowflake/sql_upload_recovery_v1.sql",
     ROOT_DIR
     / "infra/snowflake/migrations/20260723_warehouse_routing_conversation_artifacts.sql",
     ROOT_DIR / "infra/snowflake/migrations/20260731_project_attributes.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20261118_project_custom_rules.sql",
     ROOT_DIR / "infra/snowflake/migrations/20260801_agent_artifact_jobs.sql",
     ROOT_DIR / "infra/snowflake/migrations/20260911_full_registry_semantic_mode.sql",
     ROOT_DIR / "infra/snowflake/create-derived-sources-table.sql",
@@ -80,6 +87,8 @@ FIR_SQL_FILES = [
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-get-agent-recommendations.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-orchestrate-batch.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-consolidate-semantic-versions.sql",
+    ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-run-agent-native.sql",
+    ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-invoke-agent.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-read-documents.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-read-pending-records.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-read-semantic-evidence.sql",
@@ -93,12 +102,27 @@ FIR_SQL_FILES = [
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-precompute-permutations.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-score-recommendations.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-record-no-change.sql",
-    ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-run-agent-native.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-process-learning-queue.sql",
     ROOT_DIR / "infra/snowflake/fir_system/procedures/sp-fir-stream-keepalive.sql",
     ROOT_DIR / "infra/snowflake/fir_system/cortex_search/workbench_rag_search_service.sql",
     ROOT_DIR / "infra/snowflake/fir_system/cortex_search/fir_search_services.sql",
     ROOT_DIR / "infra/snowflake/automap_recipe_search.sql",
+]
+
+
+# Run after FIR tables exist; the run-knowledge table is already in BASE_SQL_FILES.
+DEEP_AGENT_SQL_FILES = [
+    ROOT_DIR / "infra/snowflake/migrations/20260830_migration_agent_control_plane.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260901_assistant_conversation_reliability.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260921_deep_capacity.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260921_deep_migration_knowledge.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260922_deep_command_outbox.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260922_deep_learning_subjects.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260922_deep_lease_fencing.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260923_deep_capacity_provisioning.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260923_deep_fenced_events.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260924_deep_checkpoint_batch.sql",
+    ROOT_DIR / "infra/snowflake/migrations/20260927_assistant_conversation_pins.sql",
 ]
 
 LINKING_MIGRATION_SQL_FILES = [
@@ -193,6 +217,9 @@ SKILL_DIRECTORIES = [
     ROOT_DIR / "infra/snowflake/skills/sttm_bundle_orchestration",
     ROOT_DIR / "infra/snowflake/skills/derived_source_analyst",
     ROOT_DIR / "infra/snowflake/skills/live_feedback_and_recommendations",
+    ROOT_DIR / "services/sttm-builder/knowledge/skills/workbench-documents",
+    ROOT_DIR / "services/sttm-builder/knowledge/skills/workbench-spreadsheets",
+    ROOT_DIR / "services/sttm-builder/knowledge/skills/workbench-sql",
 ]
 
 
@@ -368,6 +395,8 @@ def render_sql(
     semantic_native_object: str = "LATEST_NATIVE_VIEWS",
 ) -> str:
     rendered = raw_sql.replace(NAMESPACE_PLACEHOLDER, namespace)
+    rendered = re.sub(r"(CREATE TABLE IF NOT EXISTS\s+)TBL_AGENT_RUN_KNOWLEDGE\b",
+                      rf"\g<1>{namespace}.TBL_AGENT_RUN_KNOWLEDGE", rendered, flags=re.IGNORECASE)
     rendered = rendered.replace("FFP_HDP_CRM_MIG_DB_DEV.SCH_STTM_METADATA", namespace)
     metadata_database, metadata_schema = namespace.split(".", 1)
     rendered = rendered.replace(METADATA_DATABASE_PLACEHOLDER, metadata_database)
@@ -443,6 +472,23 @@ def _skip_redundant_mime_type_add(connection, statement: str, label: str) -> boo
     return True
 
 
+def _skip_existing_deep_column_add(connection, statement: str, label: str) -> bool:
+    """Avoid Snowflake's repeated conditional-ADD ambiguity without altering defaults.
+
+    Inspect only the documented Deep additive migrations. Skip only a column
+    proven to exist; failed inspection still aborts installation. Never reset
+    existing values or suppress SQL errors from an attempted ALTER.
+    """
+    if Path(label).name not in {path.name for path in DEEP_AGENT_SQL_FILES}:
+        return False
+    executable = re.sub(r"(?m)^\s*--[^\r\n]*", "", statement).strip()
+    match = re.fullmatch(
+        r'ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z0-9_$".]+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+([A-Za-z0-9_$]+)\s+[^;]+;?',
+        executable, re.IGNORECASE,
+    )
+    return bool(match and match.group(2).upper() in _existing_column_names(connection, match.group(1)))
+
+
 def _grant_statement_role(statement: str) -> str | None:
     """Return the grantee role name if statement is a `GRANT ... TO ROLE X`."""
     match = re.match(
@@ -502,7 +548,8 @@ def execute_multi_statement(connection, sql_text: str, label: str) -> None:
         for statement, _is_put_or_get in statements:
             if not statement.strip():
                 continue
-            if _skip_redundant_mime_type_add(connection, statement, label):
+            if (_skip_redundant_mime_type_add(connection, statement, label)
+                    or _skip_existing_deep_column_add(connection, statement, label)):
                 continue
             try:
                 with connection.cursor() as cursor:
@@ -585,6 +632,132 @@ def read_repository_text(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
+def validate_deep_run_knowledge(connection, namespace: str) -> None:
+    # Fail deployment on an incompatible pre-existing table; never replace data.
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT KNOWLEDGE_SCOPE, ACCESS_SCOPE, KIND, ITEM_KEY, FINGERPRINT, "
+                       f"PAYLOAD, RUN_ID, CREATED_AT, UPDATED_AT FROM {namespace}.TBL_AGENT_RUN_KNOWLEDGE WHERE 1=0")
+
+
+def validate_project_bootstrap_lock(connection, namespace: str) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT LOCK_KEY, FENCE FROM {namespace}.TBL_PROJECT_BOOTSTRAP_LOCK")
+        rows = cursor.fetchall()
+    from decimal import Decimal
+    if (len(rows) != 1 or rows[0][0] != "project-bootstrap"
+            or isinstance(rows[0][1], bool)
+            or not isinstance(rows[0][1], (int, Decimal))
+            or rows[0][1] < 0 or rows[0][1] != int(rows[0][1])):
+        raise RuntimeError("Invalid project bootstrap lock inventory; expected one project-bootstrap row with a nonnegative integer fence. No automatic repair was performed.")
+
+
+def validate_automap_operations(connection, namespace: str) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(f"SHOW HYBRID TABLES LIKE 'TBL_AUTOMAP_CALL_OPERATIONS' IN SCHEMA {namespace}")
+        if len(cursor.fetchall()) != 1:
+            raise RuntimeError("Auto-map operations requires its enforced-key hybrid table; no replacement performed")
+        cursor.execute(f"SHOW PRIMARY KEYS IN TABLE {namespace}.TBL_AUTOMAP_CALL_OPERATIONS")
+        columns = [str(column[0]).lower() for column in cursor.description]
+        keys = [dict(zip(columns,row)) for row in cursor.fetchall()]
+        if len(keys) != 1 or keys[0].get("column_name", "").upper() != "OPERATION_KEY":
+            raise RuntimeError("Auto-map operations must enforce its operation-key primary key")
+        cursor.execute(f"SHOW UNIQUE KEYS IN TABLE {namespace}.TBL_AUTOMAP_CALL_OPERATIONS")
+        columns = [str(column[0]).lower() for column in cursor.description]
+        unique = [dict(zip(columns,row)) for row in cursor.fetchall()]
+        if not any(row.get("column_name", "").upper() == "SLOT_ID" for row in unique):
+            raise RuntimeError("Auto-map operation identifiers must be unique")
+        cursor.execute(f"SELECT COUNT(*) FROM {namespace}.TBL_AUTOMAP_CALL_OPERATIONS WHERE "
+            "SLOT_ID IS NULL OR SLOT_ID<1 OR FENCE<0 OR STATE NOT IN ('FREE','HELD','QUARANTINED') "
+            "OR ((STATE='FREE') <> (OWNER_TOKEN IS NULL)) OR DISPATCH_PROTOCOL <> 'background_v2'")
+        invalid = cursor.fetchall()
+        if len(invalid) != 1 or invalid[0][0] != 0:
+            raise RuntimeError("Invalid Auto-map operation inventory; no reset performed")
+        cursor.execute(f"SELECT JOB_ID FROM {namespace}.TBL_AUTOMAP_CALL_OPERATIONS "
+            "GROUP BY ACCOUNT_NAMESPACE,POOL_EPOCH,JOB_ID,CALLER_ID,GENERATION,SHARD_ID HAVING COUNT(*)<>1 LIMIT 1")
+        if cursor.fetchall():
+            raise RuntimeError("Duplicate Auto-map operation identity; no repair performed")
+        cursor.execute(f"SELECT SLOT_ID FROM {namespace}.TBL_AUTOMAP_CALL_OPERATIONS GROUP BY SLOT_ID HAVING COUNT(*)<>1 LIMIT 1")
+        if cursor.fetchall():
+            raise RuntimeError("Duplicate Auto-map operation identifier; no repair performed")
+
+
+def validate_automap_evidence_tool(connection, namespace: str) -> None:
+    """Validate existing operational inventory without resetting usage or owners."""
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT COUNT(*) FROM {namespace}.TBL_AUTOMAP_TOOL_CONTEXT WHERE "
+            "CONTEXT_HANDLE IS NULL OR OWNER_USER IS NULL OR OWNER_ROLE IS NULL OR ACCOUNT_NAMESPACE IS NULL "
+            "OR ACCESS_SCOPE IS NULL OR JOB_ID IS NULL OR BATCH_ID IS NULL OR CONTEXT_BODY IS NULL "
+            "OR EXPIRES_AT IS NULL OR STAGE NOT IN ('source_mapping','transformation_rule') "
+            "OR CALL_COUNT NOT BETWEEN 0 AND 2 OR MAX_CHARS NOT BETWEEN 0 AND 32000 "
+            "OR MAX_BYTES NOT BETWEEN 0 AND 32000 OR RETURNED_CHARS NOT BETWEEN 0 AND MAX_CHARS "
+            "OR RETURNED_BYTES NOT BETWEEN 0 AND MAX_BYTES OR RETURNED_IDS IS NULL")
+        rows = cursor.fetchall()
+        if len(rows) != 1 or rows[0][0] != 0:
+            raise RuntimeError("Invalid Auto-map evidence tool inventory; no automatic reset was performed")
+        cursor.execute(f"SELECT CONTEXT_HANDLE FROM {namespace}.TBL_AUTOMAP_TOOL_CONTEXT "
+            "GROUP BY CONTEXT_HANDLE HAVING COUNT(*) <> 1 LIMIT 1")
+        if cursor.fetchall():
+            raise RuntimeError("Duplicate Auto-map evidence context; no automatic repair was performed")
+
+
+
+def qualify_deep_agent_sql(sql_text: str, namespace: str) -> str:
+    """Bind the documented Deep migrations to metadata, independent of USE SCHEMA.
+
+    Only known operational object families are qualified. Literals, quoted
+    identifiers and comments remain byte-for-byte; procedure SQL bodies are
+    processed so caller-rights execution cannot resolve against another schema.
+    """
+    objects = (r'TBL_AGENT_[A-Z0-9_]+|TBL_ASSISTANT_CONVERSATIONS|'
+               r'SEQ_AGENT_RUN_EVENTS|WORKBENCH_AGENT_ATTACHMENTS|WORKBENCH_AGENT_CHECKPOINTS|'
+               r'SP_APPEND_AGENT_RUN_EVENTS(?:_FENCED)?|'
+               r'SP_FLUSH_AGENT_COMMAND_OUTBOX|SP_ENSURE_AGENT_CAPACITY|'
+               r'SP_WRITE_AGENT_CHECKPOINT_FENCED|TBL_PROJECTS|TBL_STTM|'
+               r'TBL_WORKBENCH_CONVERSATION_TURNS|TBL_FIR_TARGET_MAPPING_PATTERNS')
+    tokens = re.compile(r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|--[^\r\n]*|/\*[\s\S]*?\*/|"
+                        r'(?P<object>(?<![\w$.])(?:' + objects + r')\b)', re.I)
+    rendered = tokens.sub(lambda match: namespace + '.' + match.group('object')
+                          if match.group('object') else match.group(), sql_text)
+    # Repeated bootstrap must preserve existing procedure/view grants.
+    # COPY GRANTS follows the argument list for CREATE PROCEDURE.
+    rendered = re.sub(r'(CREATE OR REPLACE PROCEDURE\s+[\w.$]+\s*\([^)]*\))(\s+RETURNS\b)',
+                      r'\1 COPY GRANTS\2', rendered, flags=re.I)
+    return re.sub(r'(CREATE OR REPLACE VIEW\s+[\w.$]+)(\s+AS\b)',
+                  r'\1 COPY GRANTS\2', rendered, flags=re.I)
+
+
+def validate_deep_agent_install(connection, namespace: str) -> None:
+    contracts = {
+        'TBL_AGENT_RUNS': 'RUN_ID, LEASE_GENERATION, CONVERSATION_ID, RESUME_ATTEMPT, RUN_REVISION',
+        'TBL_AGENT_COMMANDS': 'COMMAND_ID, RUN_ID, EVENT_PUBLISHED',
+        'TBL_AGENT_RUN_EVENTS': 'EVENT_ID, EVENT_SEQ, TRACE_ID, SPAN_ID',
+        'TBL_AGENT_CHECKPOINT_REFS': 'RUN_ID, THREAD_ID, CHECKPOINT_NS, CHECKPOINT_ID, PARENT_CHECKPOINT_ID, CHECKPOINT_URI, CONTENT_HASH, METADATA, PAYLOAD',
+        'TBL_AGENT_CHECKPOINT_WRITES': 'RUN_ID, THREAD_ID, CHECKPOINT_NS, CHECKPOINT_ID, TASK_ID, TASK_PATH, WRITE_INDEX, CHANNEL, VALUE_URI, CONTENT_HASH, VALUE_PAYLOAD, UPDATED_AT',
+        'TBL_ASSISTANT_CONVERSATIONS': 'CONVERSATION_ID, ACTOR_USER_ID, PINNED',
+        'TBL_AGENT_CAPACITY_SLOTS': 'SCOPE_KEY, SLOT_ID, OWNER_TOKEN, GENERATION',
+        'TBL_AGENT_CAPACITY_PROVISION_LOCK': 'LOCK_ID, REVISION',
+        'VW_DEEP_LEARNING_SEARCH': 'LEARNING_ID, AUTHORIZATION_FINGERPRINT, SEARCH_TEXT',
+    }
+    with connection.cursor() as cursor:
+        for name, columns in contracts.items():
+            cursor.execute(f'SELECT {columns} FROM {namespace}.{name} WHERE 1=0')
+        cursor.execute(f'SHOW PROCEDURES IN SCHEMA {namespace}')
+        names = [str(column[0]).lower() for column in cursor.description or []]
+        installed = {str(dict(zip(names, row)).get('name', '')).upper() for row in cursor.fetchall()}
+    required = {'SP_APPEND_AGENT_RUN_EVENTS', 'SP_FLUSH_AGENT_COMMAND_OUTBOX',
+                'SP_ENSURE_AGENT_CAPACITY', 'SP_APPEND_AGENT_RUN_EVENTS_FENCED',
+                'SP_WRITE_AGENT_CHECKPOINT_FENCED'}
+    if required - installed:
+        raise RuntimeError('Deep procedure installation incomplete: ' + ', '.join(sorted(required - installed)))
+    with connection.cursor() as cursor:
+        cursor.execute(f'SHOW STAGES IN SCHEMA {namespace}')
+        names = [str(column[0]).lower() for column in cursor.description or []]
+        stages = {str(dict(zip(names, row)).get('name', '')).upper() for row in cursor.fetchall()}
+    required_stages = {'WORKBENCH_AGENT_ATTACHMENTS', 'WORKBENCH_AGENT_CHECKPOINTS'}
+    if required_stages - stages:
+        raise RuntimeError('Deep stage installation incomplete: ' + ', '.join(sorted(required_stages - stages)))
+
+
 def apply_sql_files(
     connection,
     paths: list[Path],
@@ -610,7 +783,17 @@ def apply_sql_files(
             semantic_column_object=semantic_column_object,
             semantic_native_object=semantic_native_object,
         )
+        if path in DEEP_AGENT_SQL_FILES:
+            sql_text = qualify_deep_agent_sql(sql_text, namespace)
         execute_multi_statement(connection, sql_text, str(path.relative_to(ROOT_DIR)))
+        if path.name == "20260929_deep_run_knowledge.sql":
+            validate_deep_run_knowledge(connection, namespace)
+        if path.name == "project-bootstrap-lock.sql":
+            validate_project_bootstrap_lock(connection, namespace)
+        if path.name == "automap-call-operations.sql":
+            validate_automap_operations(connection, namespace)
+        if path.name == "automap-evidence-tool.sql":
+            validate_automap_evidence_tool(connection, namespace)
 
 
 def activate_session(connection, args: argparse.Namespace) -> None:
@@ -636,14 +819,111 @@ def render_agent_statement(agent_name: str, spec_text: str, namespace: str) -> s
     )
 
 
+def _agent_version_rows(connection, qualified: str) -> list[dict]:
+    with connection.cursor() as cursor:
+        cursor.execute(f'SHOW VERSIONS IN AGENT {qualified}')
+        columns = [str(item[0]).lower() for item in cursor.description or []]
+        return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
+def _version_spec(row: dict) -> dict:
+    value = row.get('agent_spec')
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def synchronize_mapping_agent(connection, namespace: str, warehouse: str, agent_name: str, template: dict) -> dict:
+    """Instruction/tool upgrade without replacing identity, grants or runtime settings."""
+    if agent_name not in {'AGT_SOURCE_MAPPING', 'AGT_TRANSFORMATION_RULE', 'AGT_STTM_BUILDER'}:
+        raise ValueError('Only the three mapping agents use this synchronization contract')
+    qualified = f"{namespace}.{agent_name}"
+    described = _fetch_single_row_dict(connection, f"DESCRIBE AGENT {qualified}")
+    if not described:
+        raise RuntimeError(f'Installed agent could not be described: {qualified}')
+    described = {key.lower(): value for key, value in described.items()}
+    original = described.get('agent_spec') or described.get('specification')
+    original = json.loads(original) if isinstance(original, str) else original
+    if not isinstance(original, dict):
+        raise RuntimeError(f'Cannot read complete installed agent specification: {qualified}')
+    default = str(described.get('default_version_name') or 'LIVE').upper()
+    if default not in {'LIVE', 'LAST'}:
+        raise RuntimeError(f'{qualified} uses a named default version; synchronize and promote through the existing versioned deployment flow')
+    live_exists = True
+    live_spec = None
+    if default == 'LAST':
+        versions = _agent_version_rows(connection, qualified)
+        active = [row for row in versions if str(row.get('is_default')).lower() == 'true']
+        live = [row for row in versions if str(row.get('spec_file_path', '')).lower().endswith('/versions/live/')]
+        if len(active) != 1 or len(live) > 1 or not isinstance(_version_spec(active[0]), dict):
+            raise RuntimeError(f'Cannot verify active agent version: {qualified}')
+        original = _version_spec(active[0])
+        live_exists = bool(live)
+        live_spec = _version_spec(live[0]) if live else None
+    merged = deepcopy(original)
+    merged['instructions'] = {**original.get('instructions', {}), **template['instructions']}
+    if agent_name != 'AGT_STTM_BUILDER':
+        try:
+            from scripts.sync_workbench_agent_specs import include_evidence_tool
+        except ModuleNotFoundError:
+            from sync_workbench_agent_specs import include_evidence_tool
+        merged = include_evidence_tool(merged, template, namespace=namespace, warehouse=warehouse)
+    if default == 'LAST' and live_spec is not None and live_spec not in (original, merged):
+        raise RuntimeError(f'{qualified} has unpublished LIVE changes; preserve them and use the reviewed versioned deployment flow')
+    text = json.dumps(merged, ensure_ascii=False, separators=(',', ':'))
+    if len(text.encode('utf-8')) > 100000 or '$$' in text:
+        raise ValueError('Agent specification cannot be represented within the supported literal/budget')
+    if merged != original:
+        # ALTER preserves the agent object and its grants. The complete merged
+        # spec is required: Snowflake removes fields omitted from a replacement.
+        with connection.cursor() as cursor:
+            if not live_exists:
+                cursor.execute(f'ALTER AGENT {qualified} ADD LIVE VERSION FROM LAST')
+            if live_spec != merged:
+                cursor.execute(f'ALTER AGENT {qualified} MODIFY LIVE VERSION SET SPECIFICATION = $$' + text + '$$')
+        if default == 'LAST':
+            # DESCRIBE follows the default committed version, so it cannot
+            # verify an unpublished LIVE update. Read the exact LIVE row.
+            versions = _agent_version_rows(connection, qualified)
+            current_live = [row for row in versions if str(row.get('spec_file_path', '')).lower().endswith('/versions/live/')]
+            installed = _version_spec(current_live[0]) if len(current_live) == 1 else None
+        else:
+            actual = _fetch_single_row_dict(connection, f'DESCRIBE AGENT {qualified}')
+            actual = {key.lower(): value for key, value in actual.items()}
+            installed = actual.get('agent_spec') or actual.get('specification')
+            installed = json.loads(installed) if isinstance(installed, str) else installed
+        if installed != merged:
+            raise RuntimeError(f'Agent update verification failed: {qualified}')
+        if default == 'LAST':
+            # LAST follows a new immutable commit. Keep the previous version
+            # and every explicit alias; never reset the agent or its grants.
+            with connection.cursor() as cursor:
+                cursor.execute(f"ALTER AGENT {qualified} COMMIT COMMENT = 'Workbench mapping contract synchronization'")
+            versions = _agent_version_rows(connection, qualified)
+            active = [row for row in versions if str(row.get('is_default')).lower() == 'true']
+            if len(active) != 1 or _version_spec(active[0]) != merged:
+                raise RuntimeError(f'Committed default agent contract was not verified: {qualified}')
+    result = {'agent': qualified, 'instructions_sha256': hashlib.sha256(
+        json.dumps(merged['instructions'], sort_keys=True).encode()).hexdigest(),
+        'runtime_preserved': True, 'updated': merged != original}
+    print('[bootstrap-sttm-metadata] Mapping agent synchronized ' + json.dumps(result))
+    return result
+
+
 def apply_agents(connection, namespace: str, warehouse: str) -> None:
     for agent_name, path in AGENT_SPECS:
         spec_text = render_sql(read_repository_text(path), namespace, warehouse=warehouse)
-        statement = render_agent_statement(agent_name, spec_text, namespace)
-        print(
-            "[bootstrap-sttm-metadata] Creating agent "
-            f"{namespace}.{agent_name} from {path.relative_to(ROOT_DIR)}"
-        )
+        if agent_name in {'AGT_SOURCE_MAPPING', 'AGT_TRANSFORMATION_RULE', 'AGT_STTM_BUILDER'}:
+            with connection.cursor() as cursor:
+                cursor.execute(f"SHOW AGENTS LIKE '{agent_name}' IN SCHEMA {namespace}")
+                columns = [str(item[0]).lower() for item in cursor.description or []]
+                rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
+            if any(str(row.get('name', '')).upper() == agent_name for row in rows):
+                synchronize_mapping_agent(connection, namespace, warehouse, agent_name, yaml.safe_load(spec_text))
+                continue
+            # A racing deploy may fail CREATE, but must not replace its object.
+            statement = render_agent_statement(agent_name, spec_text, namespace).replace('CREATE OR REPLACE AGENT', 'CREATE AGENT', 1)
+        else:
+            statement = render_agent_statement(agent_name, spec_text, namespace)
+        print(f"[bootstrap-sttm-metadata] Creating agent {namespace}.{agent_name} from {path.relative_to(ROOT_DIR)}")
         with connection.cursor() as cursor:
             cursor.execute(statement)
 
@@ -754,18 +1034,12 @@ def _fetch_single_row_dict(connection, sql: str) -> dict[str, object] | None:
 
 
 def _replace_agent(connection, *, agent_name: str, profile: str, spec: dict[str, object]) -> None:
-    spec_yaml = yaml.safe_dump(spec, sort_keys=False, allow_unicode=False)
-    escaped_profile = profile.replace("'", "''")
-    statement = (
-        f"CREATE OR REPLACE AGENT {agent_name}\n"
-        f"    PROFILE = '{escaped_profile}'\n"
-        "    FROM SPECIFICATION\n"
-        "    $$\n"
-        f"{spec_yaml.rstrip()}\n"
-        "    $$"
-    )
+    text = json.dumps(spec, ensure_ascii=False, separators=(',', ':'))
+    if len(text.encode('utf-8')) > 100000 or '$$' in text:
+        raise ValueError('Agent specification exceeds the supported literal/budget')
     with connection.cursor() as cursor:
-        cursor.execute(statement)
+        cursor.execute(f'ALTER AGENT {agent_name} MODIFY LIVE VERSION SET SPECIFICATION = $$' + text + '$$')
+
 
 
 def restore_bundle_analyst_tools(connection, *, namespace: str, warehouse: str) -> None:
@@ -876,7 +1150,7 @@ def restore_bundle_analyst_tools(connection, *, namespace: str, warehouse: str) 
 
 def check_release_parity() -> None:
     """Keep new installs reproducible without running full bootstrap on upgrades."""
-    for path in [*BASE_SQL_FILES, *FIR_SQL_FILES, *SEMANTIC_V2_SQL_FILES, *POST_AGENT_SQL_FILES]:
+    for path in [*BASE_SQL_FILES, *FIR_SQL_FILES, *DEEP_AGENT_SQL_FILES, *SEMANTIC_V2_SQL_FILES, *POST_AGENT_SQL_FILES]:
         if not path.is_file():
             raise ValueError(f"Missing bootstrap source: {path.relative_to(ROOT_DIR)}")
     for agent_name, path in [*AGENT_SPECS, SEMANTIC_V2_AGENT_SPEC]:
@@ -1133,7 +1407,7 @@ def main() -> int:
                     cursor.execute(f"ALTER TASK {namespace}.{task_name} SUSPEND")
         apply_sql_files(
             connection,
-            [*BASE_SQL_FILES, *FIR_SQL_FILES],
+            [*BASE_SQL_FILES, *FIR_SQL_FILES, *DEEP_AGENT_SQL_FILES],
             namespace=namespace,
             warehouse=args.warehouse,
             role=args.role,
@@ -1144,6 +1418,7 @@ def main() -> int:
             semantic_native_object=args.semantic_native_object,
         )
         verify_sql_upload_recovery(connection, namespace)
+        validate_deep_agent_install(connection, namespace)
         if args.preserve_semantic_registry:
             verify_existing_semantic_registry(connection, semantic_namespace, args)
         else:

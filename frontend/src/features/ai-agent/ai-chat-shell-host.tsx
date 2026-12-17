@@ -12,7 +12,7 @@ import {
     AI_CHAT_SHELL_Z_INDEX,
 } from '@/features/ai-agent/ai-chat-layout-constants';
 import { useAiChatLayout } from '@/features/ai-agent/ai-chat-layout-context';
-import AIAgentPanel from '@/features/ai-agent/ai-agent-panel';
+import AIAgentPanel from '@/features/ai-agent/deep-agent-panel';
 import { AiChatHistoryPanel } from '@/features/ai-agent/ai-chat-history-panel';
 import { guidanceForRow } from '../sttm/mapping/mapping-review-model';
 import { AiChatNotificationsPanel } from '@/features/ai-agent/ai-chat-notifications-panel';
@@ -172,6 +172,8 @@ export function AiChatSidebarPanel() {
         historySearch,
         sessions,
         activeSessionId,
+        historyLoading,
+        historyError,
         recentSessions,
         resolvedRecommendationIds,
         effectiveSidebarWidth,
@@ -184,9 +186,13 @@ export function AiChatSidebarPanel() {
         closeChat,
         handleNewChat,
         handleShowHistory,
+        handleArchiveSession,
+        handleUpdateSession,
         handleShowNotifications,
         handleSelectRecommendation,
         handleSelectSession,
+        renameSession,
+        deleteSession,
         toggleFullscreen,
         beginSidebarResize,
     } = useAiChatLayout();
@@ -245,6 +251,7 @@ export function AiChatSidebarPanel() {
                 sx={{
                     flex: 1,
                     minWidth: 0,
+                    minHeight: 0,
                     display: 'flex',
                     flexDirection: 'column',
                     backgroundColor: '#ffffff',
@@ -266,18 +273,26 @@ export function AiChatSidebarPanel() {
                 {panelView === 'history' ? (
                     <AiChatHistoryPanel
                         sessions={sessions}
+                        loading={historyLoading}
+                        error={historyError}
+                        onRetry={handleShowHistory}
                         searchQuery={historySearch}
                         activeSessionId={activeSessionId}
                         onSelectSession={handleSelectSession}
+                        onRenameSession={renameSession}
+                        onDeleteSession={deleteSession}
+                        onArchiveSession={handleArchiveSession}
+                        onPinSession={session => handleUpdateSession(session, { pinned: !session.pinned })}
                     />
                 ) : panelView === 'notifications' ? (
                     <AiChatNotificationsPanel
                         recommendations={openRecommendations}
                         onSelectRecommendation={handleSelectRecommendation}
                     />
-                ) : (
+                ) : null}
+                <AiaBox sx={{ flex: 1, minHeight: 0, display: panelView === 'chat' ? 'flex' : 'none', flexDirection: 'column' }}>
                     <AIAgentPanel variant="sidebar" expanded={isFullscreen} />
-                )}
+                </AiaBox>
             </AiaBox>
         </AiaBox>
     );

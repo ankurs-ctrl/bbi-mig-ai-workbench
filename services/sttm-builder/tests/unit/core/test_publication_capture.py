@@ -355,14 +355,15 @@ def publication_fixture():
     return service, statements, snapshot
 
 
-def test_actual_publication_compiles_exact_insert_before_capture_and_allows_partial_without_citations():
+def test_actual_publication_compiles_only_select_before_metadata_capture_and_allows_partial_without_citations():
     service, statements, snapshot = publication_fixture()
     snapshot["mapping_rows"].append({"id": "unused", "target_column": "UNUSED", "status": "UNMAPPED", "rule": "Select..."})
     snapshot["mapping_rows"][0]["draft_issues"] = [{"category": "evidence", "message": "Missing citation"}]
     result = service.publish_sttm("42", STTMPublishRequest(workspace_snapshot=snapshot), user_id="u")
     assert result.version_number == 2
     explained = [sql for sql, _ in statements if sql.startswith("EXPLAIN")]
-    assert explained[-1] == "EXPLAIN USING TEXT " + snapshot["mapping_sql"]
+    assert explained and all("INSERT INTO" not in sql for sql in explained)
+    assert service._async_jobs.enqueue.call_args.kwargs["payload"]["snapshot"]["_publication_validation"]["execution_permissions_validated"] is False
     assert "SELECT a.NAME" in explained[0] or "SELECT A.NAME" in explained[0]
     assert next(index for index, (sql, _) in enumerate(statements) if sql.startswith("EXPLAIN")) < next(
         index for index, (sql, _) in enumerate(statements) if sql == "BEGIN TRANSACTION")
@@ -398,7 +399,7 @@ def test_actual_publish_rejects_invalid_api_artifact_before_autosave_version_or_
     assert not any(sql == "BEGIN TRANSACTION" or sql.startswith("INSERT INTO") for sql, _ in statements)
 
 
-@pytest.mark.parametrize("failure", ["SELECT", "INSERT"])
+@pytest.mark.parametrize("failure", ["SELECT"])
 def test_actual_publish_explain_failure_no_capture_and_recovery_validates_again(failure):
     service, statements, snapshot = publication_fixture()
     original = service._session.sql
@@ -506,7 +507,8 @@ def test_actual_publication_reloads_values_and_rejects_stale_inlined_sql():
     snapshot["mapping_sql"] = snapshot["mapping_sql"].replace("'old'", "$Firm")
     snapshot["mapping_preview_sql"] = snapshot["mapping_preview_sql"].replace("'old'", "$Firm")
     service.publish_sttm("42", STTMPublishRequest(workspace_snapshot=snapshot), user_id="u")
-    assert any(sql == "EXPLAIN USING TEXT " + snapshot["mapping_sql"].replace("$Firm", "'new'") for sql, _ in statements)
+    assert any(sql.startswith("EXPLAIN USING TEXT SELECT") and "'new'" in sql for sql, _ in statements)
+    assert not any(sql.startswith("EXPLAIN USING TEXT INSERT") for sql, _ in statements)
 
 
 def compile_publication_snapshot(snapshot):
@@ -667,3 +669,84 @@ def test_publication_cannot_silently_lose_missing_referenced_evidence():
     service._settings.snowflake_agent_artifacts_table = "ARTIFACTS"
     with pytest.raises(SnowflakeQueryError, match="evidence is not yet available"):
         service._publication_provenance("42", {"mapping_rows": [{"agent_artifact_id": "missing"}]})
+
+@pytest.mark.parametrize('artifact', ['insert','select'])
+def test_metadata_only_publication_succeeds_when_target_dml_is_forbidden(artifact):
+    service,statements,snapshot=publication_fixture()
+    if artifact=='select':snapshot['mapping_sql']=snapshot['mapping_preview_sql']
+    execute=service._session.sql
+    def read_only_data_tables(sql,params=None):
+        if 'INSERT INTO D.S.T' in sql or 'UPDATE D.S.T' in sql or 'DELETE FROM D.S.T' in sql:
+            raise PermissionError('No target DML permission')
+        return execute(sql,params)
+    service._session.sql=read_only_data_tables
+    result=service.publish_sttm('42',STTMPublishRequest(workspace_snapshot=snapshot),user_id='u')
+    assert result.status=='COMPLETE'
+    assert service._async_jobs.enqueue.call_args.kwargs['payload']['snapshot']['_publication_validation']['validation_kind']=='read_only_definition'
+    assert any(sql=='COMMIT' for sql,_ in statements)
+    assert not any('EXPLAIN USING TEXT INSERT' in sql for sql,_ in statements)
+
+
+def test_source_permission_error_is_specific_and_excludes_native_sql_text():
+    from snowflake.connector.errors import ProgrammingError
+    from app.core.exceptions import AuthorizationError
+    service,statements,snapshot=publication_fixture()
+    original=service._session.sql
+    def execute(sql,params=None):
+        if sql.startswith('EXPLAIN'):
+            raise ProgrammingError(msg='private SQL/bindings must not reach UI',errno=3001,sqlstate='42501',sfqid='safe-query-id')
+        return original(sql,params)
+    service._session.sql=execute
+    with pytest.raises(AuthorizationError) as error:
+        service.publish_sttm('42',STTMPublishRequest(workspace_snapshot=snapshot),user_id='u')
+    assert 'cannot read' in str(error.value) and 'safe-query-id' in str(error.value)
+    assert 'private SQL' not in str(error.value)
+    service.autosave_sttm.assert_not_called()
+
+
+def test_publication_stores_exact_displayed_select_preserving_uploaded_sql_as_provenance():
+    service, statements, snapshot = publication_fixture()
+    snapshot.update(publication_sql_source='compiled',
+        raw_mapping_sql='SELECT broken_old_uploaded_query FROM D.S.A',
+        compiled_mapping_sql=snapshot['mapping_sql'],
+        compiled_mapping_preview_sql='select a.NAME AS NAME from D.S.A a',
+        compiled_mapping_ready=True)
+    displayed=snapshot['compiled_mapping_preview_sql']
+    service.publish_sttm('42', STTMPublishRequest(workspace_snapshot=snapshot), user_id='u')
+    capture=service._async_jobs.enqueue.call_args.kwargs['payload']['snapshot']
+    assert capture['published_mapping_sql']==displayed
+    assert capture['raw_mapping_sql']==snapshot['raw_mapping_sql']
+    assert capture['_publication_validation']['display_sql']==displayed
+    version=next((sql,params) for sql,params in statements if 'INSERT INTO' in sql and 'RAW_MAPPING_SQL' in sql)
+    assert displayed in version[1]
+
+
+def test_publication_rejects_changed_displayed_sql_even_if_execution_insert_is_valid():
+    from app.core.exceptions import AppValidationError
+    service, _, snapshot = publication_fixture()
+    snapshot.update(publication_sql_source='compiled',compiled_mapping_sql=snapshot['mapping_sql'],
+        compiled_mapping_preview_sql="SELECT 'wrong value' AS NAME FROM D.S.A a")
+    with pytest.raises(AppValidationError,match='Displayed SQL'):
+        service.publish_sttm('42',STTMPublishRequest(workspace_snapshot=snapshot),user_id='u')
+    service.autosave_sttm.assert_not_called()
+
+
+def test_publication_display_script_keeps_firm_value_declarations_and_quoted_literals():
+    from app.core.mapping_sql import MappingSqlService
+    from app.schema.mapping_sql import MappingSqlCompileRequest
+    service, _, snapshot = publication_fixture()
+    service.list_project_attributes.return_value=[SimpleNamespace(attribute_name='Firm',attribute_value="O'Brien",attribute_type='VARCHAR')]
+    snapshot['mapping_rows'][0].update(mapping_mode='attribute',attribute_name='Firm',constant_value='$Firm',source_columns=[])
+    snapshot['relation_graph']['value_bindings']=[{'binding_id':'value:name','value':'$Firm','attribute_name':'Firm','data_type':'VARCHAR',
+        'resolved_value':"O'Brien",'resolution_status':'resolved','is_placeholder':True}]
+    compiled=MappingSqlService(session=None,analyst_client=None).compile(MappingSqlCompileRequest(
+        relation_graph=snapshot['relation_graph'],target_table=snapshot['target_table'],validate_with_explain=False,
+        mappings=[{**snapshot['mapping_rows'][0],'status':'MAPPED'}]))
+    assert compiled.script_sql and "O''Brien" in compiled.script_sql
+    snapshot.update(publication_sql_source='compiled',compiled_mapping_sql=compiled.generated_sql,
+        compiled_mapping_script_sql=compiled.script_sql,compiled_mapping_preview_sql=compiled.preview_sql,
+        mapping_sql=compiled.generated_sql,mapping_preview_sql=compiled.preview_sql)
+    service.publish_sttm('42',STTMPublishRequest(workspace_snapshot=snapshot),user_id='u')
+    captured=service._async_jobs.enqueue.call_args.kwargs['payload']['snapshot']
+    assert captured['published_mapping_sql']==compiled.script_sql
+    assert 'SET Firm' in captured['published_mapping_sql']

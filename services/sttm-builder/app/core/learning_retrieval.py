@@ -71,6 +71,65 @@ def invalidate_learning_context_cache() -> None:
         _HANDLE_CACHE.clear()
 
 
+_DEPENDENCY_KEYS = (
+    "name", "alias", "output", "purpose", "path", "condition", "relationship", "join_type",
+    "left_table", "right_table", "left_column", "right_column", "tables_referenced", "output_columns",
+    "grain_evidence",
+)
+_SOURCE_MATCH = {1: "exact_sources", 2: "same_source_system", 3: "semantic_roles", 4: "rule_only"}
+
+
+def _brief(value: Any, *, text: int = 240, items: int = 12) -> Any:
+    """Scalars trimmed, lists shortened, dicts reduced to their naming keys: no SQL bodies."""
+    if isinstance(value, str):
+        return value if len(value) <= text else value[:text] + "..."
+    if isinstance(value, list):
+        return [_brief(item, text=text, items=items) for item in value[:items]]
+    if isinstance(value, dict):
+        return {key: _brief(value[key], text=text, items=items)
+                for key in _DEPENDENCY_KEYS if value.get(key) not in (None, "", [], {})}
+    return value
+
+
+def _compact_pattern(candidate: Any) -> dict[str, Any]:
+    """One target-column recipe with the signals a specialist weighs, and nothing else.
+
+    ``mode``, ``contradiction_count`` and the dependency lists are the same
+    fields FIR uses to decide a pattern needs escalation, so the specialist sees
+    what is complex without a second model pass. Dependencies keep their names
+    and outputs, never their SQL, so one target stays a few thousand tokens.
+    """
+    pattern = candidate.pattern
+    recipe = pattern.mapping_recipe or {}
+    provenance = pattern.provenance or {}
+    return {
+        key: value for key, value in {
+            "pattern_id": pattern.pattern_id,
+            "target_column": pattern.target_contract.get("target_column"),
+            "learned_target_column": pattern.target_contract.get("learned_target_column"),
+            "scope": pattern.scope,
+            "vendor_family": pattern.source_system_profile.get("vendor_family"),
+            "mode": recipe.get("mode"),
+            "source_dependencies": list(recipe.get("source_dependencies") or [])[:12],
+            "expression": _brief(recipe.get("expression"), text=1200),
+            "placeholder": recipe.get("placeholder"),
+            "natural_language_rule": _brief(recipe.get("natural_language_rule"), text=400),
+            "relationship_dependencies": _brief(list(pattern.relationship_dependencies or []), items=4),
+            "derived_dependencies": _brief(list(pattern.derived_dependencies or []), items=4),
+            "business_rationale": _brief(pattern.business_rationale, text=400),
+            "confidence": pattern.confidence,
+            "support_count": pattern.support_count,
+            "contradiction_count": pattern.contradiction_count,
+            "validation_status": pattern.validation_status,
+            "evidence_class": provenance.get("evidence_class"),
+            "source_match": _SOURCE_MATCH.get(candidate.compatibility_tier),
+            "compatibility_decision": candidate.decision if candidate.decision != "unresolved" else None,
+            "adapted_source_columns": list(candidate.adapted_source_columns or [])[:12],
+            "missing_dependencies": list(candidate.missing_dependencies or [])[:6],
+        }.items() if value not in (None, "", [], {})
+    }
+
+
 class LearningRetrievalService:
     """Retrieves and ranks FIR learnings for agent context.
 
@@ -1914,6 +1973,8 @@ class LearningRetrievalService:
         target_columns: list[str],
         source_tables: list[str],
         project_id: str | None = None,
+        target_table: str | None = None,
+        linked_project_ids: list[str] | None = None,
         max_results: int = 10,
     ) -> list[AgentLearning]:
         """Get learnings specific to source mapping operations.
@@ -1935,7 +1996,12 @@ class LearningRetrievalService:
         )
 
         correction_learnings = self._agent_learning_service.get_correction_history(
-            "SOURCE_MAPPING", target_columns, max_results=5
+            "SOURCE_MAPPING",
+            target_columns,
+            max_results=5,
+            target_table=target_table,
+            project_id=project_id,
+            linked_project_ids=linked_project_ids,
         )
 
         all_learnings = learnings + correction_learnings
@@ -2027,6 +2093,7 @@ class LearningRetrievalService:
         project_id: str,
         sttm_id: str,
         user_id: str | None = None,
+        target_table: str | None = None,
     ) -> str:
         """Record a mapping correction to avoid repeating mistakes."""
         return self._agent_learning_service.record_mapping_correction(
@@ -2038,7 +2105,59 @@ class LearningRetrievalService:
             project_id=project_id,
             sttm_id=sttm_id,
             user_id=user_id,
+            target_table=target_table,
         )
+
+    def record_user_preference(
+        self,
+        statement: str,
+        *,
+        scope: str,
+        user_id: str,
+        project_id: str | None = None,
+        subject: str | None = None,
+        conversation_id: str | None = None,
+        run_id: str | None = None,
+    ) -> str:
+        """A durable preference the user stated in conversation, applied to later runs.
+
+        ``scope`` is ``user`` (this user everywhere) or ``project`` (anyone
+        working in this project). It starts as a candidate: it guides the
+        supervisor and is shown to the user, but never overrides evidence.
+        """
+        owner = project_id if scope == "project" else user_id
+        return self._agent_learning_service.record_learning(
+            agent_type="DEEP_AGENT",
+            learning_type="user_preference",
+            summary=statement[:1000],
+            attributes={"scope": scope, "subject": subject, "conversation_id": conversation_id, "run_id": run_id},
+            entity_type=scope,
+            entity_ids={"user_id": user_id, **({"project_id": project_id} if project_id else {})},
+            tags=[f"scope:{scope}", *([f"subject:{subject}"] if subject else [])],
+            confidence=0.8,
+            user_id=user_id,
+            subject_type=scope,
+            subject_key=f"preference:{scope}:{owner}:{hashlib.sha256(statement.strip().lower().encode()).hexdigest()[:16]}",
+            claim_key="user_preference",
+            trust_stage="candidate",
+        )
+
+    def list_user_preferences(self, *, user_id: str, project_id: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        """Active preferences for this user and, when given, this project; newest first."""
+        schema = self._settings.qualify_metadata_object_name("TBL_AGENT_LEARNINGS")
+        rows = self._session.sql(
+            f"""SELECT LEARNING_ID, SUMMARY, ATTRIBUTES:scope::STRING SCOPE, ATTRIBUTES:subject::STRING SUBJECT,
+                       CREATED_AT
+                FROM {schema}
+                WHERE LEARNING_TYPE = 'user_preference' AND STATUS = 'active'
+                  AND COALESCE(TRUST_STAGE, '') <> 'superseded'
+                  AND ((ENTITY_TYPE = 'user' AND ENTITY_IDS:user_id::STRING = ?)
+                       OR (ENTITY_TYPE = 'project' AND ENTITY_IDS:project_id::STRING = COALESCE(?, '')))
+                ORDER BY CREATED_AT DESC LIMIT ?""",
+            [user_id, project_id or "", int(limit)],
+        ).collect()
+        return [{"learning_id": row["LEARNING_ID"], "statement": row["SUMMARY"], "scope": row["SCOPE"],
+                 "subject": row["SUBJECT"]} for row in rows]
 
     def record_transformation_pattern(
         self,
@@ -2370,3 +2489,219 @@ class LearningRetrievalService:
         except Exception as exc:
             logger.warning("Failed to record FIR recommendation success: %s", exc)
             return False
+
+    def get_learning_context(
+        self,
+        *,
+        task: str,
+        subject_keys: list[str],
+        project_id: str,
+        linked_project_ids: list[str] | None = None,
+        budget: int = 20,
+    ) -> dict[str, Any]:
+        """Return compact, exact learning cards and IDs for one workflow node."""
+        if not subject_keys or budget <= 0:
+            return {"task": task, "cards": [], "retrieved_learning_ids": []}
+        allowed_projects = sorted({project_id, *(linked_project_ids or [])})
+        keys_sql = ", ".join(self._quote(value) for value in subject_keys)
+        projects_sql = ", ".join(self._quote(value) for value in allowed_projects)
+        rows = self._session.sql(
+            f"""
+            SELECT LEARNING_ID, SUBJECT_TYPE, SUBJECT_KEY, CLAIM_KEY, SUMMARY,
+                   CONFIDENCE, TRUST_STAGE, EVIDENCE_IDS, ATTRIBUTES,
+                   CASE
+                     WHEN LEARNING_TYPE IN ('mapping_correction','mapping_edit') THEN 1
+                     WHEN TRUST_STAGE = 'outcome' THEN 2
+                     WHEN TRUST_STAGE = 'validated' THEN 3
+                     ELSE 7
+                   END AS RETRIEVAL_PRIORITY
+            FROM {self._settings.qualify_table_name('TBL_AGENT_LEARNINGS')}
+            WHERE STATUS = 'active'
+              -- Deep Agent learnings start as quarantined candidates; only
+              -- validated or outcome-backed ones may inform retrieval.
+              AND (COALESCE(AGENT_TYPE, '') <> 'DEEP_MIGRATION' OR TRUST_STAGE IN ('validated', 'outcome'))
+              AND SUBJECT_KEY IN ({keys_sql})
+              AND ENTITY_IDS:project_id::STRING IN ({projects_sql})
+              AND TRUST_STAGE NOT IN ('draft_candidate','contested','superseded')
+            ORDER BY RETRIEVAL_PRIORITY, CONFIDENCE DESC, CREATED_AT DESC
+            LIMIT {min(int(budget), 100)}
+            """
+        ).collect()
+        cards: list[dict[str, Any]] = []
+        ids: list[str] = []
+        for row in rows:
+            data = row.as_dict()
+            learning_id = str(data.get("LEARNING_ID") or "")
+            attributes = data.get("ATTRIBUTES") or {}
+            if isinstance(attributes, str):
+                attributes = json.loads(attributes)
+            ids.append(learning_id)
+            cards.append(
+                {
+                    "learning_id": learning_id,
+                    "subject_type": data.get("SUBJECT_TYPE"),
+                    "subject_key": data.get("SUBJECT_KEY"),
+                    "claim_key": data.get("CLAIM_KEY"),
+                    "summary": data.get("SUMMARY"),
+                    "confidence": float(data.get("CONFIDENCE") or 0),
+                    "trust_stage": data.get("TRUST_STAGE"),
+                    "evidence_ids": list(data.get("EVIDENCE_IDS") or []),
+                    "structured_rule": {key: attributes[key] for key in (
+                        "target_table", "target_column", "source_tables", "source_columns",
+                        "correct_source", "preprocessing_rule", "preprocessing_rule_type",
+                        "expression", "constant_value", "relationships", "dependencies",
+                        "provenance", "approval_status", "contract_version", "semantic_version"
+                    ) if key in attributes},
+                }
+            )
+        return {"task": task, "cards": cards, "retrieved_learning_ids": ids}
+
+
+    def get_relationship_learnings(self, *, table_names: list[str], budget: int) -> list[dict]:
+        """Join learnings whose two tables are named like current tables, any schema or project.
+
+        Matching is by table name only; callers translate the rows onto
+        identically shaped current tables (``structural_precedents``) and
+        verify every resulting join against the data. Both the structured FQN
+        and the legacy ``str(TableRef)`` attribute forms are matched.
+        """
+        names = sorted({str(value).strip('"').upper() for value in table_names if str(value or "").strip()})
+        if not names or budget <= 0:
+            return []
+        leaf = ("UPPER(COALESCE(REGEXP_SUBSTR(ATTRIBUTES:{side}::STRING, '''table'': ''([^'']+)''', 1, 1, 'e', 1), "
+                "SPLIT_PART(ATTRIBUTES:{side}::STRING, '.', -1)))")
+        rows = self._session.sql(
+            f"""SELECT LEARNING_ID, CONFIDENCE, TRUST_STAGE, ATTRIBUTES FROM IDENTIFIER(?)
+                WHERE STATUS='active' AND LEARNING_TYPE='table_relationship'
+                AND (COALESCE(AGENT_TYPE,'') <> 'DEEP_MIGRATION' OR TRUST_STAGE IN ('validated','outcome'))
+                AND COALESCE(TRUST_STAGE,'evidence') NOT IN ('draft_candidate','contested','superseded')
+                AND ARRAY_CONTAINS(TO_VARIANT({leaf.format(side='left_table')}), PARSE_JSON(?))
+                AND ARRAY_CONTAINS(TO_VARIANT({leaf.format(side='right_table')}), PARSE_JSON(?))
+                ORDER BY CONFIDENCE DESC, CREATED_AT DESC LIMIT ?""",
+            [self._settings.qualify_table_name('TBL_AGENT_LEARNINGS'), json.dumps(names), json.dumps(names),
+             min(int(budget), 500)],
+        ).collect()
+        learnings = []
+        for row in rows:
+            data = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+            attributes = data.get("ATTRIBUTES") or {}
+            if isinstance(attributes, str):
+                try:
+                    attributes = json.loads(attributes)
+                except json.JSONDecodeError:
+                    continue
+            learnings.append({"learning_id": data.get("LEARNING_ID"), "confidence": data.get("CONFIDENCE"),
+                              "trust_stage": data.get("TRUST_STAGE"), "attributes": attributes})
+        return learnings
+
+
+    def get_source_design_evidence(self, *, target_table: str, project_ids: list[str], budget: int) -> dict:
+        """Retrieve graph-level legacy evidence even when SUBJECT_KEY is absent."""
+        from app.core.learning_normalization import normalize_legacy_learning
+        if not project_ids or budget <= 0:
+            return {"cards": [], "retrieved_learning_ids": []}
+        rows = self._session.sql(
+            """SELECT * FROM IDENTIFIER(?) WHERE STATUS='active'
+                AND (COALESCE(AGENT_TYPE,'') <> 'DEEP_MIGRATION' OR TRUST_STAGE IN ('validated','outcome'))
+                AND UPPER(ATTRIBUTES:target_table::STRING)=UPPER(?)
+                AND ARRAY_CONTAINS(TO_VARIANT(ENTITY_IDS:project_id::STRING),PARSE_JSON(?))
+                AND COALESCE(TRUST_STAGE,'evidence') NOT IN ('draft_candidate','contested','superseded')
+                AND LEARNING_TYPE IN ('table_relationship','cte_lineage','transformation_pattern',
+                                      'source_selection_pattern','mapping_dependency','column_dependency')
+                ORDER BY LEARNING_TYPE, CREATED_AT DESC LIMIT ?""",
+            [self._settings.qualify_table_name('TBL_AGENT_LEARNINGS'),target_table,
+             json.dumps(sorted(set(project_ids))), min(budget,100)],
+        ).collect()
+        cards=[normalize_legacy_learning(row.as_dict()) for row in rows]
+        return {"cards":cards,"retrieved_learning_ids":[card['learning_id'] for card in cards]}
+
+
+    def get_specialist_learning(
+        self,
+        *,
+        project_id: str,
+        target_table: str,
+        target_columns: list[str],
+        source_tables: list[str],
+        source_columns: list[str] | None = None,
+        source_column_profiles: list[dict[str, Any]] | None = None,
+        target_agent: str = "AGT_SOURCE_MAPPING",
+        linked_project_ids: list[str] | None = None,
+        crm_family: str | None = None,
+        per_column: int = 2,
+        recommendation_limit: int = 8,
+    ) -> dict[str, Any]:
+        """Target-column recipes and stored FIR recommendations for the mapping specialists.
+
+        The same two sources the Auto Map action sends AGT_SOURCE_MAPPING and
+        AGT_TRANSFORMATION_RULE. Both are reads of already-computed rows (one
+        query, one procedure call); nothing here calls a model.
+        """
+        patterns: list[dict[str, Any]] = []
+        recommendations: list[dict[str, Any]] = []
+        if self._target_pattern_service is not None and target_table and target_columns:
+            try:
+                candidates = self._target_pattern_service.retrieve_candidates(
+                    target_table=target_table, target_columns=target_columns, canonical_target_scope=True,
+                    source_tables=source_tables, source_columns=source_columns,
+                    source_column_profiles=source_column_profiles,
+                    crm_family=crm_family, project_id=project_id or None,
+                    limit=min(max(len(target_columns) * per_column * 2, 20), 120),
+                )
+                kept: dict[str, int] = {}
+                for candidate in candidates:
+                    compact = _compact_pattern(candidate)
+                    column = str(compact.get("target_column") or "").upper()
+                    if kept.get(column, 0) >= per_column:
+                        continue
+                    kept[column] = kept.get(column, 0) + 1
+                    patterns.append(compact)
+            except Exception as exc:
+                logger.warning("Target-column FIR patterns are unavailable for the specialists: %s", exc)
+        if source_tables or target_table:
+            try:
+                recommendations = self._get_fir_recommendations_for_context(
+                    project_id=project_id, source_tables=list(source_tables), target_table=target_table,
+                    target_columns=list(target_columns), target_agent=target_agent,
+                    linked_project_ids=list(linked_project_ids or []),
+                )[:recommendation_limit]
+            except Exception as exc:
+                logger.warning("FIR recommendations are unavailable for the specialists: %s", exc)
+        return {
+            "target_mapping_patterns": patterns,
+            "fir_recommendations": recommendations,
+            "retrieved_pattern_ids": [item["pattern_id"] for item in patterns if item.get("pattern_id")],
+            "retrieved_recommendation_ids": [
+                str(item.get("recommendation_id")) for item in recommendations if item.get("recommendation_id")
+            ],
+        }
+
+
+    def record_relationship_learning(self, *, attributes: dict[str, Any], summary: str, confidence: float,
+                                     trust_stage: str, entity_ids: dict[str, Any], user_id: str | None,
+                                     evidence_ids: list[str]) -> str:
+        """Persist one structured, fingerprinted join so later projects can reuse it."""
+        identity = json.dumps([attributes.get("left_table"), attributes.get("right_table"),
+                               attributes.get("conditions"), attributes.get("literal_filters") or []], sort_keys=True)
+        return self._agent_learning_service.record_learning(
+            agent_type="DEEP_MIGRATION", learning_type="table_relationship", summary=summary,
+            attributes=attributes, entity_type="relationship", entity_ids=entity_ids,
+            tags=["relationship", trust_stage], confidence=confidence, user_id=user_id,
+            subject_type="relationship",
+            subject_key="relationship:" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32],
+            claim_key="table_relationship", trust_stage=trust_stage, evidence_ids=evidence_ids,
+        )
+
+
+    def record_validation_outcome(
+        self,
+        learning_ids: list[str],
+        *,
+        passed: bool,
+        evidence_id: str,
+    ) -> None:
+        self._agent_learning_service.record_validation_outcome(
+            learning_ids,
+            passed=passed,
+            evidence_id=evidence_id,
+        )

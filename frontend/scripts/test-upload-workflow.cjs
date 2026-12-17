@@ -107,7 +107,9 @@ assert.ok(!allInvalid.sql.includes('SELECT'));
 assert.equal(buildCteDraft({graph:mixedGraph,drivingId:mixedCaseSource.id,mappings:[]}).shownCount,0);
 const valueRows=[{...threeRows[0],mappingMode:'constant',constantValue:'firm',targetType:'TEXT'},
   {...threeRows[1],mappingMode:'attribute',constantValue:null,attributeName:'Firm'}];
-assert.equal(buildCteDraft({graph:mixedGraph,drivingId:mixedCaseSource.id,mappings:valueRows}).shownCount,1);
+const firmValueDraft = buildCteDraft({graph:mixedGraph,drivingId:mixedCaseSource.id,mappings:valueRows});
+assert.equal(firmValueDraft.shownCount,2);
+assert.ok(firmValueDraft.sql.includes('$Firm'));
 const missingJoin={...mixedGraph,edges:[{left_relation_id:mixedCaseSource.id,right_relation_id:'missing'}]};
 assert.equal(buildCteDraft({graph:missingJoin,drivingId:mixedCaseSource.id,mappings:threeRows}).status,'blocked');
 const draftGraph = {nodes:[{relation_id:'driver',kind:'DERIVED_SOURCE',alias:'cte_source',
@@ -118,11 +120,11 @@ const cteDraft = buildCteDraftSql({graph:draftGraph,drivingId:'driver',mappings:
 assert.match(cteDraft,/FROM cte_source AS cte_source/);
 assert.match(cteDraft,/WHERE ACTIVE = TRUE/);
 assert.match(cteDraft,/cte_source\."ID"\s+AS TARGET_ID/);
-assert.match(buildCteDraftSql({graph:draftGraph,drivingId:'driver',mappings:[{...draftRows[0],sourceColumn:'D.S.A.ID'}]}),/TARGET_ID: review/);
+assert.match(buildCteDraftSql({graph:draftGraph,drivingId:'driver',mappings:[{...draftRows[0],sourceColumn:'D.S.A.ID'}]}),/TARGET_ID: check/);
 assert.ok(!buildCteDraftSql({graph:draftGraph,drivingId:'driver',mappings:[{...draftRows[0],sourceColumn:'D.S.A.ID'}]}).includes('FROM accounts'));
 const expressionDraft = buildCteDraftSql({graph:draftGraph,drivingId:'driver',mappings:[{...draftRows[0],expression:"'accounts.ID' || TRIM(cte_source.ID)"}]});
 assert.ok(expressionDraft.includes("'accounts.ID' || TRIM(cte_source.\"ID\")"));
-assert.match(buildCteDraftSql({graph:draftGraph,drivingId:'driver',mappings:[{...draftRows[0],expression:'(SELECT ID FROM D.S.A)'}]}),/TARGET_ID: review/);
+assert.match(buildCteDraftSql({graph:draftGraph,drivingId:'driver',mappings:[{...draftRows[0],expression:'(SELECT ID FROM D.S.A)'}]}),/TARGET_ID: check/);
 console.log('CTE drafts retain driver filters and flag unresolved parent references.');
 const workspace = buildSqlUploadWorkspace(upload);
 assert.equal(workspace.targetTableFqn,null);
@@ -168,8 +170,8 @@ assertSnapshot(workspace);
 const {buildMappingExpression: constantExpression} = load('../src/features/sttm/mapping/mapping-utils.ts');
 for (const [token, value] of [
   ["'O''Brien'", "O'Brien"], ["'''Current Client'''", "'Current Client'"],
-  ["'a''''b'", "a''b"], ["'a' || 'b'", "'a' || 'b'"],
-  ["'unterminated", "'unterminated"], ['42', '42'], ['TRUE', 'TRUE'],
+  ["'a''''b'", "a''b"],
+  ['42', '42'], ['TRUE', 'TRUE'],
   ['NULL', 'NULL'], ['$MissingValue', '$MissingValue'],
 ]) {
   const imported = buildSqlUploadWorkspace({asset_id:'constant-token',parsed_summary:{column_mappings:[
@@ -177,6 +179,25 @@ for (const [token, value] of [
   ]}});
   assert.equal(imported.mappings[0].constantValue,value);
 }
+for (const expression of ["'a' || 'b'", "TO_CHAR(CURRENT_DATE(), 'YYYY-MM-DD')"]) {
+  const imported = buildSqlUploadWorkspace({asset_id:'scalar-expression',parsed_summary:{column_mappings:[
+    {target_alias:'VALUE',mapping_mode:'constant',constant_value:expression},
+  ]}});
+  assert.equal(imported.mappings[0].constantValue,null);
+  assert.equal(imported.mappings[0].expression,expression);
+  assert.equal(imported.mappings[0].rule,'Custom');
+}
+const {withProjectValueDeclarations} = load('../src/features/sttm/mapping/project-attribute-utils.ts');
+const sqlWithValues = withProjectValueDeclarations("SELECT $Firm, $total, $blank, '$ignored' -- $ignored", [
+  {attribute_name:'Firm',attribute_type:'TEXT',attribute_value:"O'Brien"},
+  {attribute_name:'TOTAL',attribute_type:'NUMBER',attribute_value:'12.5'},
+  {attribute_name:'Blank',attribute_type:'TEXT',attribute_value:''},
+  {attribute_name:'ignored',attribute_type:'TEXT',attribute_value:'not referenced'},
+]);
+assert.match(sqlWithValues,/SET Firm = 'O''Brien';/);
+assert.match(sqlWithValues,/SET TOTAL = 12\.5;/);
+assert.match(sqlWithValues,/SET Blank = '';/);
+assert.doesNotMatch(sqlWithValues,/SET ignored/);
 assert.equal(constantExpression({mappingMode:'constant',constantValue:"'Current Client'",targetType:'TEXT'}),
   "'''Current Client'''");
 // Byte-exact lexer checks complement the real-parser pipeline below: the parser
@@ -208,8 +229,35 @@ for (const identity of ['D.S.EXACT', '"Db"."Schema.With.Dot"."MixedCase"']) {
     import_preview:{table_references:[reference]}});
   assert.deepEqual(exactWorkspace.sourceTableFqns,[identity]);
   assert.deepEqual(exactWorkspace.unresolvedSourceTables,[identity]);
+  assert.deepEqual(exactWorkspace.unresolvedSourceIdentities,[]);
   assert.equal(exactWorkspace.drivingTableId,identity);
 }
+const ambiguousClauseUpload = {
+  asset_id: 'ambiguous-status',
+  parsed_summary: { source_clause_diagnostics: ['WHERE: STATUS'] },
+  import_preview: { sql: "SELECT 'replacement' AS STATUS FROM D.S.T WHERE STATUS = 'active'" },
+};
+const originalUpload = structuredClone(ambiguousClauseUpload);
+assert.throws(() => buildSqlUploadWorkspace(ambiguousClauseUpload), /qualify input columns.*WHERE: STATUS/);
+assert.deepEqual(ambiguousClauseUpload, originalUpload);
+// The durable receipt publishes a parsed preview before its catalog pass.
+const householdSources = [
+  'D.OPS.COUNTRY_CODES', 'D.OPS.STATE_CODES', 'D.TRANSFORM_MASTER.MAPPER_USER',
+  'D.TRANSFORM_MASTER.MAPPER_CONTACT_MASTER', 'D.TRANSFORM_MASTER.MAPPER_HH_MASTER',
+  'D.TRANSFORM_MASTER.MAPPER_OPPORTUNITY_MASTER',
+];
+const household = buildSqlUploadWorkspace({
+  asset_id:'transform-household',
+  parsed_summary:{source_tables:householdSources,column_mappings:[{target_alias:'NAME',transformation:'TRIM(S.NAME)'}]},
+  import_preview:{table_references:householdSources.map(raw_identifier=>({
+    raw_identifier,resolved_fqn:raw_identifier,reference_role:'source',
+    resolution_status:'resolved',semantic_status:'pending',
+  }))},
+});
+assert.deepEqual(household.sourceTableFqns, householdSources);
+assert.deepEqual(household.unresolvedSourceTables, householdSources);
+assert.deepEqual(household.unresolvedSourceIdentities, []);
+assert.equal(household.mappings.length, 1);
 for (const identity of ['ACCOUNTS', 'S.ACCOUNTS', 'D.S.ACCOUNTS.EXTRA', 'D.S.T; DROP TABLE D.S.T']) {
   assert.throws(() => buildSqlUploadWorkspace({asset_id:'invalid-unknown',parsed_summary:{source_tables:[identity]},
     import_preview:{table_references:[]}}), /source identities/);
@@ -261,12 +309,12 @@ assert.match(readable,/SELECT contacts.ID/);
 assert.match(readable,/FROM D.S.CONTACTS AS contacts WHERE contacts.ID/);
 assert.ok(readable.includes(`'${alias}.ID'`));
 assert.ok(readable.endsWith(`-- ${alias}`));
-assert.equal(readablePreviewSql(`WITH contacts AS (SELECT 1) ${sql}`,nodes),`WITH contacts AS (SELECT 1) ${sql}`);
+assert.match(readablePreviewSql(`WITH contacts AS (SELECT 1) ${sql}`,nodes), /contacts_1/);
 assert.equal(readablePreviewSql(`SELECT "${alias}".ID FROM D.S.CONTACTS ${alias}`,nodes),`SELECT "${alias}".ID FROM D.S.CONTACTS ${alias}`);
 const collisionNodes = [...nodes,{identity:'D.OTHER.CONTACTS',alias:relationAliasFor('D.OTHER.CONTACTS')}];
 const collisionReadable = readablePreviewSql(sql,collisionNodes);
-assert.match(collisionReadable,/SELECT contacts_1.ID/);
-assert.match(collisionReadable,/FROM D.S.CONTACTS AS contacts_1 WHERE contacts_1.ID/);
+assert.match(collisionReadable,/SELECT contacts_s.ID/);
+assert.match(collisionReadable,/FROM D.S.CONTACTS AS contacts_s WHERE contacts_s.ID/);
 assert.ok(collisionReadable.includes(`'${alias}.ID'`));
 assert.ok(collisionReadable.endsWith(`-- ${alias}`));
 const legacySql = "accounts.ID = target.ID AND note = 'accounts.ID' -- accounts.ID\n/* accounts.ID */ SELECT \"accounts.ID\", $$accounts.ID$$, accounts.NAME";
@@ -500,3 +548,31 @@ if (process.argv.includes('--stdin')) {
     retainedDependencies:snapshot.derived_sources.filter(cte=>!cte.is_selected).map(cte=>cte.name),
     sources:actual.sourceTableFqns.length,joins:actual.relationships.length}));
 }
+
+// A normal assistant-created CTE needs the same public-name binding as an
+// uploaded SQL CTE. Compiler instance aliases remain unique and authoritative.
+const assistantCte={...mixedCaseSource,id:'derived-native-123',sourceName:'PARSED_INCOME_CENTS',
+  queryScope:null,isSelected:true,outputColumns:[{name:'TOTAL_AMOUNT_CENTS_NUMERIC',data_type:'NUMBER'}]};
+const assistantGraph=buildCompilerRelationGraph({sourceTables:[],derivedSources:[assistantCte],relationships:[],mappings:[]});
+assert.equal(assistantGraph.nodes[0].original_cte_name,'PARSED_INCOME_CENTS');
+assert.equal(canonicalizeCteReferences('PARSED_INCOME_CENTS.TOTAL_AMOUNT_CENTS_NUMERIC / 100.0',assistantGraph),
+  `${assistantGraph.nodes[0].alias}.TOTAL_AMOUNT_CENTS_NUMERIC / 100.0`);
+
+const publicationState={action:'publish',page:'summary',surface:'MAPPING',sourceTables:[],derivedSources:[],mappings:[],relationships:[]};
+assert.equal(buildWorkbenchContextSnapshot({...publicationState,compiledMappingReady:true,
+  compiledMappingContextHash:'sha256:current',compiledMappingSql:'INSERT INTO D.S.T SELECT 1',
+  compiledMappingPreviewSql:'SELECT 1'}).publication_sql_source,'compiled');
+assert.equal(buildWorkbenchContextSnapshot({...publicationState,compiledMappingReady:false,
+  compiledMappingContextHash:'sha256:old'}).publication_sql_source,'authored');
+
+// Native Loan Income scalar rules remain readable before a compiler response.
+const scalarGraph={nodes:[{relation_id:'current',kind:'DERIVED_SOURCE',alias:'parsed_current',original_cte_name:'parsed',
+ sql_text:'SELECT FLAG, AMOUNT, CREATED FROM D.S.T', output_columns:['FLAG','AMOUNT','CREATED'].map(name=>({name}))}],edges:[]};
+const scalarRows=[
+ {targetColumn:'TYPE',expression:"CASE WHEN TRY_TO_BOOLEAN(TRIM(parsed.FLAG)) = TRUE THEN 'Automatic' ELSE 'Manual' END"},
+ {targetColumn:'AMOUNT',expression:'CAST(parsed.AMOUNT / 100.0 AS NUMBER(15,2))'},
+ {targetColumn:'CREATED',expression:'TRY_CAST(parsed.CREATED AS TIMESTAMP_NTZ(9))'},
+].map((row,index)=>({id:String(index),mappingMode:'source',status:'MAPPED',rule:'Custom',...row}));
+const scalarDraft=buildCteDraft({graph:scalarGraph,drivingId:'current',mappings:scalarRows});
+assert.equal(scalarDraft.status,'complete');assert.equal(scalarDraft.shownCount,3);
+assert.match(scalarDraft.sql,/parsed_current\."FLAG"/);assert.doesNotMatch(scalarDraft.sql,/parsed\.FLAG/);

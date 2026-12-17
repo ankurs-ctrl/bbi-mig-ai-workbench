@@ -708,3 +708,116 @@ def test_actual_private_worker_router_handles_all_37_targets_without_saving_mapp
     assert len(response.result.mappings) == 37
     assert all(item.source_attributes == ["a.X47"] for item in response.result.mappings.values())
     assert len(agent.calls) == 2
+
+def test_exact_multi_read_reserves_framing_before_accepting_minimum_page():
+    from app.core.agent_payload_budget import AgentPayloadBudgetError
+    store=AutoMapContext(payload(24,description_size=0))
+    operations=[{"operation":"column","relation":store.target_table,"column":f"NAME{i}"} for i in range(24)]
+    query=request(store,'multi_read',reads=operations)
+    overhead=len(encoded({"operation":"multi_read","snapshot_hash":store.snapshot_hash,
+        "results":[{"request":op,"result":{}} for op in operations]}).encode())
+    # 2080 passes the old 2048 guard, but leaves only 980 after framing;
+    # the minimum complete page needs 1024. Nothing may be acknowledged.
+    total=overhead+512+24*2080
+    with pytest.raises(AgentPayloadBudgetError):
+        store.read_many(query,max_bytes=32768,max_total_bytes=total)
+    assert not store.reads and not store.cursors
+
+
+def test_exact_hydration_splits_budget_only_groups_without_losing_targets():
+    from app.core.automap_exact_reads import read_operations
+    store=AutoMapContext(payload(24,description_size=0))
+    operations=[{"operation":"column","relation":store.target_table,"column":f"NAME{i}"} for i in range(24)]
+    overhead=len(encoded({"operation":"multi_read","snapshot_hash":store.snapshot_hash,
+        "results":[{"request":op,"result":{}} for op in operations]}).encode())
+    total=overhead+512+24*2080
+    settings=SimpleNamespace(agent_outbound_message_max_bytes=total,automap_context_max_operations=64)
+    results=[];events=[]
+    count=read_operations(store,operations,settings=settings,results=results,events=events,remaining=lambda:10)
+    assert count==24 and len(results)==24
+    assert all(item['result']['complete'] for item in results)
+    assert {item['request']['column'] for item in results}=={f'NAME{i}' for i in range(24)}
+    assert all(not event.get('error') for event in events)
+
+
+def test_saved_projection_columns_are_not_population_dependencies_for_every_target():
+    value = payload(description_size=0)
+    graph = value['context']['relation_graph']
+    graph['nodes'][0]['output_columns'].extend([
+        {'name': 'UNRELATED', 'data_type': 'TEXT'}, {'name': 'ACTIVE', 'data_type': 'BOOLEAN'},
+        {'name': 'SORT_KEY', 'data_type': 'NUMBER'}])
+    value['context']['workspace_context'] = {'filters': {'base_query_sql':
+        'SELECT a.UNRELATED AS OLD_TARGET, a.SORT_KEY + 1 AS sort_alias FROM D.S.A a '
+        'WHERE a.ACTIVE = TRUE ORDER BY sort_alias'}}
+    store = AutoMapContext(value)
+    operations = store.required_operations('NAME0', {})
+    columns = {item['column'] for item in operations if item['operation'] == 'column'}
+    assert 'ACTIVE' in columns and 'SORT_KEY' in columns
+    assert 'UNRELATED' not in columns
+    assert store.original['context']['workspace_context'] == value['context']['workspace_context']
+
+
+@pytest.mark.parametrize('query,expected,excluded', [
+    ('SELECT DISTINCT a.UNRELATED FROM D.S.A a', {'UNRELATED'}, set()),
+    ('SELECT a.UNRELATED FROM D.S.A a GROUP BY 1', {'UNRELATED'}, set()),
+    ('SELECT a.UNRELATED FROM D.S.A a ORDER BY 1', {'UNRELATED'}, set()),
+    ('WITH prepared AS (SELECT a.UNRELATED, a.ACTIVE FROM D.S.A a WHERE a.ACTIVE = TRUE) '
+     'SELECT prepared.UNRELATED FROM prepared', {'ACTIVE'}, {'UNRELATED'}),
+    ('SELECT a.UNRELATED FROM D.S.A a WHERE a.X47 IN (SELECT a.UNRELATED FROM D.S.A a)',
+     {'X47', 'UNRELATED'}, set()),
+    ('SELECT a.SORT_KEY + 1 AS first_alias, first_alias + 1 AS second_alias, a.UNRELATED '
+     'FROM D.S.A a ORDER BY second_alias', {'SORT_KEY'}, {'UNRELATED'}),
+])
+def test_population_reads_keep_cte_filters_subquery_operands_and_alias_dependencies(query, expected, excluded):
+    value = payload(description_size=0)
+    value['context']['relation_graph']['nodes'][0]['output_columns'].extend([
+        {'name': name, 'data_type': 'TEXT'} for name in ('UNRELATED', 'ACTIVE', 'SORT_KEY')])
+    value['context']['workspace_context'] = {'filters': {'base_query_sql': query}}
+    store = AutoMapContext(value)
+    columns = {item['column'] for item in store.required_operations('NAME0', {}) if item['operation'] == 'column'}
+    assert expected <= columns
+    assert not excluded & columns
+
+
+def test_budget_failure_after_a_sibling_read_rolls_back_the_whole_group(monkeypatch):
+    from app.core.agent_payload_budget import AgentPayloadBudgetError
+    store = AutoMapContext(payload(2, description_size=0))
+    store.read(request(store, 'column', relation='a', column='X47'), max_bytes=12000)
+    fields = ('reads', 'cursors', 'pages_read', 'discovered', 'evidence',
+              'historical_dependencies', 'historical_dependency_owners')
+    before = {key: deepcopy(getattr(store, key)) for key in fields}
+    original = store.read
+    attempts = []
+    def constrained(query, **kwargs):
+        attempts.append(query['column'])
+        if query['column'] == 'NAME1':
+            raise AgentPayloadBudgetError('Complete second record cannot fit')
+        return original(query, **kwargs)
+    monkeypatch.setattr(store, 'read', constrained)
+    operations = [{'operation': 'column', 'relation': store.target_table, 'column': name}
+                  for name in ('NAME0', 'NAME1')]
+    with pytest.raises(AgentPayloadBudgetError):
+        store.read_many(request(store, 'multi_read', reads=operations), max_bytes=12000, max_total_bytes=65536)
+    assert attempts == ['NAME0', 'NAME1']
+    assert {key: getattr(store, key) for key in fields} == before
+
+
+def test_specialist_selected_recipe_reads_its_own_frozen_dependencies():
+    value = payload(description_size=0)
+    value['context']['learning_context']['target_mapping_patterns'] = [{'pattern': {
+        'target_contract': {'target_column': 'NAME0'}, 'pattern_id': 'specialist-recipe',
+        'derived_dependencies': [{'sql_text': 'SELECT X47 FROM D.S.A ' * 160, 'population': 'all rows'}],
+    }}]
+    store = AutoMapContext(value)
+    store.discover_batch(lambda targets: {target: {'diagnostics': {'status': 'no_match'}} for target in targets})
+    store.read(request(store, 'evidence', target='NAME0', category='target_mapping_patterns'), max_bytes=12000)
+    source = {'source_attributes': ['a.X47']}
+    store.read_required_contracts('NAME0', source)
+    rule = {**source, 'used_learning_ids': ['specialist-recipe']}
+    assert any(item.startswith('derived dependency:') for item in store.missing_reads('NAME0', rule))
+    store.read_required_contracts('NAME0', rule)
+    assert not store.missing_reads('NAME0', rule)
+    events = set(store.reads)
+    store.read_required_contracts('NAME0', rule)
+    assert store.reads == events
+    assert store.original == value

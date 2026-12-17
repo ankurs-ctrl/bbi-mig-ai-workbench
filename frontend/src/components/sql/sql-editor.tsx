@@ -1,7 +1,7 @@
 'use client';
 import { AiaBox } from '@/components/ui';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import {
   SQL_FUNCTION_CATEGORIES,
@@ -35,6 +35,7 @@ export function SqlEditor({
   placeholder = '-- Write SQL here',
   emptyText = '-- No SQL to display',
   showCopy = false,
+  copyTourTarget,
   onCopy,
   onCopySuccess,
   onCopyError,
@@ -54,9 +55,17 @@ export function SqlEditor({
   maxHeight,
   className,
   sx,
+  insertAtCursorRef,
+  undoHistory = false,
+  historyKey = null,
 }: SqlEditorProps) {
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const selectionRef = useRef({ start: 0, end: 0 });
+  const pastRef = useRef<string[]>([]);
+  const futureRef = useRef<string[]>([]);
+  const skipHistoryRef = useRef(false);
+  const historyValueRef = useRef(value);
+  const historyKeyRef = useRef(historyKey);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState<SqlFunctionCategoryId>(
     defaultFunctionCategory,
@@ -79,6 +88,50 @@ export function SqlEditor({
       };
 
   useEffect(() => {
+    if (!undoHistory) return;
+    if (historyKeyRef.current !== historyKey) {
+      historyKeyRef.current = historyKey;
+      pastRef.current = [];
+      futureRef.current = [];
+      skipHistoryRef.current = false;
+      historyValueRef.current = value;
+      return;
+    }
+    if (skipHistoryRef.current) {
+      skipHistoryRef.current = false;
+      historyValueRef.current = value;
+      return;
+    }
+    if (value === historyValueRef.current) return;
+    pastRef.current.push(historyValueRef.current);
+    if (pastRef.current.length > 100) pastRef.current.shift();
+    futureRef.current = [];
+    historyValueRef.current = value;
+  }, [historyKey, undoHistory, value]);
+
+  const handleHistoryKeyDown = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!undoHistory || readOnly || !onChange) return;
+    const modifier = event.ctrlKey || event.metaKey;
+    const undo = modifier && !event.shiftKey && event.key.toLowerCase() === 'z';
+    const redo = modifier && (event.key.toLowerCase() === 'y' || (event.shiftKey && event.key.toLowerCase() === 'z'));
+    if (!undo && !redo) return;
+    event.preventDefault();
+    if (undo) {
+      const previous = pastRef.current.pop();
+      if (previous === undefined) return;
+      futureRef.current.push(value);
+      skipHistoryRef.current = true;
+      onChange(previous);
+      return;
+    }
+    const next = futureRef.current.pop();
+    if (next === undefined) return;
+    pastRef.current.push(value);
+    skipHistoryRef.current = true;
+    onChange(next);
+  }, [onChange, readOnly, undoHistory, value]);
+
+  useEffect(() => {
     if (!copyFeedback) return;
     const timeout = window.setTimeout(() => setCopyFeedback(null), COPY_FEEDBACK_MS);
     return () => window.clearTimeout(timeout);
@@ -98,8 +151,10 @@ export function SqlEditor({
     (snippet: string, options?: SqlInsertOptions) => {
       if (readOnly || !onChange) return;
 
-      const { start, end } = selectionRef.current;
-      const result = insertSqlSnippet(editorRef.current?.value ?? value, snippet, start, end, options);
+      const editor = editorRef.current;
+      const start = editor?.selectionStart ?? selectionRef.current.start;
+      const end = editor?.selectionEnd ?? selectionRef.current.end;
+      const result = insertSqlSnippet(editor?.value ?? value, snippet, start, end, options);
       onChange(result.nextValue);
 
       requestAnimationFrame(() => {
@@ -120,6 +175,12 @@ export function SqlEditor({
     selectionRef.current = { start, end };
   }, []);
 
+  // Assigned during render so a sidebar click always sees the latest insert,
+  // including after the editor loses focus.
+  if (insertAtCursorRef) {
+    insertAtCursorRef.current = handleInsert;
+  }
+
   const editorPanel = (
     <>
       <SqlEditorToolbar
@@ -129,6 +190,7 @@ export function SqlEditor({
         value={formatSqlForDisplay(value)}
         readOnly={readOnly}
         showCopy={showCopy}
+        copyTourTarget={copyTourTarget}
         showUpload={showUpload && !readOnly}
         copyFeedback={copyFeedback}
         onCopy={onCopy}
@@ -149,6 +211,7 @@ export function SqlEditor({
         editorRef={editorRef}
         onSelectionChange={handleSelectionChange}
         completionCandidates={completionCandidates ?? suggestions}
+        onEditorKeyDown={undoHistory ? handleHistoryKeyDown : undefined}
       />
     </>
   );

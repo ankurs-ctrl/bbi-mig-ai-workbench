@@ -38,7 +38,10 @@ def test_draft_specialist_splits_oversized_group_before_dispatch(monkeypatch, tr
             transport_harness.state.answer = source
         else:
             packet = json.loads(json.loads(outgoing.content)['messages'][0]['content'][0]['text'])
-            transport_harness.state.answer = rules(*[item['target_attribute'] for item in packet['data']['attributes']])
+            answer = json.loads(rules(*[item['target_attribute'] for item in packet['data']['attributes']]))
+            for rule in answer['data']['result']['rules']:
+                rule['rule_candidate_id'] = next(item['selected_mapping']['rule_candidate_id'] for item in packet['data']['attributes'] if item['target_attribute'] == rule['target_attribute'])
+            transport_harness.state.answer = json.dumps(answer)
     transport_harness.state.hook = hook
     final = asyncio.run(builder.invoke_auto_map_parallel(req))
     assert sizes == [2, 1, 1]
@@ -302,7 +305,9 @@ def test_semantic_service_outage_is_optional_for_new_drafts_only(monkeypatch, dr
         raise RuntimeError('unavailable')
     builder._with_semantic_context = unavailable
     builder._with_learning_context = lambda request: request
-    monkeypatch.setattr('app.core.sttm_builder.attach_agent_execution_context', lambda request, memory: request)
+    from unittest.mock import Mock
+    builder._conversation_memory=Mock()
+    builder._conversation_memory.save_workspace_snapshot.return_value='offline-snapshot'
     if not draft:
         with pytest.raises(RuntimeError):
             builder.prepare_auto_map_request(req)

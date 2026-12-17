@@ -107,6 +107,7 @@ export function SummaryWorkspace() {
     compiledMappingPreviewSql,
     compiledMappingContextHash,
     drivingTableId,
+    sourceQueryModifiers,
     semanticLineage,
     semanticContextItems,
     semanticDatahubContext,
@@ -339,8 +340,9 @@ export function SummaryWorkspace() {
       derivedSources: selectedDerivedSourceRecords,
       relationships,
       mappings,
+      queryModifiers: sourceQueryModifiers,
     }),
-    [semanticContextItems, mappings, relationships, selectedDerivedSourceRecords, selectedSourceTables, sourceAttributeGroups],
+    [semanticContextItems, mappings, relationships, selectedDerivedSourceRecords, selectedSourceTables, sourceAttributeGroups, sourceQueryModifiers],
   );
   const compilerContextHash = useMemo(
     () => buildMappingCompilerContextHash({

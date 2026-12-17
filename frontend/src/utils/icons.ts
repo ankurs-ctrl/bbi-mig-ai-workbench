@@ -2,6 +2,7 @@
  * App-wide Material UI icons — only icons currently used in the application.
  * Change an icon here to update it across the app.
  */
+import ArchiveOutlinedIcon from '@mui/icons-material/ArchiveOutlined';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import AccountTreeRoundedIcon from '@mui/icons-material/AccountTreeRounded';
 import AdminPanelSettingsOutlinedIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
@@ -126,6 +127,7 @@ import VpnKeyRoundedIcon from '@mui/icons-material/VpnKeyRounded';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 
 export {
+  ArchiveOutlinedIcon,
   AccountTreeOutlinedIcon,
   AccountTreeRoundedIcon,
   AdminPanelSettingsOutlinedIcon,

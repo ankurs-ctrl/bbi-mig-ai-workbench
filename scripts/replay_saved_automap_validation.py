@@ -38,7 +38,8 @@ def main() -> int:
     def decoded(value):
         return json.loads(value) if isinstance(value, str) else value
 
-    request = STTMBuilderEnvelopeRequest.model_validate(decoded(rows[0]["REQUEST"]))
+    from app.core.automap_stored_json import context_storage
+    request = STTMBuilderEnvelopeRequest.model_validate(context_storage(decoded(rows[0]["REQUEST"]), restore=True))
     graph = request.context.relation_graph
     if graph is None:
         raise ValueError("Saved request has no compiler relation graph")

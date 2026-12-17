@@ -60,8 +60,13 @@ def unquote_block(sql):
     return sql[start:-3].replace("''", "'")
 
 
-def test_spec_exactly_matches_user_verified_describe():
-    assert infra.load_spec() == {
+def test_spec_preserves_verified_runtime_and_protocol_with_semantic_gap_guidance():
+    spec = infra.load_spec()
+    instructions = spec["instructions"]["orchestration"]
+    assert "Missing or unusable native semantic YAML is an evidence gap" in instructions
+    assert instructions.endswith(ORCHESTRATION)
+    assert "never add prose outside JSON" in instructions
+    assert {**spec, "instructions": {**spec["instructions"], "orchestration": ORCHESTRATION}} == {
         "models": {"orchestration": "claude-haiku-4-5"},
         "orchestration": {"budget": {"seconds": 120, "tokens": 8000}},
         "instructions": {"response": RESPONSE, "orchestration": ORCHESTRATION},

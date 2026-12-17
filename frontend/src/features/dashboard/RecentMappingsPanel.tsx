@@ -1,5 +1,6 @@
 "use client";
 import { AiaBox, AiaLoadingOverlay, AiaPaper } from '@/components/ui';
+import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
 import { AiaText } from '@/components/ui/aia-text';
 
 import { useEffect, useState } from "react";
@@ -167,6 +168,8 @@ export default function RecentMappingsPanel({ projects, sttms }: RecentMappingsP
         )}
       </AiaBox>
       <AiaLoadingOverlay
+        blocking
+        zIndex={MODAL_ABOVE_AI_CHAT_Z_INDEX}
         open={isOpening && openSttmStatus !== "error"}
         label="Opening mapping…"
       />

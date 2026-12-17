@@ -522,7 +522,7 @@ visitProjection(snapshot);
 const snapshotFromState = compile(`${functions(slice, ['snapshotFromState'])}; return snapshotFromState;`, {
   resolveSelectedSourceTables: state => state.sources,
   resolveSelectedTargetTable: state => state.targets[0],
-  buildWorkbenchContextSnapshot: input => compile(`return {mapping_rows: ${rowProjection}, checked_mapping_row_ids: ${checkedProjection}};`, {input,...helpers}),
+  buildWorkbenchContextSnapshot: input => compile(`${functions(snapshot, ['serializeWorkspaceMappingRows'])}; return {mapping_rows: ${rowProjection}, checked_mapping_row_ids: ${checkedProjection}};`, {input,...helpers}),
 });
 
 test('durable and compatibility requests carry mode, full inventory and selected workspace rows', async () => {
@@ -547,6 +547,8 @@ test('durable and compatibility requests carry mode, full inventory and selected
       autoMapSemanticPrepared: actionCreator('semantic-prepared'), autoMapBatchStarted: actionCreator('started'), autoMapBatchApplied: actionCreator('applied'),
       getSelectedDerivedSourceIds: () => [], listProjectAttributes: async () => [], snapshotFromState,
       preparedWorkspaceSnapshot: () => ({dependencyHash: 'snapshot-hash'}),
+      preparedContextService: {prepare: async () => ({workspace_context_id:'prepared', workspace_context_hash:'hash', status:'ready'})},
+      applyPreparedWorkspaceContext: actionCreator('prepared-context'),
       findTargetDescription: () => null, qualifiedTableRefOrNull: () => null, buildRelationshipPayload: () => [],
       buildRelationGraph: () => ({}), buildSelectedColumnsByTable: () => ({}),
       getErrorMessage: error => error.message,
@@ -593,9 +595,46 @@ if (proxyReplay) {
       totalCount: state.mappings.length}});
     trace.push(structuredClone(state.mappings));
   }
-  finish(state, {autoMappingReview: input.terminal.meta.auto_mapping_review});
-  process.stdout.write(JSON.stringify({trace, rows: state.mappings, reviews: state.pendingAiMappingReviews,
+  const completion = helpers.autoMapCompletionCounts(state, state.autoMapRun.targetNames, 'run-one', 0);
+  finish(state, {autoMappingReview: input.terminal.meta.auto_mapping_review, completion});
+  process.stdout.write(JSON.stringify({completion, trace, rows: state.mappings, reviews: state.pendingAiMappingReviews,
     suggestions: state.mappingSuggestions}));
 }
 module.exports = {helpers, loadPure, compile, slice, functions, reducer, pendingReducer, fulfilledReducer, rejectedReducer,
   appliedReducer, startReducer, blank, imported, stateFor, response, direct, unresolved, thunkSource};
+
+test('sidebar rule Apply skips unrelated Values reads and retains the proposal when Values fail', async () => {
+  const initializer = slice.statements.flatMap(node => ts.isVariableStatement(node)
+    ? Array.from(node.declarationList.declarations) : [])
+    .find(node => node.name.getText(slice) === 'acceptPendingAiMappingReviews').initializer;
+  let reads = 0;
+  const applyReview = compile(`return ${initializer.arguments[1].getText(slice)};`, {
+    ...helpers,
+    listProjectAttributes: async () => { reads++; throw new Error('Values service returned 502'); },
+    getErrorMessage: error => error.message,
+    applyPendingAiMappingReview: () => ({type:'accepted'}),
+    applyAllPendingAiMappingReviews: () => ({type:'accepted'}),
+  });
+  const state = stateFor(blank());
+  const dispatch = () => { state.pendingAiMappingReviews = []; };
+  const args = {dispatch, getState:()=>({sttmBuilder:state}), rejectWithValue: message=>message};
+  state.pendingAiMappingReviews = [{mappingId:'NAME', preprocessingRule:'TRIM(src.NAME)'}];
+  await applyReview(undefined, args);
+  assert.equal(reads, 0);
+  assert.equal(state.pendingAiMappingReviews.length, 0);
+  const proposal = {mappingId:'NAME', preprocessingRule:'COALESCE(src.NAME, $BackupName)'};
+  state.pendingAiMappingReviews = [proposal];
+  assert.match(await applyReview(undefined, args), /502/);
+  assert.equal(reads, 1);
+  assert.equal(state.pendingAiMappingReviews[0], proposal);
+});
+
+test('a reviewed scalar transformation can be staged without inventing source selections', () => {
+  const row = blank();
+  assert.equal(helpers.applyMappingSuggestion(row, {
+    artifactType:'deep_transformation_rule', sourceAttributes: [], preprocessingRuleType:'Custom',
+    preprocessingRule:'COALESCE(src.NAME, \'Unknown\')', confidenceScore:0,
+  }), true);
+  assert.equal(row.expression, "COALESCE(src.NAME, 'Unknown')");
+  assert.deepEqual(row.sourceColumns, []);
+});

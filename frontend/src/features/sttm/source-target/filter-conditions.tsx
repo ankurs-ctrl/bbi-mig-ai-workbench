@@ -1,5 +1,6 @@
 "use client";
 import { useProjectAttributes } from "../mapping/use-project-attributes";
+import { referencedSqlProjectValues, resolveProjectValuePlaceholders } from "../mapping/project-attribute-utils";
 import { AiaBox } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
@@ -34,7 +35,10 @@ import { getApiErrorMessage } from "@/api/axiosInstance";
 import { dbService } from "@/services/dbService";
 import { appendPreviewClauses, type PreviewClauses } from "./query-preview-clauses";
 import { readablePreviewSql } from "@/features/sttm/mapping/relation-alias";
+import { useAppSelector } from "@/store/hooks";
+import { sourcePreparationSignature } from "../shared/validation-context";
 import { useSttmBuilderContext } from "@/features/sttm/context/sttm-builder-context";
+import { SelectTablesDataPreview } from "./select-tables-data-preview";
 
 export type { RuleLogic, RuleCondition, RuleGroup, RuleNode };
 
@@ -96,7 +100,20 @@ interface FilterConditionsProps {
   onApplySql?: (sql: string) => void | { message?: string; validationContext?:string } | Promise<void | { message?: string; validationContext?:string }>;
   requireSyncForNext?: boolean;
   previewRevision?: string;
+  /**
+   * Which part to show. Select Tables puts each part in its own tab; the
+   * hidden parts stay mounted so filters, edited SQL and results are kept.
+   */
+  visibleSection?: FilterConditionsSection;
+  /** Called after Validate & Run in the query section returns sample data. */
+  onPreviewRun?: () => void;
+  /** Opens the query section from the data section's empty state. */
+  onOpenQueryPreview?: () => void;
 }
+
+export type FilterConditionsSection = "all" | "builder" | "query" | "data" | "lineage";
+
+const HIDDEN_SECTION_STYLE = { display: "none" } as const;
 
 const DEFAULT_CONTROL_SIZES: Required<FilterControlSizes> = {
   fieldSelectMaxPx: 220,
@@ -106,6 +123,8 @@ const DEFAULT_CONTROL_SIZES: Required<FilterControlSizes> = {
 };
 /** Smallest height the filter builder body can be dragged down to. */
 const FILTER_BODY_MIN_HEIGHT = 120;
+/** Opening height of the filter builder body: five times its old 76px content height. */
+const FILTER_BODY_DEFAULT_MIN_HEIGHT = 380;
 // The query preview grows with the generated SQL instead of sitting at a fixed
 // height, and the user can drag it to any size from the handle below it.
 const SOURCE_QUERY_PREVIEW_MIN_HEIGHT = 140;
@@ -189,10 +208,17 @@ export function FilterConditions({
   requireSyncForNext = false,
   previewRevision = "",
   titleSx,
+  visibleSection = "all",
+  onPreviewRun,
+  onOpenQueryPreview,
 }: FilterConditionsProps) {
-  const { setSourcePreviewGate, sourceValidationSignature, sourceValidation, activeProjectId } = useSttmBuilderContext();
-  const {isLoadingProjectAttributes, projectAttributesError} = useProjectAttributes(activeProjectId);
+  const showBuilderSection = visibleSection === "all" || visibleSection === "builder";
+  const showQuerySection = visibleSection === "all" || visibleSection === "query";
+  const { setSourcePreviewGate, sourceValidationSignature, sourceValidation, activeProjectId, activeSttmId } = useSttmBuilderContext();
+  const {projectAttributes, isLoadingProjectAttributes, projectAttributesError, reloadProjectAttributes} = useProjectAttributes(activeProjectId);
+  const sourceStructureSignature = useAppSelector(state => sourcePreparationSignature(state.sttmBuilder, false));
   const latestValidationRevision = useRef('');
+  const latestReceipt = useRef({contextSignature: '', previewKey: ''});
   const validationSequence = useRef(0);
   useEffect(() => () => { validationSequence.current += 1; }, []);
   const cw = { ...DEFAULT_CONTROL_SIZES, ...controlSizes };
@@ -293,7 +319,7 @@ export function FilterConditions({
 
   const [rootGroups, _setRootGroups] = useState<RuleGroup[]>(cloneRuleGroups(initialGroups));
   const [previewMode, setPreviewMode] = useState<"runtime" | "expanded">("runtime");  const [previewHeightDelta, setPreviewHeightDelta] = useState(0);
-  const [previewOverrides, setPreviewOverrides] = useState<Partial<Record<"runtime" | "expanded", string>>>({});
+  const [previewOverrides, setPreviewOverrides] = useState<Partial<Record<"runtime" | "expanded", { sql: string; revision: string }>>>({});
   const [isValidatingPreview, setIsValidatingPreview] = useState(false);
   const [isSyncingPreview, setIsSyncingPreview] = useState(false);
   const [syncApplied, setSyncApplied] = useState<string | false>(false);
@@ -467,13 +493,14 @@ export function FilterConditions({
       )}`;
     }
 
-    if (node.children.length === 0) return `${indent}-- (Empty Group)`;
+    const childParts = node.children
+      .map((c) => generateSQL(c, level + 1))
+      .filter((part) => part.trim() !== "");
+    if (childParts.length === 0) return "";
 
     const logicMap = { AND: " AND ", OR: " OR ", NOT: " AND NOT " };
     const joinStr = `\n${indent}${logicMap[node.logic]}\n`;
-    const childrenSql = node.children
-      .map((c) => generateSQL(c, level + 1))
-      .join(joinStr);
+    const childrenSql = childParts.join(joinStr);
 
     const logicName =
       node.logic === "AND" ? "All" : node.logic === "OR" ? "Any" : "None";
@@ -499,7 +526,7 @@ export function FilterConditions({
   React.useEffect(() => {
     if (emittedFilterRevision.current === filterEditRevision.current) return;
     emittedFilterRevision.current = filterEditRevision.current;
-    const sql = rootGroups.map((g) => generateSQL(g, 0)).join("\n\nAND\n\n");
+    const sql = rootGroups.map((g) => generateSQL(g, 0)).filter((part) => part.trim() !== "").join("\n\nAND\n\n");
     onChangeRef.current?.(rootGroups, sql);
   }, [rootGroups, generateSQL]);
 
@@ -520,7 +547,7 @@ export function FilterConditions({
   React.useEffect(() => {
     if (emittedQueryRevision.current === queryEditRevision.current) return;
     emittedQueryRevision.current = queryEditRevision.current;
-    const whereSql = rootGroups.map((g) => generateSQL(g, 0)).join("\n\nAND\n\n");
+    const whereSql = rootGroups.map((g) => generateSQL(g, 0)).filter((part) => part.trim() !== "").join("\n\nAND\n\n");
     onQueryChangeRef.current?.({
       groups: rootGroups,
       whereSql,
@@ -1038,7 +1065,7 @@ export function FilterConditions({
     );
   };
 
-  const fullSql = rootGroups.map((g) => generateSQL(g, 0)).join("\n\nAND\n\n");
+  const fullSql = rootGroups.map((g) => generateSQL(g, 0)).filter((part) => part.trim() !== "").join("\n\nAND\n\n");
   const selectedPreviewSql = previewMode === "expanded" && expandedPreviewSql
     ? expandedPreviewSql
     : previewSql;
@@ -1052,12 +1079,19 @@ export function FilterConditions({
     resolvedPreviewSql = resolvedPreviewSql.split(reference).join(alias);
   }
   resolvedPreviewSql = readablePreviewSql(resolvedPreviewSql, previewRelations ?? []);
-  const editablePreviewSql = previewOverrides[previewMode] ?? resolvedPreviewSql;
-  const hasPreviewOverride = previewOverrides[previewMode] !== undefined;
+  const previewOverride = previewOverrides[previewMode];
+  const overrideRevision = JSON.stringify([previewRevision, sourceStructureSignature]);
+  const hasPreviewOverride = previewOverride?.revision === overrideRevision;
+  const editablePreviewSql = hasPreviewOverride ? previewOverride.sql : resolvedPreviewSql;
   const hasPreviewChanges = hasPreviewOverride && editablePreviewSql !== resolvedPreviewSql;
+  const requiresProjectValues = useMemo(() => referencedSqlProjectValues(editablePreviewSql).length > 0, [editablePreviewSql]);
   const previewGateKey = JSON.stringify([editablePreviewSql, previewRevision, sourceValidationSignature]);
-  const validationRevision = JSON.stringify([sourceValidationSignature, previewGateKey]);
-  useLayoutEffect(() => {latestValidationRevision.current = validationRevision;}, [validationRevision]);
+  const validationRevision = JSON.stringify([activeSttmId, editablePreviewSql, overrideRevision,
+    requiresProjectValues ? resolveProjectValuePlaceholders(editablePreviewSql, projectAttributes) : null]);
+  useLayoutEffect(() => {
+    latestValidationRevision.current = validationRevision;
+    latestReceipt.current = {contextSignature: sourceValidationSignature, previewKey: previewGateKey};
+  }, [validationRevision, sourceValidationSignature, previewGateKey]);
   useEffect(() => {
     if (!requireSyncForNext) return;
     if (syncApplied && syncApplied === sourceValidationSignature) {
@@ -1066,15 +1100,15 @@ export function FilterConditions({
       setSyncApplied(false);
       return;
     }
-    if (isSyncingPreview) return;
-    const restored = !isLoadingProjectAttributes && !projectAttributesError && !hasPreviewChanges && sourceValidation?.contextSignature === sourceValidationSignature && sourceValidation.valid && sourceValidation.synced;
+    if (isSyncingPreview || (requiresProjectValues && isLoadingProjectAttributes)) return;
+    const restored = (!requiresProjectValues || !projectAttributesError) && !hasPreviewChanges && sourceValidation?.contextSignature === sourceValidationSignature && sourceValidation.valid && sourceValidation.synced;
     if (restored) {
       setValidatedGateKey(previewGateKey);
       setSourcePreviewGate({validated:true,synced:true,contextSignature:sourceValidationSignature});
     } else if (validatedGateKey !== previewGateKey || !hasPreviewChanges) {
       setSourcePreviewGate({validated:false,synced:false,contextSignature:sourceValidationSignature});
     }
-  }, [previewGateKey, requireSyncForNext, setSourcePreviewGate, validatedGateKey, isSyncingPreview, syncApplied, sourceValidationSignature, sourceValidation, hasPreviewChanges, isLoadingProjectAttributes, projectAttributesError]);
+  }, [previewGateKey, requireSyncForNext, setSourcePreviewGate, validatedGateKey, isSyncingPreview, syncApplied, sourceValidationSignature, sourceValidation, hasPreviewChanges, requiresProjectValues, isLoadingProjectAttributes, projectAttributesError]);
 
   const autoPreviewHeight = useMemo(() => {
     const lineCount = editablePreviewSql ? editablePreviewSql.split("\n").length : 1;
@@ -1090,6 +1124,8 @@ export function FilterConditions({
     SOURCE_QUERY_PREVIEW_MIN_HEIGHT,
     autoPreviewHeight + previewHeightDelta,
   );
+  // On its own tab the query or data fills the screen and scrolls inside, so there is no height handle.
+  const fillsTab = visibleSection === "query" || visibleSection === "data";
 
   const handlePreviewResizeMouseDown = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -1149,12 +1185,32 @@ export function FilterConditions({
   const handlePreviewSqlChange = (nextSql: string) => {
     previewEditRevision.current += 1;
     if (requireSyncForNext) setSourcePreviewGate({validated:false,synced:false});
-    setPreviewOverrides((current) => ({ ...current, [previewMode]: nextSql }));
+    setPreviewOverrides((current) => ({ ...current, [previewMode]: { sql: nextSql, revision: overrideRevision } }));
     setSyncApplied(false);
     setValidatedGateKey(null);
     setPreviewValidation(null);
     setValidatedPreview(null);
   };
+
+  useEffect(() => {
+    if (!onApplySql) return;
+    const reviewAgentSql = (event: Event) => {
+      const { sttmId, sql, result } = (event as CustomEvent).detail;
+      if (result.accepted || !activeSttmId || sttmId !== activeSttmId || hasPreviewChanges) return;
+      previewEditRevision.current += 1;
+      setPreviewMode("runtime");
+      if (requireSyncForNext) setSourcePreviewGate({validated:false,synced:false});
+      setPreviewOverrides(current => ({ ...current, runtime: {sql, revision: overrideRevision} }));
+      setSyncApplied(false);
+      setValidatedGateKey(null);
+      setPreviewValidation(null);
+      setValidatedPreview(null);
+      onOpenQueryPreview?.();
+      result.accepted = true;
+    };
+    window.addEventListener("sttm:review-agent-sql", reviewAgentSql);
+    return () => window.removeEventListener("sttm:review-agent-sql", reviewAgentSql);
+  }, [activeSttmId, hasPreviewChanges, onApplySql, onOpenQueryPreview, overrideRevision, requireSyncForNext, setSourcePreviewGate]);
 
   const handleResetPreviewSql = () => {
     previewEditRevision.current += 1;
@@ -1174,12 +1230,23 @@ export function FilterConditions({
     const revision = validationRevision;
     const sequence = ++validationSequence.current;
     const current = () => sequence === validationSequence.current && latestValidationRevision.current === revision;
-    setValidatedGateKey(null);
-    if (requireSyncForNext) setSourcePreviewGate({ validated: false, synced: false });
-    if (isLoadingProjectAttributes || projectAttributesError) {
-      setPreviewValidation({type:'error',message:'Wait for the current project Values to load before validating.'});
+    if (requiresProjectValues) {
+      if (isLoadingProjectAttributes) return false;
+      if (projectAttributesError) {
+        setPreviewValidation({type: "error", message: "Could not load project Values. Reload Values to validate this query."});
+        return false;
+      }
+    }
+    const validationSql = requiresProjectValues
+      ? resolveProjectValuePlaceholders(editablePreviewSql, projectAttributes)
+      : editablePreviewSql;
+    const unresolvedValues = requiresProjectValues ? referencedSqlProjectValues(validationSql) : [];
+    if (unresolvedValues.length) {
+      setPreviewValidation({type: "error", message: `Add or correct these project Values before validating: ${unresolvedValues.join(", ")}.`});
       return false;
     }
+    setValidatedGateKey(null);
+    if (requireSyncForNext) setSourcePreviewGate({ validated: false, synced: false });
     if (!editablePreviewSql.trim()) {
       setPreviewValidation({ type: "error", message: "Enter SQL before validating the query." });
       return false;
@@ -1218,7 +1285,7 @@ export function FilterConditions({
       setValidatedPreview(null);
       const result = await dbService.validateDerivedSource({
         derived_source_name: "__selection_query_validation__",
-        sql_text: editablePreviewSql,
+        sql_text: validationSql,
         source_tables: sourceTables,
         driving_table: drivingTable.database && drivingTable.schema && drivingTable.table
           ? drivingTable
@@ -1256,7 +1323,7 @@ export function FilterConditions({
       });
       if (!current()) return false;
       if (!result.valid) {
-        if (requireSyncForNext) setSourcePreviewGate({validated:false,synced:false,contextSignature:sourceValidationSignature,previewKey:previewGateKey,persist:true});
+        if (requireSyncForNext) setSourcePreviewGate({validated:false,synced:false,...latestReceipt.current,persist:true});
         setPreviewValidation({
           type: "error",
           message: result.message || "Snowflake did not accept the query.",
@@ -1275,14 +1342,14 @@ export function FilterConditions({
         type: "success",
         message: result.message || `SQL is valid. The preview query returned ${rowCount} sample row${rowCount === 1 ? "" : "s"}.`,
       });
-      setValidatedGateKey(previewGateKey);
+      setValidatedGateKey(latestReceipt.current.previewKey);
       // Generated and imported SQL already represent the visual workspace.
       // Only a distinct SQL-editor override needs an explicit Sync Up.
-      if (requireSyncForNext) setSourcePreviewGate({ validated: true, synced: !hasPreviewChanges, contextSignature:sourceValidationSignature,previewKey:previewGateKey,persist:true });
+      if (requireSyncForNext) setSourcePreviewGate({ validated: true, synced: !hasPreviewChanges, ...latestReceipt.current,persist:true });
       return true;
     } catch (error) {
       if (!current()) return false;
-      if (requireSyncForNext) setSourcePreviewGate({validated:false,synced:false,contextSignature:sourceValidationSignature,previewKey:previewGateKey,persist:true});
+      if (requireSyncForNext) setSourcePreviewGate({validated:false,synced:false,...latestReceipt.current,persist:true});
       setPreviewValidation({
         type: "error",
         message: getApiErrorMessage(error, "Unable to validate the query in Snowflake."),
@@ -1343,9 +1410,13 @@ export function FilterConditions({
   });
 
   return (
-    <AiaBox sx={{ display: "flex", flexDirection: "column", gap: 1.5, flexShrink: 0 }}>
+    <AiaBox
+      style={visibleSection === "lineage" ? HIDDEN_SECTION_STYLE : undefined}
+      sx={{ display: "flex", flexDirection: "column", gap: 1.5, ...(fillsTab ? { flex: 1, minHeight: 0 } : { flexShrink: 0 }) }}
+    >
     <AiaBox
       className="filter-section"
+      style={showBuilderSection ? undefined : HIDDEN_SECTION_STYLE}
       sx={{
         backgroundColor: "#ffffff",
         display: "flex",
@@ -1407,7 +1478,7 @@ export function FilterConditions({
                   : sortingBadgeLabel
             }
           />
-          <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <AiaBox data-tour={TOUR_TARGETS.sttmFilterTabs} sx={{ display: "flex", alignItems: "center", gap: 1 }}>
         <button
           type="button"
               style={tabButtonSx(activeTab === "filters")}
@@ -1486,7 +1557,7 @@ export function FilterConditions({
         style={{
           display: isFiltersExpanded ? "flex" : "none",
           ...(filterBodyHeight === null
-            ? {}
+            ? { minHeight: FILTER_BODY_DEFAULT_MIN_HEIGHT }
             : { flex: "0 0 auto", height: filterBodyHeight }),
         }}
       >
@@ -1659,7 +1730,14 @@ export function FilterConditions({
     </AiaBox>
 
       {showPreview && tables.length > 0 && (
-        <AiaBox className="filter-preview" data-tour={previewTourTarget ?? TOUR_TARGETS.sttmQueryPreview}>
+        <AiaBox
+          className="filter-preview"
+          data-tour={previewTourTarget ?? TOUR_TARGETS.sttmQueryPreview}
+          style={!showQuerySection
+            ? HIDDEN_SECTION_STYLE
+            // On its own tab the editor runs edge to edge, like the Mapping screen's SQL tab.
+            : fillsTab ? { flex: "1 1 auto", minHeight: 0, border: "none", borderRadius: 0 } : undefined}
+        >
           <SqlEditor
             className="filter-preview__sql-editor"
             value={editablePreviewSql}
@@ -1669,7 +1747,7 @@ export function FilterConditions({
             toolbarActions={(
               <>
                 {expandedPreviewSql ? (
-                  <>
+                  <AiaBox data-tour={TOUR_TARGETS.sttmSqlViewToggle} sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}>
                     <AiaButton
                       size="small"
                       variant={previewMode === "runtime" ? "contained" : "outlined"}
@@ -1686,10 +1764,11 @@ export function FilterConditions({
                     >
                       Expanded SQL
                     </AiaButton>
-                  </>
+                  </AiaBox>
                 ) : null}
                 {hasPreviewOverride ? (
                   <AiaButton
+                    data-tour={TOUR_TARGETS.sttmSqlReset}
                     size="small"
                     variant="text"
                     onClick={handleResetPreviewSql}
@@ -1699,15 +1778,26 @@ export function FilterConditions({
                   </AiaButton>
                 ) : null}
                 <AiaButton
+                  data-tour={TOUR_TARGETS.sttmSqlValidateRun}
                   size="small"
                   variant="outlined"
-                  disabled={isValidatingPreview || isSyncingPreview}
-                  onClick={() => void handleValidatePreviewSql()}
+                  disabled={isValidatingPreview || isSyncingPreview || (requiresProjectValues && isLoadingProjectAttributes)}
+                  onClick={() => {
+                    if (requiresProjectValues && projectAttributesError) {
+                      setPreviewValidation(null);
+                      void reloadProjectAttributes();
+                      return;
+                    }
+                    void handleValidatePreviewSql().then((valid) => {
+                      if (valid) onPreviewRun?.();
+                    });
+                  }}
                   sx={{ minHeight: 28, py: 0.25, whiteSpace: "nowrap" }}
                 >
-                  {isValidatingPreview ? "Validating…" : "Validate & Run"}
+                  {isValidatingPreview ? "Validating…" : requiresProjectValues && isLoadingProjectAttributes ? "Loading Values…"
+                    : requiresProjectValues && projectAttributesError ? "Reload Values" : "Validate & Run"}
                 </AiaButton>
-                {onApplySql ? <AiaButton size="small" variant="outlined"
+                {onApplySql ? <AiaButton data-tour={TOUR_TARGETS.sttmSqlSyncUp} size="small" variant="outlined"
                   disabled={isValidatingPreview || isSyncingPreview || validatedGateKey !== previewGateKey || !hasPreviewChanges}
                   onClick={() => void handleSyncPreviewSql()}
                   sx={{ minHeight: 28, py: 0.25, whiteSpace: "nowrap" }}>
@@ -1717,19 +1807,24 @@ export function FilterConditions({
             )}
             emptyText="-- No query clauses defined"
             showCopy
-            minHeight={previewHeight}
-            maxHeight={previewHeight}
+            copyTourTarget={TOUR_TARGETS.sttmSqlCopy}
+            fillHeight={fillsTab}
+            minHeight={fillsTab ? SOURCE_QUERY_PREVIEW_MIN_HEIGHT : previewHeight}
+            maxHeight={fillsTab ? undefined : previewHeight}
             sx={{
               width: "100%",
               border: "none",
               borderRadius: 0,
+              ...(fillsTab ? { flex: 1 } : null),
             }}
           />
-          <AiaResizeHandle
-            className="canvas-area__resize-handle"
-            direction="vertical"
-            onMouseDown={handlePreviewResizeMouseDown}
-          />
+          {fillsTab ? null : (
+            <AiaResizeHandle
+              className="canvas-area__resize-handle"
+              direction="vertical"
+              onMouseDown={handlePreviewResizeMouseDown}
+            />
+          )}
           {previewValidation ? (
             <AiaBox
               role={previewValidation.type === "error" ? "alert" : "status"}
@@ -1746,7 +1841,8 @@ export function FilterConditions({
               </AiaText>
             </AiaBox>
           ) : null}
-          {validatedPreview ? (
+          {/* Select Tables shows the rows on its Data Preview tab instead. */}
+          {validatedPreview && visibleSection === "all" ? (
             <AiaBox sx={{ borderTop: "1px solid #e2e8f0", backgroundColor: "#ffffff" }}>
               <AiaBox
                 sx={{
@@ -1829,6 +1925,22 @@ export function FilterConditions({
           ) : null}
         </AiaBox>
       )}
+      {showPreview && visibleSection === "data" ? (
+        <SelectTablesDataPreview
+          hasTables={tables.length > 0}
+          loading={isValidatingPreview}
+          error={previewValidation?.type === "error" ? previewValidation.message : null}
+          result={validatedPreview}
+          onOpenQueryPreview={onOpenQueryPreview}
+        />
+      ) : null}
+      {showPreview && tables.length === 0 && visibleSection === "query" ? (
+        <AiaBox className="filter-preview">
+          <AiaText sx={{ px: 1.5, py: 3, fontSize: 12, color: "#64748b", textAlign: "center" }}>
+            Select source tables in the Select Tables tab to build a query.
+          </AiaText>
+        </AiaBox>
+      ) : null}
     </AiaBox>
   );
 }

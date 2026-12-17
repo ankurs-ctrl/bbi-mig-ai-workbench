@@ -121,13 +121,13 @@ def test_actual_save_load_preserves_exact_sections_and_pending_proofs(text, valu
     for section in SECTIONS:
         assert wire(loaded[section]) == wire(record[section])
         assert client._resolution_digest(loaded[section]) == client._resolution_digest(record[section])
-    assert session.state[MARKER]["encoding"] == "automap-exact-json-v1"
+    assert session.state[MARKER]["encoding"] == "automap-exact-json-v2"
     if value.is_integer():
         assert type(session.state["request_envelope"]["context"]["learning_context"][
             "retrieval_diagnostics"]["project_context"]["duration_ms"]) is int
         assert wire(session.state["request_envelope"]) != wire(record["request_envelope"])
-    assert session.state[MARKER]["json"] == json.dumps(
-        {key: record[key] for key in SECTIONS}, separators=(",", ":"), default=str, allow_nan=False)
+    from app.core.automap_stored_json import load_stored
+    assert wire(load_stored(session.state[MARKER]['payload'])) == wire({key:record[key] for key in SECTIONS})
     restored = client._restore_resolution(STTMBuilderEnvelopeRequest.model_validate(loaded["request_envelope"]))
     assert wire(restored.meta[module._RESOLUTION_PLAN_KEY]) == wire(root.meta[module._RESOLUTION_PLAN_KEY])
     pending = client._pending_resolution_request(restored)
@@ -175,6 +175,34 @@ def test_sql_projections_and_native_lease_updates_remain_authoritative(monkeypat
     restored = client._load_job_state(session.state)
     for key in ("status", "stage", "state_version", "owner", "recovery_role", "dispatcher_lease_owner"):
         assert restored[key] == session.state[key]
+
+
+def test_modern_large_context_storage_is_lossless_bounded_and_sql_readable():
+    client = proxy(AUTO_MAP_PIPELINE_V2=True)
+    _, record = prepared_record(client)
+    record['request_envelope']['meta']['automap_packet_policy']='frozen-packets-v1'
+    record['request_envelope']['context']['semantic_context']=[{'table':'source','body':'complete semantics ' * 20000,'duration':12.0}]
+    record['request_envelope']['context']['learning_context']={'precedent':'complete expression ' * 12000}
+    session=DurableSession()
+    loaded=save_load(client,record,session)
+    assert wire(loaded)==wire(record)
+    assert len(wire(session.state)) < len(wire(record)) / 3
+    assert session.state['request_envelope']['context']['project_id']=='501'
+    assert session.state['response']['result']['mappings']
+    assert session.state[MARKER]['encoding']=='automap-exact-json-v2'
+    changed=deepcopy(session.state)
+    changed['request_envelope']['context']['project_id']='other-project'
+    with pytest.raises(ValueError,match='projection changed'):
+        client._load_job_state(changed)
+
+
+@pytest.mark.parametrize('value',[12.0,0.0,-0.0,1e-7,1e20])
+def test_modern_exact_sections_preserve_numeric_types_even_when_small(value):
+    client=proxy(AUTO_MAP_PIPELINE_V2=True)
+    record={'job_id':'small','owner':'ALICE','request_envelope':{
+        'meta':{'automap_packet_policy':'frozen-packets-v1'},'context':{'project_id':'1','duration':value}},
+        'partial_responses':[],'response':None}
+    assert wire(save_load(client,record,DurableSession()))==wire(record)
 
 
 @pytest.mark.parametrize("text", [False, True])

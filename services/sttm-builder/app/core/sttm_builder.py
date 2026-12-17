@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 import hashlib
 import json
 import logging
@@ -484,7 +485,7 @@ class STTMBuilderService:
             response.warnings = self._auto_map_response_warnings(response.warnings)
             if parallel or req.meta.get("auto_map_fast_path") == "v1":
                 response.meta["assistant_context"] = self._auto_map_assistant_context(response.warnings)
-            finalized = self._postflight_guard.finalize_sttm_response(response, decision)
+            finalized = self._postflight_guard.finalize_sttm_response(self._with_semantic_gap_notice(req, response), decision)
             self._persist_response_artifact(req, finalized)
             finalized._auto_map_admitted_evidence = raw_payload.get("auto_map_admitted_evidence", {})
             finalized._auto_map_execution = getattr(raw_payload, "execution", None)
@@ -711,7 +712,7 @@ class STTMBuilderService:
                 semantic_refresh=semantic_refresh,
                 decision=decision,
             )
-            finalized = self._postflight_guard.finalize_sttm_response(response, decision)
+            finalized = self._postflight_guard.finalize_sttm_response(self._with_semantic_gap_notice(req, response), decision)
             final_visible_text = self._visible_response_text(finalized)
             artifact_id = self._persist_response_artifact(
                 req,
@@ -814,7 +815,7 @@ class STTMBuilderService:
                 artifact=artifact,
             ),
         )
-        finalized = self._postflight_guard.finalize_sttm_response(response, decision)
+        finalized = self._postflight_guard.finalize_sttm_response(self._with_semantic_gap_notice(req, response), decision)
         artifact_id = self._persist_response_artifact(
             req,
             finalized,
@@ -1041,6 +1042,20 @@ class STTMBuilderService:
                         "mandatory_negative_evidence": categories.get("mandatory_negative_evidence", []),
                     }),
                 })})
+            if req.meta.get('automap_rules_policy') == 'rules-v2' and response._auto_map_execution:
+                store = response._auto_map_execution[1]
+                if store is not None:
+                    from app.schema.sttm_builder import LearningContext
+                    learning = req.context.learning_context or LearningContext()
+                    records = {}
+                    for target in store.targets:
+                        for groups in (store.evidence.get(target, {}), store.available_evidence.get(target, {})):
+                            for category, entries in groups.items():
+                                if 'target_mapping_patterns' in category:
+                                    for record in entries:
+                                        records[json.dumps(record, sort_keys=True, default=str)] = record
+                    req = req.model_copy(update={'context': req.context.model_copy(update={
+                        'learning_context': learning.model_copy(update={'target_mapping_patterns': list(records.values())})})})
             started = time.perf_counter()
             response = await self._apply_complex_transformation_stage(
                 req, response, governance_decision=governance_decision)
@@ -1130,6 +1145,11 @@ class STTMBuilderService:
         return self._discover_auto_map_batch_evidence(req, [target])[target]
 
     def _discover_auto_map_batch_evidence(self, req, targets, *, query_refinement="", excluded_ids=None, followup=False):
+        from app.core.automap_prepared_evidence import trusted
+        artifact = trusted(req)
+        if artifact is not None and not followup:
+            from app.core.automap_prepared_evidence import discovery_for
+            return discovery_for(artifact, targets)
         from app.core.mapping_search import MappingSearchService
         from app.core.target_mapping_patterns import TargetMappingPatternService
         from app.core.mapping_context import _targets
@@ -1266,7 +1286,7 @@ class STTMBuilderService:
                           "no_selected_mapping_precedent"}
             if retrieval_failures:
                 diagnostics.update(status='degraded', errors=retrieval_failures,
-                    warning='Historical retrieval is incomplete; review drafts against business rules.')
+                    warning='Historical evidence coverage is incomplete; mappings use the available current context.')
             diagnostics['retrieved_recipe_count'] = learning_pack_service.counts.get(target.upper(), len(pack))
             diagnostics['initial_recipe_count'] = len(pack)
             diagnostics['deferred_recipe_count'] = max(0, diagnostics['retrieved_recipe_count'] - len(pack))
@@ -1292,6 +1312,21 @@ class STTMBuilderService:
     def _validate_auto_map_candidate(self, req, store, attribute, candidate):
         from app.core.automap_retrieval import target_name
         target = target_name(attribute.target_attribute)
+        if req.meta.get('automap_generation_policy') == 'draft-v3':
+            from app.core.automap_rule_handoff import review_optional_history_claims, discard_unverified_positive_attributions
+            discard_unverified_positive_attributions(candidate, allowed_ids=store.evidence_ids(target))
+            review_optional_history_claims(candidate, recipe_ids=store.recipe_ids(target), precedent_ids=store.precedent_ids(target))
+            if req.meta.get('automap_rules_policy') == 'rules-v2':
+                from app.core.automap_rule_handoff import custom_rule
+                if custom_rule(candidate):
+                    # Routing is determined by the definition, not the model's
+                    # category label. A usable custom intent must reach its
+                    # specialist rather than consuming source repair calls for
+                    # the contradictory Direct label. Binding/SQL/Value checks
+                    # below still apply to the actual expression.
+                    candidate.transformation_classification = 'complex'
+                    candidate.preprocessing_rule_type = 'Custom'
+
         missing = store.missing_reads(target, candidate.model_dump(mode="json"))
         supplied_ids = store.evidence_ids(target)
         used_ids = set(candidate.used_learning_ids + candidate.used_inference_ids
@@ -1359,6 +1394,8 @@ class STTMBuilderService:
                 missing.append(scope_error)
                 return sorted(set(missing))
             try:
+                selected_value = next((binding.value for binding in graph.value_bindings
+                    if binding.resolved_value is not None and {binding.binding_id, binding.value} & set(candidate.value_binding_ids)), None)
                 compiled = MappingSqlService(session=None, analyst_client=None).compile(MappingSqlCompileRequest(
                     relation_graph=graph, driving_relation_id=driving,
                     validate_with_explain=False, allow_unresolved_placeholders=True,
@@ -1370,6 +1407,7 @@ class STTMBuilderService:
                         # Validate the selected namespace/connectivity now; the
                         # specialist must still supply and compile the final rule.
                         expression=(candidate.source_attributes[0] if awaiting_expression and candidate.source_attributes else
+                                    selected_value if awaiting_expression and req.meta.get('automap_generation_policy') == 'draft-v3' else
                                     expression if rule_type not in {"DIRECT", "IDENTITY", "VALUE"} else None),
                         rule="Direct" if awaiting_expression else rule_type,
                     )],
@@ -1447,7 +1485,7 @@ class STTMBuilderService:
         from sqlglot import exp, parse_one
         nodes = {node.relation_id: node for node in graph.nodes}
         driver = next((key for key in nodes if key.upper() == str(driving_id).upper()), None)
-        if driver is None or str(nodes[driver].kind) not in {'DERIVED_SOURCE', 'RelationNodeKind.DERIVED_SOURCE'}:
+        if driver is None:
             return None
         connected, _ = MappingSqlService._connected_join_plan(driver, set(nodes), graph.edges)
         aliases = {key: node.alias for key, node in nodes.items()}
@@ -1611,18 +1649,51 @@ class STTMBuilderService:
         admitted_ids = {identity(str(item.get("target", ""))): set(item.get("evidence_ids") or [])
                         for item in (response.meta.get("auto_map_retrieval") or {}).get("targets", []) if item.get("target")}
 
+        draft_rules = req.meta.get('automap_rules_policy') == 'rules-v2'
+        from app.core.automap_rule_handoff import rule_route, custom_rule, definition_hash
+        routes = {}
+
         def apply_rule(selected, rule):
-            return selected.model_copy(update={
+            # A repaired specialist's citations cannot inherit unsupported source
+            # claims. Keep the original proposal in retained candidates for audit;
+            # only authorized source citations support the new expression.
+            allowed = evidence_store.evidence_ids(target_name(rule.target_attribute)) if evidence_store else None
+            def inherited(field):
+                values = getattr(selected, field)
+                return [value for value in values if allowed is None or value in allowed]
+            updated = selected.model_copy(update={
                 "preprocessing_rule": rule.rule, "preprocessing_rule_type": "Custom",
+                "transformation_confidence_score": getattr(rule, 'confidence_score', None),
                 "preprocessing_nl_rule": rule.description, "transformation_classification": "complex",
                 "source_dependencies": sorted(set(rule.source_dependencies)),
                 "source_attributes": sorted(set(rule.source_dependencies)),
                 "value_binding_ids": sorted(set(rule.value_binding_ids)),
-                "used_learning_ids": sorted({*selected.used_learning_ids, *rule.learning_evidence}),
-                "used_inference_ids": sorted({*selected.used_inference_ids, *rule.used_inference_ids}),
-                "used_recommendation_ids": sorted({*selected.used_recommendation_ids, *rule.used_recommendation_ids}),
-                "override_evidence": sorted({*selected.override_evidence, *rule.override_evidence}),
+                "used_learning_ids": sorted({*inherited("used_learning_ids"), *rule.learning_evidence}),
+                "used_inference_ids": sorted({*inherited("used_inference_ids"), *rule.used_inference_ids}),
+                "used_recommendation_ids": sorted({*inherited("used_recommendation_ids"), *rule.used_recommendation_ids}),
+                "override_evidence": sorted({*inherited("override_evidence"), *rule.override_evidence}),
             })
+            if draft_rules:
+                from app.core.automap_citations import source_record_id
+                supported_citations = set(allowed or []) | {'fir:' + value for value in allowed or []}
+                for reference in rule.source_dependencies:
+                    supported_citations.add(source_record_id(reference))
+                supported_citations.update(rule.value_binding_ids)
+                basis = dict(selected.decision_basis or {})
+                basis['citations'] = sorted({citation for citation in basis.get('citations', [])
+                    if citation in supported_citations} | set(rule.learning_evidence)
+                    | set(rule.used_inference_ids) | set(rule.used_recommendation_ids) | set(rule.override_evidence))
+                if rule.description:
+                    basis['semantic_reason'] = rule.description
+                updated = updated.model_copy(update={'mapping_mode': 'source', 'constant_value': None,
+                    'attribute_name': None, 'rule_stage': selected.rule_stage, 'decision_basis': basis,
+                    'rule_stage_reason': 'Custom expression completed by AGT_TRANSFORMATION_RULE.'})
+            if draft_rules and evidence_store is not None:
+                from app.core.automap_rule_handoff import review_optional_history_claims, match_retrieved_recipe
+                match_retrieved_recipe(updated, evidence_store, target_name(rule.target_attribute), req.context)
+                review_optional_history_claims(updated, recipe_ids=evidence_store.recipe_ids(target_name(rule.target_attribute)),
+                    precedent_ids=evidence_store.precedent_ids(target_name(rule.target_attribute)))
+            return updated
 
         from app.core.automap_row_candidates import retain_proposals, record_proposal
         retained_rules = {}
@@ -1640,13 +1711,25 @@ class STTMBuilderService:
             if selected is None:
                 return False
             if specialist:
+                if draft_rules and rule.rule_candidate_id != selected.rule_candidate_id:
+                    return reject('candidate_identity_mismatch', 'rule_identity')
                 allowed = (evidence_store.evidence_ids(target_name(rule.target_attribute)) if evidence_store else
                            admitted_ids.get(key, set()) | set(selected.used_learning_ids)
                            | set(selected.used_inference_ids) | set(selected.used_recommendation_ids)
                            | set(selected.override_evidence))
+                if draft_rules:
+                    from app.core.automap_rule_handoff import normalize_rule_attributions
+                    removed = normalize_rule_attributions(rule, allowed_ids=allowed,
+                        current_requirements=req.data.message)
+                    if removed:
+                        basis = dict(selected.decision_basis or {})
+                        basis['unverified_rule_history_claim_count'] = removed
+                        basis['historical_attribution_verified'] = False
+                        selected.decision_basis = basis
                 cited = set(rule.learning_evidence + rule.used_inference_ids + rule.used_recommendation_ids + rule.override_evidence)
                 if not cited <= allowed:
-                    return reject("invalid_evidence_citation", "rule_evidence")
+                    return reject("invalid_evidence_citation", "rule_evidence", issues=[
+                        "A returned evidence ID is not authorized for this target. Use only evidence_citation_contract.allowed_evidence_ids; labels, source-agent names and example tags are not citations."])
             if not valid_attribute_expression(rule.rule):
                 try:
                     if rule.rule:
@@ -1690,7 +1773,12 @@ class STTMBuilderService:
                 if specialist and evidence_store is not None:
                     attribute = next((item for item in req.data.attributes or []
                                       if identity(item.target_attribute) == key), None)
-                    missing = self._validate_auto_map_candidate(req, evidence_store, attribute, apply_rule(selected, rule)) if attribute else ["Target is outside this batch"]
+                    candidate = apply_rule(selected, rule)
+                    # Read the contracts for the rule actually returned, not just
+                    # the recipe selected earlier by AGT_SOURCE_MAPPING. Citation
+                    # authorization above must succeed before these exact reads.
+                    evidence_store.read_required_contracts(target_name(rule.target_attribute), candidate.model_dump(mode="json"))
+                    missing = self._validate_auto_map_candidate(req, evidence_store, attribute, candidate) if attribute else ["Target is outside this batch"]
                     if missing:
                         return reject("missing_required_evidence", "rule_validation", issues=missing)
                 return True
@@ -1705,9 +1793,9 @@ class STTMBuilderService:
                 continue
             candidates = list(mapping.candidates)
             pending = next((candidate for candidate in candidates
-                if candidate.source_attributes
-                and (candidate.transformation_classification in {'complex', 'simple_multi_source'}
-                     or str(candidate.preprocessing_rule_type or '').upper() not in {'', 'DIRECT', 'IDENTITY', 'VALUE'})
+                if (candidate.source_attributes or (draft_rules and candidate.value_binding_ids))
+                and (custom_rule(candidate) if draft_rules else (candidate.transformation_classification in {'complex', 'simple_multi_source'}
+                     or str(candidate.preprocessing_rule_type or '').upper() not in {'', 'DIRECT', 'IDENTITY', 'VALUE'}))
                 and not self._outer_source_binding_error(req.context.relation_graph, driving_id,
                     [*candidate.source_attributes, *candidate.source_dependencies])
                 ), None) if req.context.relation_graph else None
@@ -1716,9 +1804,51 @@ class STTMBuilderService:
                 selected = mapping.model_copy(update={key: getattr(pending, key) for key in MappingOption.model_fields})
                 result.mappings[target] = selected
                 mappings_by_leaf[identity(target)] = selected
+        handoff_errors = {}
+        if draft_rules and evidence_store is not None:
+            from app.core.automap_retrieval import scoped_record
+            for target, mapping in result.mappings.items():
+                if not custom_rule(mapping):
+                    continue
+                leaf = target_name(target)
+                try:
+                    existing = evidence_store.evidence[leaf].get('canonical_target_mapping_patterns', [])
+                    available = evidence_store.available_evidence.get(leaf, {}).get('canonical_target_mapping_patterns', [])
+                    records = {json.dumps(record, sort_keys=True, default=str): record for record in [*existing, *available]}
+                    evidence_store.evidence[leaf]['canonical_target_mapping_patterns'] = list(records.values())
+                    # Read exact stored bodies, using the same frozen registry. No
+                    # second Search, guessed bindings or model quote certification.
+                    evidence_store.read_required_contracts(leaf, mapping.model_dump(mode='json'))
+                except Exception as exc:
+                    handoff_errors[target] = 'Exact historical evidence could not be prepared (' + type(exc).__name__ + '); other targets continue.'
         attributes_by_target = {identity(attribute.target_attribute): attribute for attribute in req.data.attributes or []}
         complex_targets: list[str] = []
         for target, mapping in result.mappings.items():
+            if draft_rules:
+                from app.core.automap_row_candidates import candidate_identity
+                route, reason = rule_route(mapping, req.context)
+                mapping.rule_stage, mapping.rule_stage_reason = route, reason
+                mapping.rule_candidate_id = definition_hash(mapping, req.context)
+                if target in handoff_errors:
+                    mapping.rule_stage, mapping.rule_stage_reason = 'missing_dependency', handoff_errors[target]
+                elif route == 'rule_pending':
+                    scope_error = self._outer_source_binding_error(req.context.relation_graph, driving_id,
+                        [*mapping.source_attributes, *mapping.source_dependencies]) if req.context.relation_graph else 'Source graph unavailable'
+                    from app.core.mapping_sql import MappingSqlService
+                    needed_values = {value.upper() for text in (mapping.preprocessing_rule, mapping.constant_value)
+                        for value in MappingSqlService._placeholders_in_sql(text or '')}
+                    resolved_values = {binding.value.upper() for binding in req.context.relation_graph.value_bindings
+                        if binding.resolved_value is not None} if req.context.relation_graph else set()
+                    approved_ids = {identifier for binding in req.context.relation_graph.value_bindings
+                        if binding.resolved_value is not None for identifier in (binding.binding_id, binding.value)} if req.context.relation_graph else set()
+                    if scope_error or needed_values - resolved_values or set(mapping.value_binding_ids) - approved_ids:
+                        mapping.rule_stage = 'missing_dependency'
+                        mapping.rule_stage_reason = scope_error or 'Required current-project Firm Value is unavailable.'
+                    else:
+                        complex_targets.append(target)
+                routes[target] = {'status': mapping.rule_stage, 'reason': mapping.rule_stage_reason,
+                    'candidate_id': mapping.rule_candidate_id}
+                continue
             classification = mapping.transformation_classification
             rule_type = str(mapping.preprocessing_rule_type or "").upper()
             needs_expression = (classification in {"complex", "simple_multi_source"}
@@ -1732,6 +1862,9 @@ class STTMBuilderService:
                 if not usable_rule(supplied):
                     complex_targets.append(target)
         if not complex_targets:
+            if draft_rules:
+                response.meta = {**response.meta, 'transformation_stage': {'target_count': 0,
+                    'planned_rule_targets': 0, 'target_outcomes': routes}}
             return response
 
         transform_attributes = []
@@ -1753,7 +1886,9 @@ class STTMBuilderService:
                     )
             transform_attributes.append(
                 original.model_copy(update={"source_mappings": source_mappings or None,
-                    "selected_mapping": mapping.model_dump(mode="json")})
+                    "selected_mapping": {**mapping.model_dump(mode="json"),
+                        # Use the checked route, not a stale source-agent label.
+                        **({'transformation_classification': 'complex'} if draft_rules else {})}})
             )
         if not transform_attributes:
             return response
@@ -1777,7 +1912,11 @@ class STTMBuilderService:
                             "data.attributes.selected_mapping contains exact selected sources, intent, "
                             "source/value dependencies and evidence. Preserve those selections and "
                             "prepared CTEs, joins, grain and current-project placeholders. "
-                            "Return SQL, never labels such as CAST or Concatenate."
+                            "Return SQL, never labels such as CAST or Concatenate. "
+                            "Copy selected_mapping.rule_candidate_id into each returned rule.rule_candidate_id. "
+                            "Use the supplied target-specific FIR, current bindings and approved Firm Value placeholders."
+                            + (" The original user requirements below take precedence over an inconsistent source-agent intent:\n"
+                               + (req.data.message or "") if draft_rules else "")
                         ),
                     }
                 ),
@@ -1801,6 +1940,12 @@ class STTMBuilderService:
 
         async def invoke_rules(request):
             check_deadline()
+            if fast and draft_rules and runtime is not None:
+                from app.core.automap_fast_transport import STAGE_CALL_LIMITS
+                from app.core.automap_rule_handoff import RuleStageBudgetExhausted
+                if (runtime.next_call_index > getattr(runtime, '_max_calls', 8)
+                        or getattr(runtime, '_stage_calls', {}).get('transformation_rule', 0) >= STAGE_CALL_LIMITS['transformation_rule']):
+                    raise RuleStageBudgetExhausted('Existing transformation call allowance exhausted before dispatch')
             if fast:
                 from app.core.automap_specialist import invoke_specialist
                 answer = await asyncio.to_thread(invoke_specialist, self, request, runtime)
@@ -1847,14 +1992,22 @@ class STTMBuilderService:
                     valid_rules[key] = rule
 
         oversized_targets = set()
+        preparation_failed_targets = set()
+        preparation_failures = []
 
+        from app.core.automap_specialist_context import TransformationPreparationError
         async def invoke_group(request):
             try:
                 answer = await invoke_rules(request)
-            except AgentPayloadBudgetError:
+            except (AgentPayloadBudgetError, TransformationPreparationError) as error:
                 if req.meta.get('automap_generation_policy') != 'draft-v3':
                     raise
                 attributes = request.data.attributes or []
+                preparation_error = not isinstance(error, AgentPayloadBudgetError)
+                if preparation_error and len(attributes) <= 1:
+                    preparation_failed_targets.update(identity(item.target_attribute) for item in attributes)
+                    preparation_failures.append({**error.diagnostic, 'targets': [item.target_attribute for item in attributes]})
+                    return
                 # This exception occurs before dispatch. Split exact packets without
                 # replaying transport failures or raising the shared call allowance.
                 if len(attributes) <= 1:
@@ -1871,7 +2024,8 @@ class STTMBuilderService:
             await invoke_group(transform_req)
             missing = [item for item in transform_attributes
                        if identity(item.target_attribute) not in valid_rules
-                       and identity(item.target_attribute) not in oversized_targets]
+                       and identity(item.target_attribute) not in oversized_targets
+                       and identity(item.target_attribute) not in preparation_failed_targets]
             if missing:
                 repair_req = transform_req.model_copy(update={"data": transform_req.data.model_copy(update={
                     "attributes": missing,
@@ -1888,10 +2042,21 @@ class STTMBuilderService:
                 failure_detail = "Transformation context framing exceeded the configured message allowance."
             else:
                 failure_detail = "Transformation execution stopped (" + failure + "); no uncertain model call was replayed."
-            logger.warning("Complex transformation stage failed request_id=%s targets=%s error_type=%s",
-                           req.request_id, len(transform_attributes), failure)
+            import traceback
+            preparation_diagnostic = {
+                'code': 'transformation_preparation_failed' if not valid_rules else 'transformation_incomplete',
+                'error_type': failure,
+                'locations': [{'file': frame.filename.rsplit('/', 1)[-1], 'function': frame.name, 'line': frame.lineno}
+                              for frame in traceback.extract_tb(exc.__traceback__)[-8:]],
+                'targets': [item.target_attribute for item in transform_attributes],
+            }
+            logger.warning("Complex transformation stage failed request_id=%s diagnostic=%s",
+                           req.request_id, json.dumps(preparation_diagnostic, separators=(',', ':')))
+            response.meta = {**(response.meta or {}), 'transformation_preparation_diagnostic': preparation_diagnostic}
             stage_warnings.append(ApiWarning(code="AUTO_MAP_TRANSFORMATION_STAGE_SKIPPED",
                 message="Some transformation expressions could not be completed; validated results were retained."))
+        if preparation_failures:
+            response.meta = {**(response.meta or {}), 'transformation_preparation_failures': preparation_failures}
         # Each initial rule was validated before any repair. A failed or late
         # repair cannot erase it or promote a late response into this collection.
         rule_by_target = valid_rules
@@ -1901,17 +2066,25 @@ class STTMBuilderService:
             if rule is None:
                 feedback = rule_feedback.get(identity(target))
                 detail = ("Exact transformation evidence exceeds the per-call allowance; narrow this target's context and retry."
-                          if identity(target) in oversized_targets else failure_detail) or ("Compiler feedback: " + json.dumps(feedback, separators=(",", ":")) if feedback else
+                          if identity(target) in oversized_targets else
+                          'Transformation preparation failed for this target; verify its current source and Value bindings. No model request was submitted.'
+                          if identity(target) in preparation_failed_targets else failure_detail) or ("Compiler feedback: " + json.dumps(feedback, separators=(",", ":")) if feedback else
                     "The specialist did not supply a valid expression after bounded repair.")
-                target_outcomes[target] = "evidence_block_incomplete" if failure else "invalid_expression"
+                target_outcomes[target] = "transformation_preparation_failed" if identity(target) in preparation_failed_targets else "evidence_block_incomplete" if failure else "invalid_expression"
                 merged[target] = merged[target].model_copy(update={
                     "transformation_classification": "unresolved",
                     "unmatched_reason": "A valid transformation expression is still required for this target. " + detail,
+                    **({'rule_stage': 'budget_deferred' if identity(target) in oversized_targets or failure == 'RuleStageBudgetExhausted' else 'execution_failed' if failure or identity(target) in preparation_failed_targets else 'rule_pending',
+                        'rule_stage_reason': detail} if draft_rules else {}),
                 })
                 merged[target] = retain_proposals(merged[target], retained_rules.get(identity(target), result.mappings[target]))
                 continue
             current = merged[target]
-            merged[target] = record_proposal(apply_rule(current, rule),
+            completed = apply_rule(current, rule)
+            if draft_rules:
+                completed.rule_stage = 'rule_complete'
+                completed.rule_definition_hash = definition_hash(completed, req.context)
+            merged[target] = record_proposal(completed,
                 retain_proposals(current, retained_rules.get(identity(target), current)))
         merged_result = SourceMappingResult(mappings=merged)
         unresolved = any(mapping.transformation_classification == "unresolved" for mapping in merged.values())
@@ -1923,10 +2096,31 @@ class STTMBuilderService:
             from app.core.automap_batch import _fast_failure_diagnostics
             diagnostics = _fast_failure_diagnostics(runtime, runtime.next_call_index - 1) if failure else None
             stage_calls = getattr(runtime, "_stage_calls", {})
-            retrieval_meta.update(source_model_call_count=stage_calls.get("source_mapping", retrieval_meta.get("model_call_count", 0)),
-                                  evidence_review_call_count=stage_calls.get("evidence_review", 0),
-                                  transformation_model_call_count=stage_calls.get("transformation_rule", 0),
-                                  model_call_count=runtime.next_call_index - 1)
+            requests = getattr(runtime, '_requests', {})
+            traces = [(getattr(runtime, '_request_stages', {}).get(index), request.runtime_trace)
+                for index, request in requests.items() if getattr(request, 'runtime_trace', None) is not None]
+            if traces:
+                actual_posts = sum(trace.model_post_attempts for _, trace in traces)
+                from app.core.automap_batch import runtime_call_timings
+                retrieval_meta.update(planned_model_call_count=runtime.next_call_index - 1,
+                    call_phase_timings=runtime_call_timings(runtime),
+                    actual_model_post_count=actual_posts, model_call_count=actual_posts,
+                    completed_model_response_count=sum(trace.terminal_responses for _, trace in traces),
+                    **{key:sum(trace.model_post_attempts for kind,trace in traces if kind == stage)
+                       for key,stage in (('source_model_call_count','source_mapping'),
+                           ('evidence_review_call_count','evidence_review'),('transformation_model_call_count','transformation_rule'))})
+            else:
+                retrieval_meta.update(source_model_call_count=stage_calls.get("source_mapping", retrieval_meta.get("model_call_count", 0)),
+                                      evidence_review_call_count=stage_calls.get("evidence_review", 0),
+                                      transformation_model_call_count=stage_calls.get("transformation_rule", 0),
+                                      model_call_count=runtime.next_call_index - 1)
+        rule_submissions = None
+        if runtime is not None:
+            scheduled_rules = getattr(runtime, '_stage_calls', {}).get('transformation_rule', 0)
+            rule_requests = [request for index, request in getattr(runtime, '_requests', {}).items()
+                if getattr(runtime, '_request_stages', {}).get(index) == 'transformation_rule']
+            traces = [request.runtime_trace for request in rule_requests if getattr(request, 'runtime_trace', None) is not None]
+            rule_submissions = sum(trace.model_post_attempts for trace in traces) if traces else (0 if scheduled_rules == 0 else None)
         return response.model_copy(
             update={
                 "data": merged_data,
@@ -1943,13 +2137,40 @@ class STTMBuilderService:
                         "failure_type": failure,
                         "compiler_feedback": {target: rule_feedback[identity(target)] for target in complex_targets if identity(target) in rule_feedback},
                         "specialist_evidence_reviews": specialist_reviews,
-                        "target_outcomes": target_outcomes,
+                        "target_outcomes": ({target: {'status': mapping.rule_stage,
+                            'reason': mapping.rule_stage_reason, 'candidate_id': mapping.rule_candidate_id}
+                            for target, mapping in merged.items()} if draft_rules else target_outcomes),
+                        "planned_rule_targets": len(transform_attributes),
+                        "scheduled_rule_calls": getattr(runtime, '_stage_calls', {}).get('transformation_rule', 0) if runtime else 0,
+                        "actual_rule_model_submissions": rule_submissions,
                         "total_model_calls": runtime.next_call_index - 1 if fast and runtime is not None else None,
                         **({"fast_diagnostics": diagnostics} if diagnostics else {}),
                     },
                 },
             }
         )
+
+    @staticmethod
+    def _auto_map_preparation_identity(value):
+        context = value.context.model_dump(mode="json", exclude={"execution_context", "prepared_context_hash"})
+        return hashlib.sha256(json.dumps({"context": context,
+            "actor": value.actor.model_dump(mode="json") if value.actor else None},
+            sort_keys=True, default=str).encode()).hexdigest()
+
+    def _finalize_auto_map_preparation(self, req):
+        """Seal server-owned execution context after evidence/Values assembly."""
+        from app.core.automap_policy import preparation_hash
+        if req.context.execution_context is not None and req.context._automap_finalization == self._auto_map_preparation_identity(req):
+            return req
+        prepared = attach_agent_execution_context(req, self._conversation_memory)
+        # The runtime snapshot belongs in execution_context; keep authored workspace bytes stable.
+        prepared.context.workspace_context = req.context.workspace_context
+        if prepared.context.execution_context is None:
+            from app.core.automap_batch import _FastInvariantError
+            raise _FastInvariantError("execution_context_missing", "Auto-map execution context was not prepared")
+        prepared.context.prepared_context_hash = preparation_hash(prepared.context)
+        prepared.context._automap_finalization = self._auto_map_preparation_identity(prepared)
+        return prepared
 
     def prepare_auto_map_request(
         self,
@@ -1962,6 +2183,13 @@ class STTMBuilderService:
         req = self._with_intent_route(req)
         if req.data.intent != Interface.AUTO_MAP:
             return req
+        if (req.context.execution_context is not None
+                and req.context._automap_finalization == self._auto_map_preparation_identity(req)):
+            return req
+        from app.core.automap_prepared_evidence import reuse
+        reused = reuse(req)
+        if reused is not None:
+            return self._finalize_auto_map_preparation(reused)
         draft_generation = req.meta.get('automap_generation_policy') == 'draft-v3'
         semantic_started = time.perf_counter()
         try:
@@ -1975,7 +2203,7 @@ class STTMBuilderService:
                 'semantic_bundle_id': None, 'semantic_bundle_hash': None,
                 'semantic_view_name': None, 'semantic_context': None})})
             sanitized.warnings = [*sanitized.warnings, ApiWarning(code='AUTO_MAP_SEMANTIC_PREPARATION_UNAVAILABLE',
-                message='Semantic preparation is unavailable; draft generation will use the current source inventory.')]
+                message='Some published semantics are unavailable; mappings use the current source inventory.')]
             logger.warning('Auto-map semantic preparation unavailable request_id=%s error_type=%s', req.request_id, type(exc).__name__)
 
         def resolve_semantics():
@@ -2032,16 +2260,15 @@ class STTMBuilderService:
             prepared, semantic_refresh = sanitized, None
             prepared = prepared.model_copy(update={'warnings': [*prepared.warnings,
                 ApiWarning(code='AUTO_MAP_SEMANTICS_UNAVAILABLE',
-                    message='Stored semantics could not be loaded. Drafts use current source definitions and require business review.')],
+                    message='Stored semantics could not be loaded. Mappings use current source definitions and available history.')],
                 'meta': {**prepared.meta, 'automap_semantics_unavailable': True}})
             logger.warning('Auto-map semantics unavailable request_id=%s error_type=%s', req.request_id, type(exc).__name__)
 
         semantic_ms = (time.perf_counter() - semantic_started) * 1000
-        prepared = attach_agent_execution_context(prepared, self._conversation_memory)
         learning_started = time.perf_counter()
         prepared = self._with_learning_context(prepared)
         learning_ms = (time.perf_counter() - learning_started) * 1000
-        prepared = attach_agent_execution_context(prepared, self._conversation_memory)
+        prepared = self._finalize_auto_map_preparation(prepared)
         execution = prepared.context.execution_context
         settings = getattr(self, "_settings", None)
         return prepared.model_copy(
@@ -2108,7 +2335,7 @@ class STTMBuilderService:
                         'search_diagnostics': {'status': 'degraded', 'error_type': type(exc).__name__}})
                     req = req.model_copy(update={'warnings': [*req.warnings,
                         ApiWarning(code='AUTO_MAP_FIR_CONTEXT_UNAVAILABLE',
-                            message='Some FIR context could not be loaded; review drafts against prior business decisions.')],
+                            message='Some FIR context could not be loaded; available mappings and supporting context are retained.')],
                         'meta': {**req.meta, 'automap_fir_context_unavailable': True}})
                     logger.warning('Auto-map FIR preparation unavailable request_id=%s error_type=%s', req.request_id, type(exc).__name__)
             graph = self._with_project_firm_values(req.context.relation_graph, str(req.context.project_id or ""))
@@ -3105,7 +3332,8 @@ class STTMBuilderService:
                 req_with_context,
                 response,
             )
-            if analyst_delegation is not None or analyst_fallback:
+            from app.core.semantic_evidence import missing_semantic_assets
+            if (analyst_delegation is not None or analyst_fallback) and not missing_semantic_assets(req_with_context.context, semantic_refresh):
                 yield emit(
                     out_event("status", "tool.started"),
                     self._status_event(
@@ -3134,7 +3362,7 @@ class STTMBuilderService:
                         ),
                     ),
                 )
-            response = self._postflight_guard.finalize_sttm_response(response, decision)
+            response = self._postflight_guard.finalize_sttm_response(self._with_semantic_gap_notice(req_with_context, response), decision)
             response.meta = self._merge_agent_meta(
                 response.meta,
                 {
@@ -3500,14 +3728,17 @@ class STTMBuilderService:
                     semantic_model_yaml = candidate_yaml
                 bundle_hash = str(bundle.get("bundle_hash") or bundle_hash or "")
                 bundle_label = str(bundle.get("bundle_label") or bundle_label or "")
+        from app.core.semantic_evidence import missing_semantic_assets
+        missing = missing_semantic_assets(req.context)
         return SimpleNamespace(
+            missing_assets=missing, analyst_ready=not missing,
             bundle_id=req.context.semantic_bundle_id,
             bundle_hash=bundle_hash,
             bundle_label=bundle_label,
             requested_level=requested_level,
             achieved_level=requested_level,
-            status=SemanticBundleStatus.READY,
-            semantic_view_name=req.context.semantic_view_name,
+            status=SemanticBundleStatus.PARTIAL if missing else SemanticBundleStatus.READY,
+            semantic_view_name=None if missing else req.context.semantic_view_name,
             semantic_model_yaml=semantic_model_yaml,
             lineage=[],
             datahub_context=req.context.datahub_context,
@@ -4714,13 +4945,35 @@ class STTMBuilderService:
             or getattr(semantic_refresh, "semantic_model_yaml", None)
         ):
             return False
-        # Explicit derived-source generation has a deterministic specialist
-        # route: compose/verify the registry bundle, then call Analyst directly.
-        if req.operation == STTMOperation.DERIVED_SQL_GENERATE:
-            return True
+        # A derived-source intent still belongs to the builder orchestrator.
+        # Only an explicitly governed internal bypass may skip that agent.
         return bool(req.meta.get("allow_direct_analyst_bypass"))
 
+    @staticmethod
+    def _with_semantic_gap_notice(req, response):
+        from app.core.semantic_evidence import missing_semantic_assets
+        missing = missing_semantic_assets(req.context)
+        if not missing:
+            return response
+        response.meta = {**(response.meta or {}), "semantic_evidence_coverage": {
+            "status": "partial", "missing_assets": missing, "analyst_ready": False}}
+        visible = ", ".join(missing[:8]) + (f" and {len(missing) - 8} more selected assets" if len(missing) > 8 else "")
+        notice = "Semantic evidence gap: native YAML missing or unusable for " + visible + ". Generate or refresh these assets to improve recommendations; review assumptions against current bindings."
+        if not any(item.code == "SEMANTIC_EVIDENCE_GAP" for item in response.warnings):
+            response.warnings.append(ApiWarning(code="SEMANTIC_EVIDENCE_GAP", message=notice))
+        if req.data.intent == Interface.CHAT and response.data is not None:
+            message = response.data.message or ""
+            if notice not in message:
+                response.data.message = (message.rstrip() + "\n\n" + notice).lstrip()
+        return response
+
     def _request_scoped_analyst_config(self, req, semantic_refresh, decision):
+        from app.core.semantic_evidence import missing_semantic_assets
+        if req.data.intent == Interface.CHAT and missing_semantic_assets(req.context, semantic_refresh):
+            # Use the same caller's deployed builder instructions/tools, without
+            # binding an unrelated default Analyst view or materializing partial YAML.
+            return SnowflakeAgentClient.without_analyst(
+                self._agent.get_specification(self._resolved_agent_name(req)))
         if not self._settings.agent_request_scoped_analyst_v1 or req.data.intent != Interface.CHAT:
             return None
         self._model_guard.assert_model_target_allowed(
@@ -4847,6 +5100,14 @@ class STTMBuilderService:
         semantic_refresh: Any | None,
         decision: GovernanceDecision,
     ) -> STTMBuilderResponse:
+        from app.core.semantic_evidence import missing_semantic_assets
+        if missing_semantic_assets(req.context, semantic_refresh):
+            return self._with_semantic_gap_notice(req, response)
+        if semantic_refresh is not None and not getattr(semantic_refresh, "analyst_ready", True):
+            response.warnings.append(ApiWarning(code="SEMANTIC_RELATIONSHIP_GAP",
+                message="Analyst execution is unavailable because the relationship graph lacks required join or population information. Available builder results are retained."))
+            response.meta = {**(response.meta or {}), "analyst_delegation_status": "relationship_gap"}
+            return response
         if self._settings.agent_request_scoped_analyst_v1:
             # Native tool results have already returned through the orchestrator.
             # Never duplicate execution through the legacy backend fallback.
@@ -4942,6 +5203,9 @@ class STTMBuilderService:
         the already-prepared semantic bundle with Cortex Analyst instead of silently
         finishing without SQL or an Open-in-Builder action.
         """
+        from app.core.semantic_evidence import missing_semantic_assets
+        if missing_semantic_assets(req.context):
+            return False
         if not cls._is_derived_source_request(req):
             return False
         data = response.data
@@ -5598,11 +5862,11 @@ class STTMBuilderService:
                                                      or fast):
             from app.core.automap_retrieval import AutoMapContext, batch_packet, encoded, digest
             from app.core.assistant_retrieval import budget_messages
-            raw = STTMAgentRequestEnvelope.from_builder_request(req).model_dump(mode="json", exclude_none=True)
-            from app.core.automap_policy import focused_learning
-            raw["context"]["learning_context"] = focused_learning(raw["context"].get("learning_context") or {})
+            from app.core.automap_packet_policy import source_planning_input
+            raw = source_planning_input(req)
             from app.core.automap_batch import _FastAutoMapContext
-            store = _FastAutoMapContext(raw) if fast else AutoMapContext(raw)
+            from app.core.automap_packet_policy import source_context
+            store = source_context(req, fast=fast, raw=raw)
             if fast:
                 from app.core.automap_fast_context import FastContextPlan, validate_derived_output_contracts
                 store.manifest()
@@ -5616,6 +5880,10 @@ class STTMBuilderService:
                 plan = FastContextPlan(store, max_chars=settings.agent_outbound_message_max_chars,
                                        max_bytes=settings.agent_outbound_message_max_bytes,
                                        validated_derived=proofs, retry_outcomes=req.meta.get("auto_map_retry_outcomes"))
+                from app.core.automap_evidence_tool import enabled, tool_hint
+                if enabled(settings, 'source_mapping'):
+                    from uuid import uuid4
+                    plan.native_tool_hint = tool_hint(uuid4().hex, sorted(store.targets))
                 from app.core.automap_exact_reads import initial_operations, read_operations
                 from app.core.automap_policy import source_preparation_issues
                 results, events = [], []
@@ -5629,17 +5897,53 @@ class STTMBuilderService:
                     if cutoff is not None and time.monotonic() >= cutoff:
                         raise FastContextDeadlineError("Auto-map deadline reached during complete input preflight") from None
                     raise AgentPayloadBudgetError("Required exact-read preparation exceeds the operation budget") from exc
-                messages = plan.messages(results, issues=source_preparation_issues(raw.get("context") or {}))
+                from app.core.automap_fast_context import FastContextBudgetError
+                preflight_groups = [set(store.targets)]
+                subdivision_required = False
+                while preflight_groups:
+                    group = preflight_groups.pop(0)
+                    try:
+                        messages = plan.messages(results, targets=group,
+                            issues=source_preparation_issues(raw.get("context") or {}))
+                        break
+                    except FastContextBudgetError:
+                        subdivision_required = True
+                        ordered = sorted(group)
+                        if req.meta.get('automap_generation_policy') == 'draft-v3':
+                            break
+                        if len(ordered) > 1:
+                            middle = len(ordered) // 2
+                            preflight_groups[:0] = [set(ordered[:middle]), set(ordered[middle:])]
+                else:
+                    # Host sizing only, never a model prompt. The real worker
+                    # returns per-target input outcomes without a provider POST.
+                    result = budget_agent_payload({'preflight_only': True,
+                        'context_budget': {'essential_contract_overflow': True}},
+                        max_chars=plan.max_chars, max_bytes=plan.max_bytes, enabled=False)
+                    result.diagnostics['fast_preflight'] = {'requires_target_subdivision': True,
+                        'essential_contract_overflow': True, 'input_sizing_ready': False, 'runtime_ready': False}
+                    return result
+                if subdivision_required and req.meta.get('automap_generation_policy') == 'draft-v3':
+                    result = budget_agent_payload({'preflight_only': True, 'context_budget': {'requires_target_subdivision': True}},
+                        max_chars=plan.max_chars, max_bytes=plan.max_bytes, enabled=False)
+                    result.diagnostics['fast_preflight'] = {'requires_target_subdivision': True,
+                        'input_sizing_ready': False, 'runtime_ready': False}
+                    return result
                 block_manifest = plan.evidence_read_manifest()
                 if not block_manifest['evidence_review_feasible']:
                     from app.core.automap_evidence_blocks import EvidenceReviewBudgetError
                     raise EvidenceReviewBudgetError(block_manifest)
-                messages = plan.messages(results, issues=source_preparation_issues(raw.get("context") or {}))
                 result = budget_agent_payload(json.loads(messages[0]["content"][0]["text"]),
                     max_chars=plan.max_chars, max_bytes=plan.max_bytes, enabled=False)
-                result.diagnostics["fast_preflight"] = {"baseline_only": not discovered, "runtime_ready": False, "input_sizing_ready": True,
+                if (not subdivision_required and req.meta.get('automap_generation_policy') == 'draft-v3'
+                        and isinstance(req.meta.get('_automap_fast_handoff'), dict)):
+                    from dataclasses import replace
+                    from app.core.automap_frozen_packet import freeze
+                    result = replace(result, frozen_packet=freeze(plan, messages, results, events))
+                result.diagnostics["fast_preflight"] = {"requires_target_subdivision": subdivision_required, "baseline_only": not discovered, "runtime_ready": False, "input_sizing_ready": True,
                     "exact_reads_included": True, "discovery_complete": discovered, "exact_read_count": len(results),
-                    "model_calls": 0, "complete_message_chars": len(encoded(messages)),
+                    "model_calls": 0, "packet_timings": getattr(plan, 'packet_timings', {}),
+                    "complete_message_chars": len(encoded(messages)),
                     "complete_message_bytes": len(encoded(messages).encode("utf-8")), "complete_message_digest": digest(messages),
                     "evidence_review_required": bool(block_manifest["required_block_calls"]),
                     "pending_evidence_blocks": block_manifest["required_block_calls"],
@@ -6491,6 +6795,10 @@ class STTMBuilderService:
     ]:
         sse_message = _extract_sse_text(raw)
         if sse_message is not None:
+            # A streamed terminal text may itself contain the structured answer.
+            # Parse it through the same artifact path rather than displaying JSON.
+            if self._parse_embedded_envelope(sse_message) is not None:
+                return self._parse_chat_response(sse_message, raw_payload)
             return None, None, sse_message, [], None, {}, STTMStatus.COMPLETED, None, None, None, None
 
         try:
@@ -6865,7 +7173,7 @@ def _normalize_source_mappings(raw_result: dict[str, Any]) -> dict[str, Attribut
                 transformation_classification="unresolved",
                 unmatched_reason="Agent mapping failed schema validation for: " + ", ".join(fields),
                 candidates=captured,
-                suggestions=[{"kind": "evidence", "message": "Unusable proposal fields (not executable): "
+                suggestions=[{"origin": "validation", "kind": "evidence", "message": "Unusable proposal fields (not executable): "
                     + json.dumps({key: row.get(key) for key in {field.split('.')[0] for field in fields}},
                                  default=str)[:2000]}] if isinstance(row, dict) else [],
             )
@@ -6945,6 +7253,11 @@ def _normalize_source_mapping_rows(raw_result: dict[str, Any]) -> dict[str, Attr
         classification = classification_aliases.get(raw_classification)
 
         mappings[target] = AttributeMapping(
+            original_confidence_score=item.get('original_confidence_score', item.get('confidence_score')),
+            decision_basis=item.get('decision_basis') or {},
+            rule_intent=item.get('rule_intent'),
+            admitted_source_attributes=[],  # Backend admission is never a model-authored field.
+            precedent_reason=item.get('precedent_reason'),
             source_attributes=source_attributes,
             mapping_mode=mapping_mode,
             constant_value=item.get("constant_value", item.get("value")),
@@ -6990,6 +7303,9 @@ def _normalize_transformation_result(raw_result: dict[str, Any]) -> Transformati
             continue
         rules.append(
             TransformationRule(
+                confidence_score=item.get('confidence_score') if type(item.get('confidence_score')) in (int, float) and 0 <= item['confidence_score'] <= 1 else None,
+                confidence_reason=item.get('confidence_reason'),
+                rule_candidate_id=item.get('rule_candidate_id'),
                 target_attribute=str(item.get("target_attribute") or item.get("target_id") or ""),
                 rule=str(item.get("rule") or item.get("transformation_rule") or ""),
                 description=item.get("description"),

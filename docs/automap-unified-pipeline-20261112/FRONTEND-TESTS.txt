@@ -1,0 +1,176 @@
+✔ unresolved proposals preserve imported inputs exactly without certifying validity (61.679917ms)
+✔ bare MAPPED, missing constant values and invalid bindings are not protected as valid (0.832958ms)
+✔ empty and malformed custom proposals cannot erase row inputs (2.422083ms)
+✔ a successful response may repair an imported row; there is no blanket baseline lock (0.225375ms)
+✔ partial unresolved followed by terminal success completes new rows (0.5755ms)
+✔ manual flags and pending revisions win over partial, terminal and failed proposals (3.68025ms)
+✔ in-flight manual revision is not overwritten by terminal replay (0.376ms)
+✔ infrastructure failure and precedent override retain mapped imported inputs (7.153666ms)
+✔ empty string constant is a real value and SQL literals keep case and quoting (0.509666ms)
+✔ batch progress does not change a pending manual row or its selected IDs (2.218666ms)
+✔ completion displays authoritative merged review counts rather than batch prose (4.483292ms)
+✔ preserved reference scalars never rewrite literal SQL, functions, zero or false (155.797875ms)
+✔ preserved Values retain exact empty/zero/false bindings and unresolved custom definitions (33.769792ms)
+✔ unproven pending baseline is retained and replacement proposal requires explicit Apply (6.563375ms)
+✔ unproven missing proposals and preserved partial references do not certify pending rows (23.331916ms)
+✔ server-pending proposals cannot downgrade an unchanged validated baseline (2.605875ms)
+✔ terminal diagnostics correct legacy diagnostic-free partials only inside the unchanged run fence (62.498667ms)
+✔ partial and terminal baseline proposals never replace explicit empty, numeric zero or boolean false Values (39.038542ms)
+✔ Redux draft baseline snapshots survive processing transitions without aliasing (7.227708ms)
+✔ only listed targets are preserved regardless of checked selection, and new mappings still apply (2.628542ms)
+✔ preservation is not inferred from request metadata, mode, malformed fields or non-Auto-map operations (12.016333ms)
+✔ client reevaluation hints cannot override preservation but server-excluded targets can be replaced (1.216833ms)
+✔ unsaved meaningful edits through the real update reducer fence partial and terminal responses (23.038459ms)
+✔ equivalent arrays and status bookkeeping are not mistaken for meaningful input revisions (1.697917ms)
+✔ partial then terminal cannot overwrite a new unsaved edit after a successful proposal (5.588209ms)
+✔ completion, batch failure and rejection restore only unchanged processing rows (5.589125ms)
+✔ stale requests and changed workspaces cannot restore or apply old rows (4.572541ms)
+✔ summary distinguishes preserved, new, proposed and Value-blocked counts and rejects malformed optional counts (0.202ms)
+✔ durable and compatibility requests carry mode, full inventory and selected workspace rows (37.800583ms)
+✔ draft contract inherits original confidence and applies independently of valid-only selection (4.898ms)
+✔ historical and mixed-policy candidate receipts cannot change definitions or scores (3.140334ms)
+✔ explicit current validation refreshes confidence without erasing evidence or unknown scores (34.371917ms)
+✔ confirmation refreshes the selected score and retains evidence caps (8.649292ms)
+✔ successful SQL compilation cannot erase malformed capture or admission blockers (17.452917ms)
+✔ frontend relation graph includes every provided Value, including false zero and empty (3.176417ms)
+✔ Auto-map fills the highest-ranked concrete draft even before a lower valid choice (1.256083ms)
+✔ complete alternatives preserve every field and do not manufacture missing alternatives (0.074959ms)
+✔ human-authored and confirmed definitions remain unchanged while alternatives appear in the row (2.873708ms)
+✔ unavailable Values and invalid SQL populate drafts without executable approval (1.077333ms)
+✔ only checked target rows receive draft suggestions (0.925166ms)
+✔ switching atomically chooses a draft without invoking compilation or certifying it (8.57975ms)
+✔ validation failure or changed input never applies the candidate (12.323208ms)
+✔ confirmation is validated and undo restores the complete earlier definition (12.055458ms)
+✔ manual edits clear candidate selection and protect the edited definition on another Auto-map (3.135708ms)
+✔ candidate details, selection, review and undo survive workspace JSON and reopen recovery (4.09125ms)
+✔ candidate confirmation saves a draft choice without committing another row’s pending manual edits (10.297542ms)
+✔ an already selected definition has validation-failed status when its Value or SQL validation fails (7.186333ms)
+✔ explicitly choosing an invalid replacement applies only a draft and retains undo (10.010125ms)
+✔ chat receives only draft suggestion, low-confidence and unresolved counts (4.202583ms)
+✔ adjusted confidence ranks concrete drafts and unknown provenance never becomes zero (2.296667ms)
+✔ Direct labels cannot erase exact invalid SQL, quoted identifiers, CTEs or Value expressions (7.679417ms)
+✔ empty and names-only guidance or malformed candidates never create a mapping (4.382958ms)
+✔ a later empty or failed receipt preserves an already populated draft and its first undo (1.052916ms)
+✔ the current mapping and explanation-only variants are excluded from alternatives (0.151ms)
+✔ identity comparison resolves exact aliases/FQNs and equivalent built-in expressions, retaining real dependency differences (0.470042ms)
+✔ generated display aliases are metadata-bound and preserve quoted identifiers, authored roles and real hash-like table names (0.263ms)
+✔ same-named tables across databases remain unambiguous and unknown bindings never collapse together (0.1245ms)
+✔ Value comparison uses the approved named placeholder rather than ephemeral row binding IDs (0.074458ms)
+✔ empty/prose-only responses become guidance, never invented confidence candidates (0.152125ms)
+✔ switching keeps the previous full mapping and confirmation preserves its independent undo point (14.052625ms)
+✔ a manual previous mapping keeps its expression and has no manufactured score or explanation (7.037041ms)
+✔ revalidation updates option readiness without applying a different definition (6.211708ms)
+✔ row-specific warnings are deduplicated and another target’s warning is excluded (0.215667ms)
+✔ review navigation scopes requests and prefills only supplied relationship evidence (0.1955ms)
+✔ join review source selection and explicit save preserve authored SQL, CTEs, aliases, filters and pending edits (5.419542ms)
+✔ single-row reevaluation preserves the existing checkbox selection (0.058875ms)
+✔ historical candidates retain evidence and render disabled without diagnostic panels (46.001ms)
+✔ score provenance survives explicit switching and invalid alternatives keep the existing Use candidate enabled (25.410333ms)
+✔ expression-only drafts are not described as unresolved and initial undo clears failed validation (4.622833ms)
+✔ row controls render beneath the source and current-only candidates have no alternatives button (35.365125ms)
+✔ guidance-only results render Suggestions, collapsed by default, without a fake 0%-Direct option (16.699375ms)
+✔ the actual mapping component nests review content only in the Source Column cell (4.815041ms)
+✔ normal Source review links omit persistent status, confirmation and selected confidence, including expanded Reasoning (23.2855ms)
+✔ internal receipt warnings remain stored but have no mapping technical disclosure (18.503208ms)
+✔ all-invalid populated rows retain confidence and business Reasoning without review or diagnostic labels (63.624917ms)
+✔ explicit validation errors render actionable details while no-proposal rows stay empty and neutral (33.42ms)
+✔ bare concrete literal contract populates drafts without accepting word-like prose (10.982333ms)
+✔ business reasoning keeps field names and separates mixed diagnostics without changing stored scores (0.088291ms)
+✔ row join suggestion opens the matching bell recommendation instead of the editor or a saved mutation (4.46625ms)
+✔ generation without EXPLAIN never grants row or artifact proof, but reviewed SQL can validate zero-mapped drafts (15.058833ms)
+✔ artifact proof covers failed drafts, SQL, query context and Values, not citation or review flags (2.912666ms)
+✔ the actual slice keeps validated applied rows mapped despite AI review flags, confidence and guidance (3.502875ms)
+✔ source visibility, a saved manual flag, and stale MAPPED labels cannot certify incomplete or unvalidated definitions (0.671542ms)
+✔ a failed alternative never invalidates the currently validated definition or destroys its undo (4.315792ms)
+✔ confirmed current blocking errors have their own status; editing makes that failed proof stale (1.445375ms)
+✔ validation is unaffected by viewing recommendations and survives browser draft hydration (2.142958ms)
+✔ every executable selection dependency changes the signature, while cancellation restores eligibility (2.858375ms)
+✔ selection validation responses for an old revision cannot enable Next (1.589ms)
+✔ saving the reviewed join is the first source mutation and updates one shared recommendation status (0.709208ms)
+✔ undo is offered only for a distinct recoverable previous definition (0.2025ms)
+✔ actual reducer handles 45 targets as drafts, not successful validation or human approval (101.0535ms)
+✔ all 45 invalid generated drafts have neutral presentation without changing execution guards (45.093666ms)
+✔ actual candidate delivery fences stale request, workspace, shared revision, foreign target and failed results (2.427625ms)
+✔ actual sheet drafts preserve imported, saved, confirmed and midrun edited definitions (2.90875ms)
+✔ Use candidate applies an invalid draft without compilation, clears no unrelated edit, and supports undo (2.5ms)
+✔ explicit failed validation remains actionable and caps structured confidence (3.289667ms)
+✔ actual saved evidence and hydration keep historical AI display-only at every thunk and reducer boundary (3.898125ms)
+✔ manual held definitions remain explicitly checkable without promoting their historical AI evidence (0.780833ms)
+✔ actual validation refresh is symmetric, idempotent and survives retry and backend reopen (81.842292ms)
+✔ unavailable retry never raises a known failure score and confirmation uses the same refresh (1.819208ms)
+✔ current-definition revalidation updates the actual AI roster rather than a disposable copy (1.178083ms)
+✔ valid but not ready validation is unavailable rather than a proven rule failure (0.390083ms)
+✔ presence contract covers legitimate Values, unresolved names and authored rules without categorical or AI guidance maps (0.120916ms)
+✔ clear removes authored rule text and validation; cancel restores the exact definition (0.402791ms)
+✔ unvalidated and partially invalid definitions remain visible working text without fabricated executable mappings (0.589084ms)
+✔ an untouched AI definition receives the new invalid draft without inheriting its old validation (0.916625ms)
+✔ the real row validation thunk validates a manual current definition without creating an AI candidate or changing its provenance (0.664125ms)
+✔ a late row validation response cannot certify the newer edited definition (6.148375ms)
+✔ source validation and row proofs survive canonical backend snapshot serialization (0.347083ms)
+✔ canceling the actual join editor writes no sources, relationships or mapping and returns to the row (4.293834ms)
+✔ the join editor Save followed by its normal Close retains saved navigation and offers reevaluation (2.659208ms)
+✔ opening the real recommendation hook only stores a scoped navigation intent, without dispatching source selection (2.952ms)
+✔ the real selection validator ignores a late successful response from an older SQL/dependency revision (4.562291ms)
+✔ selection validation persists its exact successful revision and stores failures as disabled gates (5.969292ms)
+✔ the selection gate restores a saved valid context on navigation and cancel, and rejects changed dependencies or failures (9.043875ms)
+✔ filter/query hydration effects do not emit persisted edits on mount; user revisions still emit once (3.004375ms)
+✔ backend reopen preserves the exact selection receipt and row status for physical joins and CTE contexts (2.740541ms)
+✔ invalid explicit manual save remains owned through snapshot and normalized reopen, navigation and later AI delivery (5.1255ms)
+✔ reopen does not turn whole-field manual or confirmed flags into row approval (0.339459ms)
+✔ a stale selected candidate ID cannot invalidate a different current definition (0.581709ms)
+✔ validation checks the exact legacy rule definition without silently rewriting executable fields (0.722583ms)
+✔ working SQL keeps unresolved evidence IDs out of projections while preserving authored literal values (0.148583ms)
+✔ calculated confidence survives local revalidation without repeated caps or a model score (0.081917ms)
+Table columns loaded { tables: 25, elapsedMs: 1 }
+Table columns loaded { tables: 7, elapsedMs: 0 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns failed { tables: 1, elapsedMs: 1, error: 'inaccessible table' }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 0 }
+Table columns loaded { tables: 1, elapsedMs: 2 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 0 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 0 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 1 }
+Table columns loaded { tables: 1, elapsedMs: 0 }
+Table columns loaded { tables: 1, elapsedMs: 0 }
+✔ source hydration bounds batches, retains partial successes and clears per-table errors after retry (44.378875ms)
+✔ catalog count hydration preserves zero counts and ignores results after mapping changes (0.831041ms)
+✔ metadata loading stays active until every concurrent request finishes (0.399417ms)
+Completed/failed previews survive reload; caller-specific recovery handles are retained.
+✔ frontend/scripts/test-upload-preview-retention.cjs (375.748458ms)
+CTE drafts retain driver filters and flag unresolved parent references.
+Upload qualifier tokens preserve quoted case, literals, comments and explicit bindings.
+Repeated CTE hydration preserves owned scope, provenance, mappings and tag count.
+CTE scope selection, dependency closure, Apply reducer and first snapshot pass without a target.
+Readable preview aliases preserve literals, comments, physical identities and collisions.
+Actual hydration effect requests source columns before any target is selected.
+Saved mappings refresh recommendations without auto-applying joins or changing manual mappings.
+CTE wildcard outputs load from physical metadata and scoped parents without target selection or SQL execution.
+Upload no longer starts description calls; launcher pins browser and proxy to backend 8000.
+✔ frontend/scripts/test-upload-workflow.cjs (1047.304792ms)
+ℹ tests 128
+ℹ suites 0
+ℹ pass 128
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1688.58225

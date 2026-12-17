@@ -19,6 +19,7 @@ type BuilderContentHeaderProps = {
   onStepChange?: (step: BuilderStepId) => void;
   embedded?: boolean;
   nextDisabled?: boolean;
+  publishDisabled?: boolean;
 };
 
 const headerActionStrokeColor = config.branding.colors.button.secondary;
@@ -48,6 +49,7 @@ export default function BuilderContentHeader({
   onStepChange,
   embedded = false,
   nextDisabled = false,
+  publishDisabled = false,
 }: BuilderContentHeaderProps) {
   const statsPill =
     currentStep === 1 ? (
@@ -132,6 +134,7 @@ export default function BuilderContentHeader({
             size="large"
             customColor={headerActionStrokeColor}
             endIcon={<PublishRoundedIcon sx={{ fontSize: 14 }} />}
+            disabled={publishDisabled}
             onClick={onPublish}
             sx={nextButtonSx}
           >

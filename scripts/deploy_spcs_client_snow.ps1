@@ -235,8 +235,8 @@ $backendProjectSummaryCacheSeconds = if ($cfg.ContainsKey("BACKEND_PROJECT_SUMMA
 $backendRecommendationCacheSeconds = if ($cfg.ContainsKey("BACKEND_RECOMMENDATION_CACHE_SECONDS")) { $cfg["BACKEND_RECOMMENDATION_CACHE_SECONDS"] } else { "60" }
 $tableSelectionStaleIfErrorSeconds = if ($cfg.ContainsKey("TABLE_SELECTION_STALE_IF_ERROR_SECONDS") -and $cfg["TABLE_SELECTION_STALE_IF_ERROR_SECONDS"]) { $cfg["TABLE_SELECTION_STALE_IF_ERROR_SECONDS"] } else { "86400" }
 $autoMapPipelineV2 = if ($cfg.ContainsKey("AUTO_MAP_PIPELINE_V2") -and $cfg["AUTO_MAP_PIPELINE_V2"]) { $cfg["AUTO_MAP_PIPELINE_V2"] } else { "false" }
-$agentSpecSourceMappingSha256 = if ($cfg.ContainsKey("AGENT_SPEC_SOURCE_MAPPING_SHA256") -and $cfg["AGENT_SPEC_SOURCE_MAPPING_SHA256"]) { $cfg["AGENT_SPEC_SOURCE_MAPPING_SHA256"] } else { "b3a312d41aeff743a62522e7595098f9e61d9c0fd3735deb530feceb8cac91b3" }
-$agentSpecTransformationRuleSha256 = if ($cfg.ContainsKey("AGENT_SPEC_TRANSFORMATION_RULE_SHA256") -and $cfg["AGENT_SPEC_TRANSFORMATION_RULE_SHA256"]) { $cfg["AGENT_SPEC_TRANSFORMATION_RULE_SHA256"] } else { "216ce641971e55b921462f26e117ec08479505d232f64bb1107fc926c3b4a999" }
+$agentSpecSourceMappingSha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $RootDir "infra\snowflake\agents\agent_spec_source_mapping.yaml")).Hash.ToLowerInvariant()
+$agentSpecTransformationRuleSha256 = (Get-FileHash -Algorithm SHA256 (Join-Path $RootDir "infra\snowflake\agents\agent_spec_transformation_rule.yaml")).Hash.ToLowerInvariant()
 $snowflakeSessionRetries = if ($cfg.ContainsKey("SNOWFLAKE_SESSION_RETRY_ATTEMPTS") -and $cfg["SNOWFLAKE_SESSION_RETRY_ATTEMPTS"]) { $cfg["SNOWFLAKE_SESSION_RETRY_ATTEMPTS"] } else { "2" }
 $snowflakeSessionRetryBackoff = if ($cfg.ContainsKey("SNOWFLAKE_SESSION_RETRY_BACKOFF_SECONDS") -and $cfg["SNOWFLAKE_SESSION_RETRY_BACKOFF_SECONDS"]) { $cfg["SNOWFLAKE_SESSION_RETRY_BACKOFF_SECONDS"] } else { "1.0" }
 $snowflakeUserSessionCacheTtl = if ($cfg.ContainsKey("SNOWFLAKE_USER_SESSION_CACHE_TTL_SECONDS") -and $cfg["SNOWFLAKE_USER_SESSION_CACHE_TTL_SECONDS"]) { $cfg["SNOWFLAKE_USER_SESSION_CACHE_TTL_SECONDS"] } else { "3600" }
@@ -380,6 +380,7 @@ $env:BACKEND_PROJECT_SUMMARY_CACHE_SECONDS = $backendProjectSummaryCacheSeconds
 $env:BACKEND_RECOMMENDATION_CACHE_SECONDS = $backendRecommendationCacheSeconds
 $env:TABLE_SELECTION_STALE_IF_ERROR_SECONDS = $tableSelectionStaleIfErrorSeconds
 $env:AUTO_MAP_PIPELINE_V2 = $autoMapPipelineV2
+$env:AUTOMAP_SHARED_CAPACITY_LIMIT = if ($cfg.ContainsKey("AUTOMAP_SHARED_CAPACITY_LIMIT")) { $cfg["AUTOMAP_SHARED_CAPACITY_LIMIT"] } else { "false" }
 $env:AGENT_SPEC_SOURCE_MAPPING_SHA256 = $agentSpecSourceMappingSha256
 $env:AGENT_SPEC_TRANSFORMATION_RULE_SHA256 = $agentSpecTransformationRuleSha256
 $env:SNOWFLAKE_SESSION_RETRY_ATTEMPTS = $snowflakeSessionRetries
@@ -449,11 +450,11 @@ $AutomapRenderedSpec = Join-Path $ArtifactsDir ("automap-worker.{0}.yaml" -f $Im
 
 Write-Host ""
 Write-Host "Rendering service spec to $RenderedSpec"
-python $RenderScript --template $SpecTemplate --output $RenderedSpec
+python $RenderScript --template $SpecTemplate --output $RenderedSpec --runtime-env-file $EnvFile
 
 Write-Host ""
 Write-Host "Rendering auto-mapping worker spec to $AutomapRenderedSpec"
-python $RenderScript --template $AutomapSpecTemplate --output $AutomapRenderedSpec
+python $RenderScript --template $AutomapSpecTemplate --output $AutomapRenderedSpec --runtime-env-file $EnvFile
 
 Write-Host ""
 Write-Host "Creating service '$($cfg["WEBAPP_SERVICE_NAME"])' if needed"

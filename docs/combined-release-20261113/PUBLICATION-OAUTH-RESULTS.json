@@ -1,0 +1,43 @@
+{
+  "status": "passed",
+  "data": "sanitized_three_row_fixture",
+  "oauth_provider": "synthetic_rotation_only",
+  "client_changes": false,
+  "model_posts": 0,
+  "roles_or_grants_changed": false,
+  "denied_target_dml": "Covered offline; no role or grant changes are authorized for native testing.",
+  "metadata_definitions": 1,
+  "target_rows": 0,
+  "publication_explain_query_ids": [
+    "01c861f3-0109-cae8-0004-c62a0bd3a05a"
+  ],
+  "publication_validation_kind": "read_only_definition",
+  "refresh_exchanges": 1,
+  "refresh_query_ids": [
+    "01c861f3-0109-cd41-0004-c62a0bd376ea",
+    "01c861f3-0109-cd41-0004-c62a0bd376ee",
+    "01c861f3-0109-cae8-0004-c62a0bd3a066",
+    "01c861f3-0109-cd39-0004-c62a0bcbd58e",
+    "01c861f3-0109-cae8-0004-c62a0bd3a06a",
+    "01c861f3-0109-cd34-0004-c62a0bd36b1e",
+    "01c861f3-0109-cd3a-0004-c62a0bd32c76",
+    "01c861f3-0109-cecb-0004-c62a0bd35a86",
+    "01c861f3-0109-cae8-0004-c62a0bd3a06e"
+  ],
+  "refresh_connections": 2,
+  "service_identity_note": "Mounted SPCS-token factory is covered offline; local native refresh uses existing authorized test-account connections.",
+  "regressions": {
+    "full_backend_passed": 5751,
+    "full_backend_skipped": 32,
+    "full_backend_initial_failed": 1,
+    "correction": "Admission test now accepts both protected non-free states and asserts owner/job until backend completion; production admission unchanged.",
+    "corrected_admission_publication_worker_auth_passed": 157,
+    "deployment_passed": 291,
+    "deployment_skipped": 4,
+    "final_oauth_worker_passed": 31,
+    "frontend_passed": 482,
+    "shell_deployers_syntax_passed": 2,
+    "powershell_deployers_parse_passed": 3,
+    "mapping_agent_manifest": "verified"
+  }
+}

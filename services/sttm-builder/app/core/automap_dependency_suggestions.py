@@ -58,7 +58,7 @@ def dependency_suggestions(target, store):
         names = ', '.join(str(item.get('name') or item.get('alias') or 'CTE') for item in ctes)
         message = (f'A previous mapping for {target} requires ' + (names or 'an additional relationship')
                    + '. Review the published dependency and its filters before adding it, then rerun this target.')
-        results.append(MappingSuggestion(suggestion_id=identity, kind='cte' if ctes else 'relationship',
+        results.append(MappingSuggestion(origin="history", suggestion_id=identity, kind='cte' if ctes else 'relationship',
             message=message, source_references=recipe.get('logical_source_dependencies') or recipe.get('source_dependencies') or [],
             dependency_proposal=proposal))
         seen.add(identifier)

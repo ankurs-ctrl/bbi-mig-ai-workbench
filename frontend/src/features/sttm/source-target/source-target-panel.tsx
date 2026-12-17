@@ -19,6 +19,7 @@ import {
   parseWorkspaceDragPayload,
 } from "./source-workspace-dnd";
 import { useWorkspaceListSelection } from "./use-workspace-list-selection";
+import { useDirectTableSelection } from "./use-direct-table-selection";
 import {
   WorkspaceRemoveConfirmDialog,
   type WorkspaceRemoveMode,
@@ -72,6 +73,7 @@ export default function SourceTargetPanel({ type }: { type: "source" | "target" 
   const [searchTerm, setSearchTerm] = React.useState("");
   const [isDropActive, setIsDropActive] = React.useState(false);
   const workspaceSelection = useWorkspaceListSelection();
+  const { addSources } = useDirectTableSelection();
 
   React.useEffect(() => {
     if (type === "derived" && derivedSourceDraftRequested && pendingDerivedSourceDraft) {
@@ -137,6 +139,13 @@ export default function SourceTargetPanel({ type }: { type: "source" | "target" 
       : type === "target"
         ? TOUR_TARGETS.sttmClearAllTarget
         : TOUR_TARGETS.sttmClearAllDerived;
+  // Source Tables is covered by its search and driving-table anchors.
+  const panelTourTarget =
+    type === "derived"
+      ? TOUR_TARGETS.sttmCteSourcesPanel
+      : type === "target"
+        ? TOUR_TARGETS.sttmTargetTablesPanel
+        : undefined;
 
   // One Remove button covers both scopes: picked cards when the user has
   // highlighted some, the whole panel when they have not.
@@ -244,21 +253,12 @@ export default function SourceTargetPanel({ type }: { type: "source" | "target" 
       if (firstTarget) selectTarget(firstTarget);
       return;
     }
-    const selectedIds = new Set(
-      resolveSelectedSourceTables({
-        sourceDatabases: fullData?.sources ?? [],
-        sources,
-      }).map((table) => table.tableId),
-    );
-    for (const tableId of tableIds) {
-      if (!selectedIds.has(tableId)) {
-        toggleSource(tableId);
-      }
-    }
+    addSources(tableIds);
   };
 
   return (
     <AiaBox
+      data-tour={panelTourTarget}
       sx={{
         width: "100%",
         maxWidth: "100%",
@@ -371,7 +371,9 @@ export default function SourceTargetPanel({ type }: { type: "source" | "target" 
         </AiaBox>
       </AiaBox>
 
-      {type !== "derived" ? <AiaBox
+      {/* Target Tables holds a single table, so only Source Tables needs a search. */}
+      {type === "source" ? <AiaBox
+        data-tour={TOUR_TARGETS.sttmSourceTablesSearch}
         sx={{
           display: "flex",
           alignItems: "stretch",
@@ -410,7 +412,7 @@ export default function SourceTargetPanel({ type }: { type: "source" | "target" 
             }}
           >
             {drivingTableDetails ? (
-              <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <AiaBox data-tour={TOUR_TARGETS.sttmDrivingTableLine} sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 <AiaText
                   sx={{
                     fontSize: 14,
@@ -461,7 +463,6 @@ export default function SourceTargetPanel({ type }: { type: "source" | "target" 
         <AiaStack spacing={0.5} sx={{ width: "100%", minWidth: 0, alignItems: "stretch" }}>
           {type === "derived" ? (
             <DerivedWorkspaceList
-              orderedIds={derivedSources.filter((source) => source.isSelected).map((source) => source.id)}
               isSelected={workspaceSelection.isSelected}
               onSelect={workspaceSelection.handleSelect}
             />

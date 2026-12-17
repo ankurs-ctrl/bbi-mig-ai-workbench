@@ -23,6 +23,7 @@ from datetime import datetime
 _FIR_360_MERGE = re.compile(
     r"^\s*MERGE INTO (?P<table>\S+) target\s+USING \(SELECT \? AS FIR_RECORD_KEY\) source\s+"
     r"ON target\.FIR_RECORD_KEY = source\.FIR_RECORD_KEY\s+"
+    r"(?P<matched>WHEN MATCHED AND target\.PROJECT_ID IS NULL THEN UPDATE SET PROJECT_ID=\?,\s*FEEDBACK_PAYLOAD=PARSE_JSON\(\?\)\s*)?"
     r"WHEN NOT MATCHED THEN INSERT \((?P<cols>[^)]*)\)\s*VALUES \((?P<vals>.*)\)\s*$", re.S)
 
 
@@ -76,7 +77,7 @@ class _BatchedFir360Session:
         query, rows = self._pending_sql, self._pending
         self._pending_sql, self._pending = None, []
         match = _FIR_360_MERGE.match(query)
-        expressions, index = [], 0
+        expressions, index = [], 2 if match.group('matched') else 0
         for expression in _top_level_split(match.group('vals')):
             while '?' in expression:
                 index += 1
@@ -90,12 +91,16 @@ class _BatchedFir360Session:
         projected = ', '.join(f'{expression} AS V{position}' for position, expression in enumerate(expressions))
         placeholders = ', '.join('(' + ', '.join(['?'] * (width + 1)) + ')' for _ in rows)
         inserted = ', '.join(f'source.V{position}' for position in range(len(expressions)))
+        matched = ('WHEN MATCHED AND target.PROJECT_ID IS NULL THEN UPDATE SET '
+                   'PROJECT_ID=source.P1, FEEDBACK_PAYLOAD=PARSE_JSON(source.P2) '
+                   if match.group('matched') else '')
+        repair_projection = 'P1, P2, ' if matched else ''
         self._session.sql(
             f"MERGE INTO {match.group('table')} target USING ("
-            f"SELECT FIR_RECORD_KEY, {projected} FROM (SELECT {columns} FROM VALUES {placeholders}) "
+            f"SELECT FIR_RECORD_KEY, {repair_projection}{projected} FROM (SELECT {columns} FROM VALUES {placeholders}) "
             f"QUALIFY ROW_NUMBER() OVER (PARTITION BY FIR_RECORD_KEY ORDER BY RN) = 1"
             f") source ON target.FIR_RECORD_KEY = source.FIR_RECORD_KEY "
-            f"WHEN NOT MATCHED THEN INSERT ({match.group('cols')}) VALUES ({inserted})",
+            f"{matched}WHEN NOT MATCHED THEN INSERT ({match.group('cols')}) VALUES ({inserted})",
             [value for number, row in enumerate(rows) for value in [number, *row]],
         ).collect()
 
@@ -898,23 +903,23 @@ def _collect_publish_feedback(session, results: dict, retained_rows=None) -> int
     try:
         stream_data = retained_rows if retained_rows is not None else session.sql("""
             SELECT
-                VERSION_ID,
-                STTM_ID,
-                VERSION_NUMBER,
-                REVISION_NOTE,
-                PUBLISHED_BY,
-                PUBLISHED_DATETIME
-            FROM __STTM_METADATA_NAMESPACE__.STM_FIR_STTM_VERSIONS
+                version.VERSION_ID,
+                version.STTM_ID,
+                version.VERSION_NUMBER,
+                version.REVISION_NOTE,
+                version.PUBLISHED_BY,
+                version.PUBLISHED_DATETIME,
+                project.PROJECT_ID
+            FROM __STTM_METADATA_NAMESPACE__.STM_FIR_STTM_VERSIONS version
+            LEFT JOIN (SELECT STTM_ID, IFF(COUNT(*)=1,ANY_VALUE(TO_VARCHAR(PROJECT_ID)),NULL) AS PROJECT_ID
+                       FROM __STTM_METADATA_NAMESPACE__.TBL_STTM GROUP BY STTM_ID) project
+              ON project.STTM_ID=version.STTM_ID
         """).collect()
 
         for row in stream_data:
-            project_rows = session.sql("""
-                SELECT TO_VARCHAR(PROJECT_ID) PROJECT_ID
-                FROM __STTM_METADATA_NAMESPACE__.TBL_STTM WHERE STTM_ID=?
-            """, [row['STTM_ID']]).collect()
-            if len(project_rows) != 1 or not project_rows[0]['PROJECT_ID']:
+            project_id = row['PROJECT_ID']
+            if not project_id:
                 raise ValueError('Publication FIR evidence is missing its project scope.')
-            project_id = project_rows[0]['PROJECT_ID']
             event_type = 'sttm.publish'
 
             fir_record_id = str(uuid.uuid4())
@@ -996,6 +1001,15 @@ def _collect_document_upload_feedback(session, results: dict, retained_rows=None
         """).collect()
 
         for row in stream_data:
+            # Durable upload events are the sole canonical producer for versioned
+            # assets. Do not also create an asset-only record from this stream.
+            durable = session.sql("""SELECT REQUEST_ID
+                FROM __STTM_METADATA_NAMESPACE__.TBL_SQL_UPLOAD_REQUESTS
+                WHERE PROJECT_ID=? AND RESULT_PAYLOAD:asset_id::VARCHAR=?
+                  AND PROCESSING_ID IS NOT NULL AND REQUEST_PAYLOAD:reuse_request_id IS NULL
+                LIMIT 1""", [str(row['PROJECT_ID']), str(row['SQL_ASSET_ID'])]).collect()
+            if durable:
+                continue
             sql_kind = row['SQL_KIND'] or 'historical_mapping'
 
             dialect = str(row['DIALECT'] or '').lower()

@@ -1,3 +1,14 @@
+-- RETIRED generated snapshot. It contains destructive legacy DDL and an
+-- unadmitted agent bridge. Use scripts/deploy_fir_agent.py or the modular
+-- deploy-fir-system.sh with current additive schema and guards instead.
+EXECUTE IMMEDIATE $$
+DECLARE
+    retired_deploy EXCEPTION (-20003, 'Retired FIR deployment snapshot. Use the current modular deployer.');
+BEGIN
+    RAISE retired_deploy;
+END;
+$$;
+
 -- ==============================================================================
 -- FIR SYSTEM COMBINED DEPLOYMENT SQL
 -- Database: FFP_HDP_DLAB_DB_DEV

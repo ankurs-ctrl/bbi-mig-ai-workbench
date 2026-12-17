@@ -157,6 +157,8 @@ class WorkspaceMappingRow(BaseModel):
 
     id: str
     target_column: str
+    target_sql_name: str | None = None
+    imported_projection_sql_name: str | None = None
     target_type: str | None = None
     source_columns: list[str] = Field(default_factory=list)
     source_type: str | None = None
@@ -261,6 +263,7 @@ class WorkbenchContextSnapshotV1(BaseModel):
     filters: WorkspaceFilterState = Field(default_factory=WorkspaceFilterState)
     mapping_intent: dict[str, Any] | None = None
     mapping_rows: list[WorkspaceMappingRow] = Field(default_factory=list)
+    unassigned_sql_expressions: list[WorkspaceMappingRow] = Field(default_factory=list)
     checked_mapping_row_ids: list[str] = Field(default_factory=list)
     active_mapping_row_id: str | None = None
     # Authoritative imported/edited SQL and its structured projection are
@@ -274,10 +277,13 @@ class WorkbenchContextSnapshotV1(BaseModel):
     mapping_sql: str | None = None
     mapping_preview_sql: str | None = None
     mapping_sql_variant: str | None = None
+    publication_sql_source: Literal["compiled", "authored"] | None = None
+    published_mapping_sql: str | None = None
     compiled_mapping_sql: str | None = None
     compiled_mapping_preview_sql: str | None = None
     compiled_mapping_script_sql: str | None = None
     compiled_mapping_ready: bool = False
+    compiled_mapping_script: str | None = None
     compiled_mapping_context_hash: str | None = None
     compiled_mapping_semantic_context: list[dict[str, Any]] | None = None
     semantic: WorkspaceSemanticRef = Field(default_factory=WorkspaceSemanticRef)
@@ -304,10 +310,18 @@ class WorkbenchContextSnapshotV1(BaseModel):
             ("semantic", "semantic_ref"), ("raw_mapping_sql", "mapping_sql"), ("mapping_sql", "raw_mapping_sql"),
         ):
             if key not in normalized and legacy in normalized:
+                if key == "raw_mapping_sql" and (
+                    normalized.get("publication_sql_source") == "compiled"
+                    or normalized.get("mapping_sql_variant") == "compiled"
+                    or normalized.get("mapping_sql") == normalized.get("compiled_mapping_sql")
+                ):
+                    continue  # Generated output must not become an authored SQL input on wire hydration.
                 normalized[key] = normalized[legacy]
         derived_sources: list[dict[str, Any]] = []
         for item in normalized.get("derived_sources") or []:
-            if isinstance(item, str):
+            if isinstance(item, WorkspaceDerivedSourceRef):
+                derived_sources.append(item.model_dump(mode="json"))
+            elif isinstance(item, str):
                 derived_sources.append({"id": item})
             elif isinstance(item, dict):
                 item_id = item.get("id") or item.get("derived_source_id")

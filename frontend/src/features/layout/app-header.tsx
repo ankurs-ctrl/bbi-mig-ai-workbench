@@ -54,9 +54,7 @@ import {
 } from "@/features/sttm/context/workbench-context";
 import { buildCompilerRelationGraph } from '@/features/sttm/mapping/mapping-utils';
 import { refreshAllWorkbenchData } from "@/services/workbenchCacheService";
-import { OPEN_MAPPING_TAB_STORAGE_KEY } from "@/features/sttm/shared/mapping-validation";
 import { useMappingValidationStatus } from "@/features/sttm/shared/use-mapping-validation-status";
-import { SttmNoticeDialog } from "@/features/sttm/shared/sttm-notice-dialog";
 
 type AppHeaderProps = {
   userName?: string;
@@ -75,7 +73,7 @@ function projectRecordToPublishOption(project: ProjectRecord): PublishProjectIte
   return {
     id: project.project_id,
     name: project.project_name,
-    mappingCount: project.sttm_count || project.total_mappings || 0,
+    mappingCount: project.sttm_count || 0,
     folderColor,
     folderBg: "rgba(37, 99, 235, 0.12)",
   };
@@ -246,7 +244,6 @@ export default function AppHeader({
     validationValuesSignature,
   } = useAppSelector((state) => state.sttmBuilder);
   const { isValidated: isMappingSqlValidated, isCurrent: isCurrentValidation } = useMappingValidationStatus();
-  const [publishBlockedOpen, setPublishBlockedOpen] = useState(false);
   const builderRoute = resolveBuilderRoute(pathname, activeSttmId);
   const { resolvedSourceTables, selectedTargetTable, canProceedToMapping } =
     resolveBuilderSelectionState({
@@ -448,14 +445,15 @@ export default function AppHeader({
       return;
     }
 
-    if (!isCurrentValidation(store.getState().sttmBuilder)) {
-      setPublishBlockedOpen(true);
+    const submission = store.getState().sttmBuilder;
+    if (!isCurrentValidation(submission)) {
+      setIsPublishModalOpen(false);
       return;
     }
-    const submissionSignature = store.getState().sttmBuilder.sqlValidatedSignature;
     const assertCurrentSubmission = () => {
       const current = store.getState().sttmBuilder;
-      if (!isCurrentValidation(current) || current.sqlValidatedSignature !== submissionSignature) {
+      if (!isCurrentValidation(current) || current.sqlValidatedSignature !== submission.sqlValidatedSignature
+        || current.activeSttmId !== submission.activeSttmId || current.activeProjectId !== submission.activeProjectId) {
         throw new Error("The mapping or SQL changed. Save pending edits and validate again before publishing.");
       }
     };
@@ -702,13 +700,11 @@ export default function AppHeader({
                 requestProceedToSummary();
               }
             }}
+            publishDisabled={!isMappingSqlValidated}
             onPublish={() => {
               // Publishing requires a successful Compile & Validate of the current
               // workspace; any edit since the last success requires a new run.
-              if (!isMappingSqlValidated) {
-                setPublishBlockedOpen(true);
-                return;
-              }
+              if (!isCurrentValidation(store.getState().sttmBuilder)) return;
               setIsPublishModalOpen(true);
               void dispatch(
                 evaluateFirRecommendations({
@@ -979,26 +975,6 @@ export default function AppHeader({
           invalidateProjectSummaries();
           router.push("/mappings");
         }}
-      />
-      <SttmNoticeDialog
-        open={publishBlockedOpen}
-        title="Compile & Validate required"
-        message={
-          sqlValidatedSignature
-            ? "This mapping has changed since its SQL was last validated. Go to Map · Transform · Validate → SQL tab and run Compile & Validate again. You can publish once validation succeeds."
-            : "The SQL for this mapping has not been validated yet. Go to Map · Transform · Validate → SQL tab and run Compile & Validate. You can publish once validation succeeds."
-        }
-        actionLabel="Go to SQL tab"
-        onAction={() => {
-          setPublishBlockedOpen(false);
-          try {
-            window.sessionStorage.setItem(OPEN_MAPPING_TAB_STORAGE_KEY, "sql-preview");
-          } catch {
-            // Storage can be unavailable; the step navigation still works.
-          }
-          requestStepNavigation(2);
-        }}
-        onClose={() => setPublishBlockedOpen(false)}
       />
     </AiaBox>
   );

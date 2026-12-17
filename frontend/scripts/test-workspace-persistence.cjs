@@ -216,6 +216,7 @@ test('manual-save dialog remains retryable after persistence failure', async () 
   const state = {
     hasUnsavedManualEdits:false, saveConfirmOpen:true, isSavingManualEdits:false,
     dirtyMappingIds:[],savingMappingCount:1,setSavingMappingCount:()=>{},
+    pendingManualEditSnapshots:{},setSavingRankSnapshots:()=>{},
     setIsSavingManualEdits:value=>busy.push(value), commitPendingManualMappingEdits:()=>{},
     flushWorkspace:async()=>{throw new Error('failed');}, clearUndoStack:()=>{},
     setSaveConfirmOpen:value=>{closed=!value;}, setCancelConfirmOpen:()=>{}, console:{warn:()=>{}},
@@ -522,6 +523,7 @@ function immediateFlushHarness() {
   const dialog = callback('handleConfirmSaveManualEdits', {
     hasUnsavedManualEdits:true,saveConfirmOpen:true,isSavingManualEdits:false,
     dirtyMappingIds:["a"],savingMappingCount:0,setSavingMappingCount:()=>{},
+    pendingManualEditSnapshots:beforeCommit.pendingManualEditSnapshots,setSavingRankSnapshots:()=>{},
     commitPendingManualMappingEdits:()=>store.dispatch(slice.actions.commitPendingManualMappingEdits()),
     flushWorkspace:state.flushWorkspace,setIsSavingManualEdits:()=>{},
     setSaveConfirmOpen:value=>{closed=!value;},setCancelConfirmOpen:()=>{},
@@ -687,7 +689,7 @@ async function runHydrationLifecycle(state) {
   Object.assign(state,{pendingManualEditSnapshots:{},sourceAttributeGroups:[],activeProjectId:'p',activeSttmId:'10301',openSttmStatus:'success'});
   const pageFile=path.resolve(__dirname,'../src/app/sttm/builder/new/mapping/page.tsx');
   const pageAst=ts.createSourceFile(pageFile,fs.readFileSync(pageFile,'utf8'),ts.ScriptTarget.Latest,true);
-  let targetEffect,autoEffect;
+  let targetEffect;
   const sliceFile=path.resolve(__dirname,'../src/features/sttm/store/sttm-builder-slice.ts');
   const sliceAst=ts.createSourceFile(sliceFile,fs.readFileSync(sliceFile,'utf8'),ts.ScriptTarget.Latest,true);
   let ensureReducer;
@@ -695,14 +697,13 @@ async function runHydrationLifecycle(state) {
     if(ts.isCallExpression(node)&&node.expression.getText(pageAst)==='useEffect') {
       const text=node.arguments[0]?.getText(pageAst);
       if(text?.includes('const initialMappings =')) targetEffect=text;
-      if(text?.includes('lastAutomaticCompileHash.current = compilerContextHash')) autoEffect=text;
     }
     ts.forEachChild(node,scan);
   }
   scan(pageAst);
   function find(node) {if(ts.isPropertyAssignment(node)&&node.name.getText(sliceAst)==='ensureTargetMappings') ensureReducer=node.initializer.getText(sliceAst);ts.forEachChild(node,find);}
   find(sliceAst);
-  callbacks.targetEffect=targetEffect; callbacks.autoEffect=autoEffect; callbacks.ensureReducer=ensureReducer;
+  callbacks.targetEffect=targetEffect; callbacks.ensureReducer=ensureReducer;
   const {missingTargetMappings}=load('../src/features/sttm/shared/mapping-row-recovery.ts');
   const ensure=callback('ensureReducer',{missingTargetMappings});
   const original=structuredClone(state), before=fingerprint(state);
@@ -719,22 +720,17 @@ async function runHydrationLifecycle(state) {
   const {selectMappingSqlArtifact}=load('../src/features/sttm/mapping/mapping-sql-artifact.ts');
   const artifact=()=>selectMappingSqlArtifact({authoredSql:state.mappingSql,authoredPreviewSql:state.mappingPreviewSql,
     authoredIsCurrent:authored.authoredSqlIsCurrent(state.mappingSql,state.authoredSqlSemanticKey,state),fallbackSql:'draft',fallbackPreviewSql:'draft'});
-  const pending=[]; let compiles=0;
-  const autoInput={autoCompile:true,mappingLoading:false,savedWorkspaceHydrating:false,isLoadingProjectAttributes:false,
-    pendingManualEditSnapshots:{},currentSqlArtifact:artifact(),isCompilingSql:false,reviewLoading:false,draftCount:35,
-    lastAutomaticCompileHash:{current:null},compilerContextHash:'hydrated',compileCurrentMappingSql:()=>compiles++,
-    window:{setTimeout:run=>{pending.push(run);return 1;},clearTimeout:()=>{}}};
-  callback('autoEffect',autoInput)(); assert.equal(pending.length,0); assert.equal(artifact().source,'authored');
+  assert.equal(artifact().source,'authored');
   const lifecycle=scheduler(state,before); lifecycle.render()(); lifecycle.render(); lifecycle.advance(5000);
   assert.equal(lifecycle.writes.length,1,'Apply save survives effect cancellation');
   lifecycle.input.lastBackendAutosaveSignatureRef.current=before; lifecycle.render(); lifecycle.advance(5000);
   assert.equal(lifecycle.writes.length,1);
   state.mappings[35].mappingMode='constant'; state.mappings[35].constantValue='intent';
   assert.equal(authored.authoredSqlIsCurrent(state.mappingSql,state.authoredSqlSemanticKey,state),false);
-  autoInput.currentSqlArtifact=artifact(); callback('autoEffect',autoInput)(); pending.forEach(run=>run()); assert.equal(compiles,1);
+  assert.equal(artifact().source,'generated');
   lifecycle.input.criticalStateSignature=fingerprint(state); lifecycle.render(); lifecycle.advance(5000);
   assert.equal(lifecycle.writes.length,2);
-  return {mapped:35,hydrated:45,ctes:4,applySaves:1,editSaves:1,hydrationCompiles:0,editCompiles:compiles};
+  return {mapped:35,hydrated:45,ctes:4,applySaves:1,editSaves:1,hydrationCompiles:0,editCompiles:0};
 }
 module.exports={runHydrationLifecycle};
 

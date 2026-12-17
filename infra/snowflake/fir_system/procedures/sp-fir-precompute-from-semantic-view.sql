@@ -20,6 +20,12 @@ import json
 from datetime import datetime
 
 SEM_NS = "__SEMANTIC_REGISTRY_NAMESPACE__"
+TABLE_OBJECT = "__SEMANTIC_TABLE_VIEWS_OBJECT__"
+COLUMN_OBJECT = "__SEMANTIC_COLUMN_VIEWS_OBJECT__"
+
+
+def _object(namespace, name):
+    return name if name.count('.') == 2 else f'{namespace}.{name}'
 
 
 def _get_semantic_view(session, namespace, view_fqn):
@@ -36,7 +42,7 @@ def _get_semantic_view(session, namespace, view_fqn):
             ROW_COUNT,
             COLUMN_COUNT,
             GENERATED_AT
-        FROM {namespace}.LATEST_TABLE_VIEWS
+        FROM {_object(namespace, TABLE_OBJECT)}
         WHERE UPPER(FQN) = UPPER(?)
     """, [view_fqn]).collect()
     if not rows:
@@ -56,7 +62,7 @@ def _get_semantic_view(session, namespace, view_fqn):
     }
 
 
-def _get_related_tables(session, namespace, schema_name, table_fqn):
+def _get_related_tables(session, namespace, database_name, schema_name, table_fqn):
     """Find tables in the same schema that have semantic views and potential relationships."""
     rows = session.sql(f"""
         SELECT
@@ -65,11 +71,12 @@ def _get_related_tables(session, namespace, schema_name, table_fqn):
             COALESCE(SEMANTIC_VIEW:semantic_level::STRING, 'L1_CONTEXT') AS SEMANTIC_LEVEL,
             SEMANTIC_VIEW:relationships AS RELATIONSHIPS,
             COLUMN_COUNT
-        FROM {namespace}.LATEST_TABLE_VIEWS
-        WHERE SCHEMA_NAME = ?
+        FROM {_object(namespace, TABLE_OBJECT)}
+        WHERE DATABASE_NAME = ? AND SCHEMA_NAME = ?
           AND FQN != ?
         ORDER BY GENERATED_AT DESC
-    """, [schema_name, table_fqn]).collect()
+        LIMIT 100
+    """, [database_name, schema_name, table_fqn]).collect()
     results = []
     for row in rows:
         rels = row['RELATIONSHIPS']
@@ -100,7 +107,7 @@ def _find_meaningful_pairs(primary_view, related_tables):
         confidence = rel.get('confidence', 'LOW')
         if confidence in ('HIGH', 'MEDIUM') or rel.get('relationship_type') == 'FORMAL':
             for rt in related_tables:
-                if related_table and (related_table in rt['fqn'] or related_table == rt['table_name']):
+                if related_table and (related_table.upper() == rt['fqn'].upper() or related_table.upper() == rt['table_name'].upper()):
                     pairs.append({
                         'table_a': primary_fqn,
                         'table_b': rt['fqn'],
@@ -116,7 +123,7 @@ def _find_meaningful_pairs(primary_view, related_tables):
                 related_table = rel.get('related_table') or rel.get('right_table') or ''
                 confidence = rel.get('confidence', 'LOW')
                 if confidence in ('HIGH', 'MEDIUM'):
-                    if related_table and (related_table in primary_fqn or related_table == primary_view.get('table_name', '')):
+                    if related_table and (related_table.upper() == primary_fqn.upper() or related_table.upper() == primary_view.get('table_name', '').upper()):
                         already = any(p['table_b'] == rt['fqn'] or p['table_a'] == rt['fqn'] for p in pairs)
                         if not already:
                             pairs.append({
@@ -136,8 +143,8 @@ def _get_column_views(session, namespace, table_fqn):
             COLUMN_NAME,
             DATA_TYPE,
             ATTRIBUTE_VIEW
-        FROM {namespace}.LATEST_COLUMN_VIEWS
-        WHERE FQN LIKE ? || '.%'
+        FROM {_object(namespace, COLUMN_OBJECT)}
+        WHERE UPPER(CONCAT_WS('.',DATABASE_NAME,SCHEMA_NAME,TABLE_NAME)) = UPPER(?)
         LIMIT 50
     """, [table_fqn]).collect()
     results = []
@@ -178,7 +185,7 @@ def precompute_from_view(session, view_fqn=None):
         return result
 
     schema_name = primary_view['schema_name']
-    related_tables = _get_related_tables(session, namespace, schema_name, view_fqn)
+    related_tables = _get_related_tables(session, namespace, primary_view['database_name'], schema_name, view_fqn)
     meaningful_pairs = _find_meaningful_pairs(primary_view, related_tables)
     column_views = _get_column_views(session, namespace, view_fqn)
 

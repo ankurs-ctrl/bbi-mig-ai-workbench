@@ -119,6 +119,7 @@ def test_union_uses_first_branch_for_driving_relation() -> None:
     assert parsed.driving_relation == "DB.S.A"
     assert parsed.driving_physical_table == "DB.S.A"
 
+
 def test_inline_notes_driver_and_scoped_lineage_follow_from_before_join():
     parsed = parse_sql_document('''SELECT Core.Legacy_Id__c, Core.Title__c
         FROM (SELECT n.ID AS Legacy_Id__c, n.TITLE AS Title__c FROM D.S.NOTES n) Core
@@ -136,3 +137,116 @@ def test_alias_dependencies_inside_window_expressions_keep_known_lineage():
     mapping = next(row for row in parsed.column_mappings if row.target_alias == 'LEGACY_KEY')
     assert set(mapping.physical_source_columns) == {'D.S.AGREEMENTS.ID', 'D.S.AGREEMENTS.REVISION'}
     assert 'ROW_NUMBER()' in mapping.transformation
+
+
+def test_source_preview_keeps_computed_output_filters_after_dropping_projection():
+    sql = """
+    WITH cte AS (SELECT ID, DATE FROM DB.SRC.NOTES),
+    cte_household AS (SELECT ID, TARGET_CRM_ACCOUNT_ID FROM DB.SRC.ACCOUNTS)
+    SELECT CASE WHEN cte_household.ID IS NOT NULL THEN cte_household.TARGET_CRM_ACCOUNT_ID END AS "Household__c",
+           cte.DATE
+    FROM cte LEFT JOIN cte_household ON cte.ID = cte_household.ID
+    WHERE NOT "Household__c" IS NULL AND EXISTS (
+        SELECT 1 FROM DB.SRC.REVIEW WHERE "Household__c" IS NULL
+    )
+    ORDER BY "Household__c"
+    """
+    parsed = parse_sql_document(sql)
+    assert 'AS "Household__c"' in parsed.preview_sql
+    assert 'THEN cte_household.TARGET_CRM_ACCOUNT_ID' in parsed.outer_where_sql
+    assert 'THEN cte_household.TARGET_CRM_ACCOUNT_ID' in parsed.outer_order_by_sql
+    assert parsed.outer_where_sql.count('"Household__c"') == 1
+    assert 'SELECT * FROM cte LEFT JOIN' in parsed.source_query_sql
+    assert 'THEN cte_household.TARGET_CRM_ACCOUNT_ID' in parsed.source_query_sql
+
+
+def test_source_preview_does_not_replace_a_known_cte_input_with_output_alias():
+    sql = 'WITH cte AS (SELECT ID, HOUSEHOLD FROM DB.SRC.NOTES) SELECT cte.ID AS HOUSEHOLD FROM cte WHERE HOUSEHOLD IS NOT NULL'
+    assert parse_sql_document(sql).outer_where_sql == "NOT HOUSEHOLD IS NULL"
+
+
+def test_unknown_physical_and_wildcard_inputs_keep_original_projection_and_predicate():
+    for source in (
+        "FROM D.S.T AS t",
+        "FROM (SELECT * FROM D.S.T) AS t",
+        "FROM (SELECT x.* FROM D.S.T AS x) AS t",
+        "FROM src",
+    ):
+        prefix = "WITH src AS (SELECT * FROM D.S.T) " if source == "FROM src" else ""
+        parsed = parse_sql_document(
+            f"{prefix}SELECT 'replacement' AS STATUS {source} WHERE STATUS = 'active'"
+        )
+        assert parsed.outer_where_sql == "STATUS = 'active'"
+        assert parsed.source_query_sql == parsed.preview_sql
+        assert "'replacement' AS STATUS" in parsed.source_query_sql
+        assert parsed.to_dict()["source_clause_diagnostics"] == ["WHERE: STATUS"]
+
+
+def test_qualified_physical_filter_can_be_rendered_as_source_sql():
+    parsed = parse_sql_document(
+        "SELECT 'replacement' AS STATUS FROM D.S.T AS t WHERE t.STATUS = 'active'"
+    )
+    assert parsed.outer_where_sql == "t.STATUS = 'active'"
+    assert parsed.source_query_sql == "SELECT * FROM D.S.T AS t WHERE t.STATUS = 'active'"
+    assert parsed.source_clause_diagnostics == []
+
+
+def test_join_with_unknown_input_cannot_prove_absence_of_alias_collision():
+    parsed = parse_sql_document(
+        "WITH notes AS (SELECT ID FROM D.S.NOTES) "
+        "SELECT n.ID AS STATUS FROM notes n JOIN D.S.T t ON n.ID = t.ID "
+        "WHERE STATUS IS NOT NULL"
+    )
+    assert parsed.source_clause_diagnostics == ["WHERE: STATUS"]
+    assert parsed.source_query_sql == parsed.preview_sql
+
+
+def test_cte_output_list_takes_precedence_over_names_in_cte_body():
+    parsed = parse_sql_document(
+        "WITH notes(STATUS) AS (SELECT ID FROM D.S.NOTES) "
+        "SELECT 'replacement' AS STATUS FROM notes WHERE STATUS = 'active'"
+    )
+    assert parsed.outer_where_sql == "STATUS = 'active'"
+    assert "SELECT * FROM notes WHERE STATUS = 'active'" in parsed.source_query_sql
+    assert parsed.source_clause_diagnostics == []
+
+
+def test_group_by_unknown_input_preserves_name_while_order_by_uses_projection_alias():
+    parsed = parse_sql_document(
+        "SELECT -t.ID AS STATUS FROM D.S.T t GROUP BY STATUS, t.ID ORDER BY STATUS DESC"
+    )
+    assert parsed.outer_group_by_sql == "STATUS, t.ID"
+    assert parsed.outer_order_by_sql.startswith("(-t.ID) DESC")
+    assert parsed.source_clause_diagnostics == ["GROUP BY: STATUS"]
+    assert parsed.source_query_sql == parsed.preview_sql
+
+    ordered = parse_sql_document("SELECT -t.ID AS STATUS FROM D.S.T t ORDER BY STATUS")
+    assert ordered.outer_order_by_sql == "(-t.ID)"
+    assert ordered.source_clause_diagnostics == []
+
+
+def test_quoted_outputs_are_case_sensitive_and_duplicate_aliases_need_review():
+    parsed = parse_sql_document(
+        'WITH notes AS (SELECT ID, STATUS FROM D.S.NOTES) '
+        'SELECT n.ID AS "Status" FROM notes n WHERE "Status" > 0 AND STATUS = \'active\''
+    )
+    assert parsed.outer_where_sql == "(n.ID) > 0 AND STATUS = 'active'"
+    assert parsed.source_clause_diagnostics == []
+
+    duplicate = parse_sql_document(
+        'WITH notes AS (SELECT ID FROM D.S.NOTES) '
+        'SELECT n.ID AS "Status", -n.ID AS "Status" FROM notes n '
+        'WHERE "Status" > 0 ORDER BY "Status"'
+    )
+    assert duplicate.source_clause_diagnostics == ['WHERE: "Status"', 'ORDER BY: "Status"']
+    assert duplicate.source_query_sql == duplicate.preview_sql
+
+
+def test_wildcard_cte_can_reuse_a_complete_upstream_projection():
+    parsed = parse_sql_document(
+        'WITH source AS (SELECT ID FROM D.S.NOTES), wrapper AS (SELECT s.* FROM source s) '
+        'SELECT w.ID AS "Household__c" FROM wrapper w WHERE "Household__c" > 0'
+    )
+    assert parsed.outer_where_sql == "(w.ID) > 0"
+    assert "SELECT * FROM wrapper AS w WHERE (w.ID) > 0" in parsed.source_query_sql
+    assert parsed.source_clause_diagnostics == []

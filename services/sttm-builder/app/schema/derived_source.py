@@ -16,6 +16,9 @@ class ExistingDerivedSource(BaseModel):
     relation_id: str = Field(min_length=1, max_length=1024)
     alias: str = Field(min_length=1, max_length=1024)
     sql_text: str | None = Field(default=None, max_length=5 * 1024 * 1024)
+    definition_sql: str | None = Field(default=None, max_length=5 * 1024 * 1024)
+    query_scope: dict[str, Any] | None = None
+    original_cte_name: str | None = None
 
 
 class DerivedSourceParseRequest(BaseModel):

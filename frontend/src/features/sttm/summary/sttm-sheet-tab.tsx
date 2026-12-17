@@ -33,7 +33,7 @@ type SttmSheetTabProps = {
   mappings: MappingState[];
 };
 
-const DEFAULT_ROWS_PER_PAGE = 25;
+const DEFAULT_ROWS_PER_PAGE = 50;
 const ROWS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
 const STTM_SHEET_COLUMN_WIDTH = {

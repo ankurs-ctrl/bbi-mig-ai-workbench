@@ -60,6 +60,58 @@ if TYPE_CHECKING:
 from uuid import UUID, uuid4
 
 
+_CONTROL_TRACE = ContextVar("automap_control_trace", default=None)
+_CONTROL_DEADLINE = ContextVar("automap_control_deadline", default=None)
+_CONTROL_QUEUE_WINDOW = ContextVar("automap_control_queue_window", default=None)
+
+
+def _control_failure(error, source, outcome):
+    from app.core.sql_failure import sql_failure_details
+    error.sql_failure = sql_failure_details(source)
+    error.control_outcome = outcome
+    return error
+
+
+def retry_control_operation(request, operation, callback, *, renewal=False):
+    """Retry only a positively rolled-back operation, never a remote call."""
+    deadline = time.monotonic() + 10
+    if not renewal:
+        deadline = min(deadline, request.effective_deadline)
+    window = {"deadline": deadline, "queue_deadline": getattr(request, "effective_deadline", deadline), "started": False}
+    window_token = _CONTROL_QUEUE_WINDOW.set(window)
+    trace_token = _CONTROL_TRACE.set(getattr(request, "runtime_trace", None))
+    token = _CONTROL_DEADLINE.set(deadline)
+    last_contention = None
+    try:
+        for attempt in range(3):
+            if not renewal:
+                request.check_active()
+            deadline = window["deadline"]
+            if time.monotonic() >= deadline:
+                if last_contention is not None:raise last_contention
+                raise AdmissionUnavailable('Control operation retry window exhausted')
+            try:
+                return callback()
+            except AdmissionContended as error:
+                last_contention = error
+                error.control_operation = operation
+                trace = getattr(request, 'runtime_trace', None)
+                if trace is not None:
+                    trace.control_retries[operation] = min(attempt + 1, 2)
+                if attempt == 2:
+                    raise
+                delay = (.15, .45)[attempt] * random.uniform(.8, 1.2)
+                deadline = window["deadline"]
+                remaining = deadline - time.monotonic()
+                if remaining <= delay:
+                    raise
+                time.sleep(delay)
+    finally:
+        _CONTROL_DEADLINE.reset(token)
+        _CONTROL_QUEUE_WINDOW.reset(window_token)
+        _CONTROL_TRACE.reset(trace_token)
+
+
 class AdmissionError(RuntimeError):
     """No remote call is authorized by a failed admission operation."""
 
@@ -287,14 +339,33 @@ class SnowflakeCallAdmission:
         self._timeout = _positive_int(statement_timeout_seconds, "statement_timeout_seconds")
 
     def _sql(self, session: SqlSession, query: str, params: list[Any] | None = None) -> list[Any]:
+        deadline = _CONTROL_DEADLINE.get()
+        remaining = self._timeout if deadline is None else min(self._timeout, deadline - time.monotonic())
+        if remaining <= 0:
+            raise AdmissionUnavailable('Control operation deadline exhausted')
         return session.sql(query, params=params).collect(statement_params={
-            "STATEMENT_TIMEOUT_IN_SECONDS": str(self._timeout), "LOCK_TIMEOUT": "1"})
+            "STATEMENT_TIMEOUT_IN_SECONDS": str(max(1, math.ceil(remaining))), "LOCK_TIMEOUT": "1"})
 
     @contextmanager
     def _transaction(self) -> Iterator[SqlSession]:
         committed = False
         try:
-            with self._factory() as session:
+            deadline = _CONTROL_DEADLINE.get()
+            session_started = time.monotonic()
+            bounded = getattr(self._factory, 'with_deadline', None)
+            window = _CONTROL_QUEUE_WINDOW.get()
+            acquire_deadline = window["queue_deadline"] if window is not None and not window["started"] else deadline
+            with (bounded(acquire_deadline) if acquire_deadline is not None and bounded is not None else self._factory()) as session:
+                # Initial session queueing uses the existing request deadline.
+                # The shared ten-second database retry window starts only after
+                # acquiring a checked exclusive session. Later attempts retain
+                # that same deadline and always acquire a fresh lease.
+                if window is not None and not window["started"]:
+                    window["started"] = True
+                    window["deadline"] = min(time.monotonic() + 10, window["queue_deadline"])
+                    _CONTROL_DEADLINE.set(window["deadline"])
+                trace = _CONTROL_TRACE.get()
+                if trace is not None:trace.control_session_wait_seconds += time.monotonic()-session_started
                 context = self._sql(session,
                     "SELECT CURRENT_ORGANIZATION_NAME() || '.' || CURRENT_ACCOUNT_NAME() AS ACCOUNT_NAMESPACE, "
                     "CURRENT_TRANSACTION() AS TRANSACTION_ID")
@@ -310,27 +381,28 @@ class SnowflakeCallAdmission:
                     yield session
                     try:
                         self._sql(session, "COMMIT")
-                    except Exception:
+                    except Exception as error:
                         # The COMMIT result is uncertain. Never claim another slot.
-                        raise AdmissionClaimUncertain("Claim COMMIT outcome uncertain") from None
+                        raise _control_failure(AdmissionClaimUncertain("Claim COMMIT outcome uncertain"), error, "commit_uncertain") from None
                     committed = True
                 except BaseException as exc:
                     # A failed rollback after a write leaves claim ownership uncertain.
                     try:
                         self._sql(session, "ROLLBACK")
-                    except Exception:
-                        raise AdmissionClaimUncertain("Claim rollback outcome uncertain") from None
+                    except Exception as rollback_error:
+                        failure = _control_failure(AdmissionClaimUncertain("Claim rollback outcome uncertain"), exc, "rollback_uncertain")
+                        raise failure from None
                     if isinstance(exc, Exception) and not isinstance(exc, AdmissionError) and _is_contention(exc):
                         # Classify before crossing the session wrapper, and only
                         # after an acknowledged rollback of this transaction.
-                        raise AdmissionContended("Admission claim contended") from None
+                        raise _control_failure(AdmissionContended("Admission claim contended"), exc, "rolled_back") from None
                     raise
             if not committed:
                 raise AdmissionUnavailable("Session factory suppressed a transaction failure")
         except AdmissionError:
             raise
-        except Exception:
-            raise AdmissionUnavailable("Admission store unavailable; reconciliation may be required") from None
+        except Exception as error:
+            raise _control_failure(AdmissionUnavailable("Admission store unavailable; reconciliation may be required"), error, "unavailable") from None
 
     def health(self) -> dict[str, int | float | None]:
         """Read-only administrator health; no owners, prompts or recovery side effects.
@@ -339,7 +411,12 @@ class SnowflakeCallAdmission:
         Validate full inventory before aggregation; Snowflake PKs are informational.
         """
         try:
-            with self._factory() as session:
+            deadline = _CONTROL_DEADLINE.get()
+            bounded = getattr(self._factory, 'with_deadline', None)
+            session_started = time.monotonic()
+            with (bounded(deadline) if deadline is not None and bounded is not None else self._factory()) as session:
+                trace = _CONTROL_TRACE.get()
+                if trace is not None: trace.control_session_wait_seconds += time.monotonic() - session_started
                 context = self._sql(session,
                     "SELECT CURRENT_ORGANIZATION_NAME() || '.' || CURRENT_ACCOUNT_NAME() AS ACCOUNT_NAMESPACE, "
                     "CURRENT_TRANSACTION() AS TRANSACTION_ID")
@@ -535,6 +612,7 @@ class _CallState:
     renewal_failed: Event
     invoked: bool = False
     completion: Completion | None = None
+    terminal_commit_acknowledged: bool = False
     lifecycle_bound: bool = False
     reference: ThreadReference | None = None
     diagnostics: list[ScanTransportDiagnostic] = field(default_factory=list)
@@ -553,6 +631,24 @@ class ScanCallLifecycle:
     _gate: ScanCallAdmission = field(repr=False)
     _state: _CallState = field(repr=False)
 
+    def commit_terminal_result(self, archive, reference, body):
+        """Persist exact result and fenced release together; never set before ACK."""
+        state, gate = self._state, self._gate
+        if (gate._current.get() is not state or not state.active or not state.invoked
+                or state.completion is not None or state.reference is None
+                or archive._scope != state.request.scope
+                or archive._caller.native_user != state.permit.identity.caller_id):
+            raise AdmissionError('Terminal commit requires its original paired lifecycle')
+        with archive.checkpoint() as checkpoint:
+            # All lifecycle writes lock the fenced operation row before standard
+            # audit/archive tables. Keep that order during terminal persistence
+            # too; publication remains atomic and invisible until COMMIT ACK.
+            gate.store.complete_on_session(checkpoint.session, state.permit, Completion.SUCCEEDED)
+            checkpoint.put(reference, body)
+            if checkpoint.get(reference) != body:
+                raise AdmissionError('Terminal result readback differs from exact content')
+        state.terminal_commit_acknowledged = True
+
     def record_reconciliation(self, reference: ThreadReference) -> None:
         if type(reference) is not ThreadReference:
             raise TypeError("A trusted ThreadReference is required")
@@ -563,6 +659,18 @@ class ScanCallLifecycle:
             raise AdmissionError("Thread reference request digest mismatch")
         self._state.request.check_active()
         self._gate.store.record_reconciliation(self._state.permit, reference)
+        self._state.reference = reference
+        self._state.request.check_active()
+        self._gate._validate_lifecycle(self._state)
+
+    def record_preparation(self, reference, archive_ref, seconds):
+        self._gate._validate_lifecycle(self._state)
+        if self._state.reference is not None:
+            raise AdmissionError('Thread reference was already recorded')
+        if type(reference) is not ThreadReference or reference.request_digest != request_digest(self._state.request):
+            raise AdmissionError('Thread reference request digest mismatch')
+        retry_control_operation(self._state.request, 'dispatch_preparation', lambda:
+            self._gate.store.record_preparation(self._state.permit, reference, archive_ref, seconds))
         self._state.reference = reference
         self._state.request.check_active()
         self._gate._validate_lifecycle(self._state)
@@ -627,12 +735,31 @@ class ScanCallAdmission:
         while True:
             credit_wait()
             request.check_active()
+            queue_deadline = request.effective_deadline
+            if getattr(self.store, "separate_wait_budget", False):
+                queue_deadline = min(queue_deadline, wait_started + request.capacity_wait_limit_seconds)
+            control_token = _CONTROL_DEADLINE.set(queue_deadline)
+            trace_token = _CONTROL_TRACE.set(getattr(request, 'runtime_trace', None))
             try:
-                permit = self.store.try_claim(identity)
-            except AdmissionContended:
-                # Transient lock/statement failures are contention, not a shard
-                # refusal. The same deadline bounds all retries.
-                permit = None
+                try:
+                    if request.runtime_trace is not None: request.runtime_trace.admission_claim_attempts += 1
+                    if getattr(self.store,"shared_capacity_limit",True) is False:
+                        permit = retry_control_operation(request,"operation_claim",lambda: self.store.try_claim(identity))
+                    else:
+                        permit = self.store.try_claim(identity)
+                    wait_reason = "claim_unavailable"
+                except AdmissionContended:
+                    if getattr(self.store,"shared_capacity_limit",True) is False: raise
+                    wait_reason = "database_contention"
+                    if request.runtime_trace is not None:
+                        request.runtime_trace.admission_contention_count += 1
+                    # Acknowledged rollback contention remains retryable; SQL
+                    # statement timeouts are unchanged. Pool waiting is bounded
+                    # by the existing execution-capacity/request deadline.
+                    permit = None
+            finally:
+                _CONTROL_DEADLINE.reset(control_token)
+                _CONTROL_TRACE.reset(trace_token)
             credit_wait()
             if permit is not None:
                 break
@@ -640,14 +767,18 @@ class ScanCallAdmission:
             delay = min(2.0, max(0.25, self._poll) * 2 ** min(attempt, 3))
             delay *= 0.75 + random.random() * 0.5
             attempt += 1
+            sleep_started = time.monotonic()
             time.sleep(min(delay, request.remaining_seconds()))
+            if request.runtime_trace is not None:
+                waits = request.runtime_trace.admission_backoff_seconds
+                waits[wait_reason] = waits.get(wait_reason, 0.0) + time.monotonic() - sleep_started
         state = _CallState(request, permit, Event())
         stop = Event()
 
         def heartbeat() -> None:
             while not stop.wait(self._heartbeat):
                 try:
-                    self.store.renew(permit)
+                    retry_control_operation(request, "permit_renewal", lambda: self.store.renew(permit), renewal=True)
                 except Exception:
                     state.renewal_failed.set()
                     try:
@@ -689,13 +820,20 @@ class ScanCallAdmission:
             state.active = False
             self._current.reset(token)
             completion = Completion.NOT_DISPATCHED if not entered else state.completion
+            cleanup_deadline = _CONTROL_DEADLINE.set(request.effective_deadline if request.remaining_seconds() > 0 else None)
+            cleanup_trace = _CONTROL_TRACE.set(getattr(request, "runtime_trace", None))
             try:
-                if completion is not None:
+                if state.terminal_commit_acknowledged:
+                    pass  # Exact result and fenced release already committed together.
+                elif completion is not None:
                     self.store.complete(permit, completion)
                 else:
                     self.store.quarantine(permit)
             except BaseException as exc:
                 cleanup_error = exc
+            finally:
+                _CONTROL_DEADLINE.reset(cleanup_deadline)
+                _CONTROL_TRACE.reset(cleanup_trace)
             if cleanup_error is not None:
                 error = primary_error if primary_error is not None else cleanup_error
                 try:
@@ -749,7 +887,11 @@ class ScanCallAdmission:
             if trace is not None:
                 from app.core.automap_scan import RuntimePhase
                 trace.enter(RuntimePhase.PERMIT_RENEWAL)
-            self.store.renew(state.permit)
+            # Background transport proves ownership and renews the same lease
+            # in its atomic preparation UPDATE immediately before submission.
+            # Legacy transports still need this standalone renewal.
+            if getattr(backend, 'atomic_dispatch_preparation', False) is not True:
+                retry_control_operation(request, 'permit_renewal', lambda: self.store.renew(state.permit))
             request.check_active()
             state.completion = None
             try:

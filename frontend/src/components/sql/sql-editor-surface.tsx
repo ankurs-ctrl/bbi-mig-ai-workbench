@@ -21,6 +21,7 @@ type SqlEditorSurfaceProps = {
   value: string;
   onChange?: (next: string) => void;
   readOnly?: boolean;
+  formatOnDisplay?: boolean;
   placeholder?: string;
   emptyText?: string;
   showLineNumbers?: boolean;
@@ -28,6 +29,7 @@ type SqlEditorSurfaceProps = {
   onSelectionChange?: (start: number, end: number) => void;
   editorRef?: React.RefObject<HTMLTextAreaElement | null>;
   completionCandidates?: string[];
+  onEditorKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 };
 
 // Shared by the transparent textarea and the highlight layer under it. With a
@@ -68,6 +70,7 @@ export function SqlEditorSurface({
   value: sourceValue,
   onChange: onSourceChange,
   readOnly = false,
+  formatOnDisplay = true,
   placeholder = '-- Write SQL here',
   emptyText = '-- No SQL to display',
   showLineNumbers = true,
@@ -75,11 +78,12 @@ export function SqlEditorSurface({
   onSelectionChange,
   editorRef,
   completionCandidates = [],
+  onEditorKeyDown,
 }: SqlEditorSurfaceProps) {
   const [lastEditedValue, setLastEditedValue] = useState<string | null>(null);
   const value = useMemo(
-    () => !readOnly && sourceValue === lastEditedValue ? sourceValue : formatSqlForDisplay(sourceValue),
-    [sourceValue, lastEditedValue, readOnly],
+    () => !formatOnDisplay || (!readOnly && sourceValue === lastEditedValue) ? sourceValue : formatSqlForDisplay(sourceValue),
+    [sourceValue, lastEditedValue, readOnly, formatOnDisplay],
   );
   const handleChange = useCallback((next: string) => {
     setLastEditedValue(next);
@@ -396,7 +400,15 @@ export function SqlEditorSurface({
               event.currentTarget.selectionEnd,
             );
           }}
+          onBlur={(event) => {
+            updateSelection(
+              event.currentTarget.selectionStart,
+              event.currentTarget.selectionEnd,
+            );
+          }}
           onKeyDown={(event) => {
+            onEditorKeyDown?.(event);
+            if (event.defaultPrevented) return;
             if (applyAutoPair(event)) return;
             if (event.key !== 'Tab' || !completion || !onChange) return;
             event.preventDefault();

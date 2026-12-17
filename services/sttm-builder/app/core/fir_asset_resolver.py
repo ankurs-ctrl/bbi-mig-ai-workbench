@@ -24,18 +24,23 @@ class FIRAssetTableResolver:
         asset_id: str,
         project_id: str,
         references: list[tuple[str, str]],
+        processing_generation: str | None = None,
     ) -> list[dict[str, Any]]:
         defaults = self._project_defaults(project_id)
         catalog = self._catalog([identifier for identifier, _role in references])
-        self._session.sql(
-            f"DELETE FROM {self._references_table} WHERE SQL_ASSET_ID = ? AND PROJECT_ID = ? AND COALESCE(ATTRIBUTES:verification_generation::STRING,'')=''",
-            [asset_id, project_id],
-        ).collect()
+        if not processing_generation:
+            self._session.sql(
+                f"DELETE FROM {self._references_table} WHERE SQL_ASSET_ID = ? AND PROJECT_ID = ? AND COALESCE(ATTRIBUTES:verification_generation::STRING,'')=''",
+                [asset_id, project_id],
+            ).collect()
         resolved = [
             self._resolve(raw_identifier=identifier, role=role, catalog=catalog, defaults=defaults)
             for identifier, role in references
             if str(identifier).strip()
         ]
+        if processing_generation:
+            for item in resolved:
+                item['verification_generation'] = processing_generation
         self._persist_many(
             asset_id=asset_id,
             project_id=project_id,

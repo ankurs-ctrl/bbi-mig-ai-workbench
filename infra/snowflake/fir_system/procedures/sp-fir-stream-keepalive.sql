@@ -82,6 +82,12 @@ def keepalive(session, horizon_days=4):
         report["near_stale"].append(name)
         if name in SIGNAL_STREAMS:
             try:
+                if name.startswith('STM_FIR_PRECOMPUTE_'):
+                    # Preserve discovery before draining a semantic wakeup. This
+                    # mode cannot invoke the agent from the keepalive task.
+                    session.call(f'{NS}.SP_FIR_PRECOMPUTE_PERMUTATIONS', {'discovery_only': True})
+                    report['drained'].append(name)
+                    continue
                 session.sql(
                     f"INSERT INTO {NS}.TBL_FIR_STREAM_DRAIN "
                     f"SELECT '{name}', CURRENT_TIMESTAMP() FROM {NS}.{name} WHERE 0 = 1"

@@ -1,0 +1,65 @@
+{
+  "backend": {
+    "passed": 5772,
+    "skipped": 32
+  },
+  "frontend": {
+    "passed": 490
+  },
+  "typescript": "passed",
+  "native_ownership": {
+    "status": "passed",
+    "independent_calls": 6,
+    "preparation_seconds": [
+      1.975,
+      1.976,
+      2.612,
+      2.432,
+      2.439,
+      2.41
+    ],
+    "duplicate_attempts": 6,
+    "duplicate_owners": 1,
+    "bootstrap_verified": true
+  },
+  "loan": [
+    {
+      "status": "completed",
+      "elapsed_seconds": 284.32,
+      "targets": 33,
+      "positive_confidence": 32,
+      "rule_stages": {
+        "direct": 30,
+        "rule_complete": 2,
+        "missing_dependency": 1
+      }
+    },
+    {
+      "status": "completed",
+      "elapsed_seconds": 185.3,
+      "targets": 33,
+      "positive_confidence": 32,
+      "rule_stages": {
+        "direct": 29,
+        "rule_pending": 1,
+        "rule_complete": 2,
+        "missing_dependency": 1
+      }
+    }
+  ],
+  "mixed": {
+    "status": "passed",
+    "targets": 40,
+    "sources": 12,
+    "elapsed_seconds": 161.66,
+    "proposals": 40,
+    "output_matches_expected": true,
+    "fir_recipe_used": true,
+    "model_posts": {
+      "AGT_SOURCE_MAPPING": 5,
+      "AGT_TRANSFORMATION_RULE": 2
+    }
+  },
+  "spcs_multireplica_benchmark": "not performed; native sessions/private worker endpoint acceptance only",
+  "environment_files_modified": false
+}

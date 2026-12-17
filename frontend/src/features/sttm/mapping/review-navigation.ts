@@ -27,7 +27,13 @@ export function joinReviewDraft(intent: JoinReviewIntent, tableIds: string[], jo
   const rec = intent.recommendation;
   const left = tableIds.includes(rec.left_relation_id || '') ? rec.left_relation_id! : '';
   const right = tableIds.includes(rec.right_relation_id || '') ? rec.right_relation_id! : '';
-  const existing = joins.find(join => join.leftTableId === left && join.rightTableId === right && left && right);
+  const conditions=(rec.conditions??[]).filter(item=>item.left_column&&item.right_column&&item.operator)
+    .map(item=>({leftColumn:item.left_column,rightColumn:item.right_column,operator:item.operator,connector:item.connector==='OR'?'OR' as const:'AND' as const}));
+  const signature=(join:Pick<JoinConfig,'leftTableId'|'rightTableId'|'joinType'|'conditions'|'sqlPredicate'>)=>JSON.stringify([
+    join.leftTableId,join.rightTableId,(join.joinType??'INNER').toUpperCase(),join.sqlPredicate??null,
+    (join.conditions??[]).map((item,index)=>[item.leftColumn,item.rightColumn,item.operator,index?item.connector??'AND':null])]);
+  const expected=signature({leftTableId:left,rightTableId:right,joinType:rec.join_type??undefined,conditions});
+  const existing = left&&right ? joins.find(join=>signature(join)===expected) : undefined;
   if (existing) return {...existing, conditions: existing.conditions?.map(condition => ({...condition}))};
   return {id: `review:${intent.id}`, leftTableId: left, rightTableId: right, joinType: rec.join_type ?? undefined,
     source: 'USER_DEFINED', conditions: (rec.conditions ?? []).filter(item => item.left_column && item.right_column && item.operator)

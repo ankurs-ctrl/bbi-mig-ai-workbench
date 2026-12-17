@@ -1,5 +1,6 @@
 """Identical local exact-read hydration for Auto-map preflight and workers."""
 from app.core.automap_retrieval import encoded
+from app.core.agent_payload_budget import AgentPayloadBudgetError
 
 
 class ExactReadBudgetError(ValueError):
@@ -26,11 +27,26 @@ def read_operations(store, operations, *, settings, results, events, operation_c
         if not pending:
             break
         chunk, pending = pending[:24], pending[24:]
+        while True:
+            if remaining() <= 0:
+                raise ExactReadBudgetError("Batch reasoning time expired during exact evidence partitioning")
+            try:
+                response = store.read_many({"tool": "AUTO_MAP_CONTEXT", "snapshot_hash": store.snapshot_hash,
+                    "operation": "multi_read", "reads": chunk}, max_bytes=page_bytes,
+                    max_total_bytes=settings.agent_outbound_message_max_bytes)
+                break
+            except AgentPayloadBudgetError as exc:
+                if len(chunk) == 1:
+                    raise ExactReadBudgetError("One exact evidence read cannot fit its bounded retrieval allowance") from exc
+                cut = max(1, len(chunk) // 2)
+                pending = chunk[cut:] + pending
+                chunk = chunk[:cut]
+            except Exception:
+                # Real attempted reads consume the operation allowance even on failure.
+                counter["count"] = operation_count + len(chunk)
+                raise
         operation_count += len(chunk)
         counter["count"] = operation_count
-        response = store.read_many({"tool": "AUTO_MAP_CONTEXT", "snapshot_hash": store.snapshot_hash,
-            "operation": "multi_read", "reads": chunk}, max_bytes=page_bytes,
-            max_total_bytes=settings.agent_outbound_message_max_bytes)
         for item in response["results"]:
             result, operation = item["result"], item["request"]
             exact_operation = {key: value for key, value in operation.items() if key != "cursor"}

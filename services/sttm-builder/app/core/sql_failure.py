@@ -8,7 +8,11 @@ def sql_failure_details(error):
     fields = {'sql_error_code': ('sql_error_code', 'errno'), 'sql_state': ('sqlstate', 'sql_state'),
               'query_id': ('sfqid', 'query_id')}
     for key, attributes in fields.items():
-        values = [getattr(error, name, None) for name in attributes]
+        # Snowpark retains native SQLSTATE on its connector exception rather
+        # than projecting it onto SnowparkSQLException. Read allowlisted fields
+        # only; never inspect native query, message, bindings or credentials.
+        native = getattr(error, 'conn_error', None)
+        values = [getattr(source, name, None) for source in (error, native) for name in attributes]
         if isinstance(inherited, dict):
             values.append(inherited.get(key))
         value = next((str(value) for value in values if type(value) in (int, str)

@@ -24,6 +24,7 @@ class AgentPayloadBudgetResult:
     payload: dict[str, Any]
     text: str
     diagnostics: dict[str, Any]
+    frozen_packet: dict[str, Any] | None = None
 
 
 def _json_text(payload: dict[str, Any]) -> str:

@@ -1,14 +1,18 @@
 from functools import lru_cache
 import re
+from typing import Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, computed_field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Snowflake Cortex LLMs available for agent orchestration.
 SNOWFLAKE_SUPPORTED_MODELS: list[str] = [
+    "claude-sonnet-4-6",
+    "claude-sonnet-4-5",
     "claude-sonnet-4",
+    "claude-haiku-4-5",
     "claude-3-5-sonnet",
     "claude-3-haiku",
     "llama3.3-70b",
@@ -83,6 +87,11 @@ class Settings(BaseSettings):
         default=True,
         alias="LOCAL_DEV_BYPASS_METADATA",
     )
+    local_deep_route_id: str = Field(default="", alias="LOCAL_DEEP_ROUTE_ID")
+    local_deep_app_user_id: str = Field(default="", alias="LOCAL_DEEP_APP_USER_ID")
+    local_deep_tenant_id: str = Field(default="default", alias="LOCAL_DEEP_TENANT_ID")
+    # Comma-separated exact legacy run IDs; consulted only by authenticated API commands.
+    local_deep_run_ids: str = Field(default="", alias="LOCAL_DEEP_RUN_IDS")
     auth_mode: str = Field(
         default="ingress_headers",
         alias="AUTH_MODE",
@@ -176,6 +185,9 @@ class Settings(BaseSettings):
     snowflake_host: str = Field(default="", alias="SNOWFLAKE_HOST")
     snowflake_rest_host: str = Field(default="", alias="SNOWFLAKE_REST_HOST")
     snowflake_authenticator: str = Field(default="", alias="SNOWFLAKE_AUTHENTICATOR")
+    snowflake_private_key_path: str = Field(default="", alias="SNOWFLAKE_PRIVATE_KEY_PATH")
+    snowflake_private_key_passphrase: SecretStr = Field(default=SecretStr(""), alias="SNOWFLAKE_PRIVATE_KEY_PASSPHRASE")
+    snowflake_private_key_fingerprint: str = Field(default="", alias="SNOWFLAKE_PRIVATE_KEY_FINGERPRINT")
     snowflake_user: str = Field(default="", alias="SNOWFLAKE_USER")
     snowflake_password: str = Field(default="", alias="SNOWFLAKE_PASSWORD")
     snowflake_role: str = Field(default="", alias="SNOWFLAKE_ROLE")
@@ -257,6 +269,10 @@ class Settings(BaseSettings):
     snowflake_source_mapping_agent: str = Field(
         default="",
         alias="SNOWFLAKE_SOURCE_MAPPING_AGENT",
+    )
+    snowflake_transformation_rule_agent: str = Field(
+        default="",
+        alias="SNOWFLAKE_TRANSFORMATION_RULE_AGENT",
     )
     snowflake_semantic_model_agent: str = Field(
         default="",
@@ -748,7 +764,7 @@ class Settings(BaseSettings):
     automap_fast_path_v1: bool = Field(default=False, alias="AUTOMAP_FAST_PATH_V1")
     automap_fast_project_ids: str = Field(
         default="", alias="AUTOMAP_FAST_PROJECT_IDS",
-        description="Standalone * enables every project; otherwise an exact CSV allowlist of at most 32 unique positive decimal IDs, each at most 38 digits.",
+        description="Deprecated project rollout list, retained for configuration compatibility. Enabled Auto-map uses one engine for all projects.",
     )
     automap_fast_canary_revision: str = Field(
         default="", alias="AUTOMAP_FAST_CANARY_REVISION",
@@ -785,15 +801,9 @@ class Settings(BaseSettings):
             raise ValueError("AUTOMAP_FAST_CANARY_REVISION must be an empty or bounded deployment label")
         return value
 
-    @model_validator(mode="after")
-    def validate_fast_canary(self):
-        if self.automap_fast_path_v1 and not self.automap_fast_project_ids:
-            raise ValueError("AUTOMAP_FAST_PATH_V1 requires explicit AUTOMAP_FAST_PROJECT_IDS")
-        return self
-
     automap_local_request_specs: bool = Field(default=False, alias="AUTOMAP_LOCAL_REQUEST_SPECS")
     automap_local_sso_enabled: bool = Field(default=False, alias="AUTOMAP_LOCAL_SSO_ENABLED")
-    automap_fast_batch_targets: int = Field(default=4, ge=1, le=8, alias="AUTOMAP_FAST_BATCH_TARGETS")
+    automap_fast_batch_targets: int = Field(default=8, ge=1, le=8, alias="AUTOMAP_FAST_BATCH_TARGETS")
     automap_fast_max_in_flight: int = Field(default=8, ge=1, le=32, alias="AUTOMAP_FAST_MAX_IN_FLIGHT")
     automap_fast_batch_seconds: int = Field(default=60, ge=10, le=600, alias="AUTOMAP_FAST_BATCH_SECONDS")
     automap_fast_job_seconds: int = Field(default=180, ge=60, le=600, alias="AUTOMAP_FAST_JOB_SECONDS")
@@ -816,6 +826,7 @@ class Settings(BaseSettings):
     # Provisioned scan/reduce admission only, not an account-wide cap on all LLM calls.
     # Zero is the renderer's disabled sentinel; enabling requires capacity 1..32.
     automap_queue_seconds: int = Field(default=900, ge=30, le=3600, alias="AUTOMAP_QUEUE_SECONDS")
+    automap_shared_capacity_limit: bool = Field(default=False, alias="AUTOMAP_SHARED_CAPACITY_LIMIT")
     automap_durable_runs_v2: bool = Field(default=False, alias="AUTOMAP_DURABLE_RUNS_V2")
     automap_recovery_capacity: int = Field(default=4, ge=1, le=16, alias="AUTOMAP_RECOVERY_CAPACITY")
     automap_run_seconds: int = Field(default=180, ge=10, le=600, alias="AUTOMAP_RUN_SECONDS")
@@ -932,6 +943,10 @@ class Settings(BaseSettings):
         default="TBL_PROJECT_ATTRIBUTES",
         alias="SNOWFLAKE_PROJECT_ATTRIBUTES_TABLE",
     )
+    snowflake_project_custom_rules_table: str = Field(
+        default="TBL_PROJECT_CUSTOM_RULES",
+        alias="SNOWFLAKE_PROJECT_CUSTOM_RULES_TABLE",
+    )
     snowflake_sttm_table: str = Field(
         default="TBL_STTM",
         alias="SNOWFLAKE_STTM_TABLE",
@@ -1045,12 +1060,268 @@ class Settings(BaseSettings):
         default="/root/.local/bin/cortex",
         alias="CORTEX_CODE_CLI_PATH",
     )
+    # Preserve existing DataHub integration settings alongside the Deep Agent.
     datahub_enabled: bool = Field(default=False, alias="DATAHUB_ENABLED")
     datahub_graphql_url: str = Field(default="", alias="DATAHUB_GRAPHQL_URL")
     datahub_ui_url: str = Field(default="", alias="DATAHUB_UI_URL")
     datahub_token: str = Field(default="", alias="DATAHUB_TOKEN")
     datahub_dataset_env: str = Field(default="PROD", alias="DATAHUB_DATASET_ENV")
     datahub_timeout_seconds: float = Field(default=10.0, alias="DATAHUB_TIMEOUT_SECONDS")
+    migration_agent_source_mapping_agent: str = Field(default="", alias="MIGRATION_AGENT_SOURCE_MAPPING_AGENT")
+    migration_agent_transformation_rule_agent: str = Field(default="", alias="MIGRATION_AGENT_TRANSFORMATION_RULE_AGENT")
+    migration_agent_enabled: bool = Field(default=False, alias="MIGRATION_AGENT_ENABLED")
+    assistant_unified_history_v1: bool = Field(default=False, alias="ASSISTANT_UNIFIED_HISTORY_V1")
+    assistant_intent_routing_v1: bool = Field(default=False, alias="ASSISTANT_INTENT_ROUTING_V1")
+    migration_agent_true_resume_v1: bool = Field(default=False, alias="MIGRATION_AGENT_TRUE_RESUME_V1")
+    migration_agent_host_terminalization_v1: bool = Field(default=True, alias="MIGRATION_AGENT_HOST_TERMINALIZATION_V1")
+    # Greetings and "what can you do" are answered locally in Deep mode instead
+    # of starting a durable supervisor run.
+    assistant_local_capability_answers: bool = Field(default=True, alias="ASSISTANT_LOCAL_CAPABILITY_ANSWERS")
+    # Free-text turns the deterministic rules cannot place are classified by a
+    # light model (structured output). Failures fall back to the rules.
+    assistant_model_intent_routing: bool = Field(default=True, alias="ASSISTANT_MODEL_INTENT_ROUTING")
+    assistant_intent_model: str = Field(default="", alias="ASSISTANT_INTENT_MODEL")  # empty: the light model
+    assistant_intent_timeout_seconds: int = Field(default=5, ge=1, le=30, alias="ASSISTANT_INTENT_TIMEOUT_SECONDS")
+    assistant_intent_min_confidence: float = Field(default=0.7, ge=0.0, le=1.0, alias="ASSISTANT_INTENT_MIN_CONFIDENCE")
+    migration_agent_tool_governance_v1: bool = Field(default=False, alias="MIGRATION_AGENT_TOOL_GOVERNANCE_V1")
+    migration_agent_effort_overrides: dict[str, dict[str, int | float | str]] = Field(
+        default_factory=dict, alias="MIGRATION_AGENT_EFFORT_OVERRIDES"
+    )
+    @field_validator("migration_agent_effort_overrides", "migration_agent_capacity_scopes", "migration_agent_capacity_limits", mode="before")
+    @classmethod
+    def parse_deep_runtime_json(cls, value):
+        # Environment sources decode JSON already; deployment dictionaries and
+        # direct constructor callers can supply the equivalent serialized form.
+        if isinstance(value, str):
+            import json
+            return json.loads(value)
+        return value
+
+    migration_agent_capacity_scopes: list[str] = Field(default_factory=list, alias="MIGRATION_AGENT_CAPACITY_SCOPES")
+    migration_agent_capacity_limits: dict[str, int] = Field(default_factory=dict, alias="MIGRATION_AGENT_CAPACITY_LIMITS")
+    migration_agent_capacity_procedure: str = Field(default="SP_ENSURE_AGENT_CAPACITY", alias="MIGRATION_AGENT_CAPACITY_PROCEDURE")
+    migration_agent_capacity_table: str = Field(default="TBL_AGENT_CAPACITY_SLOTS", alias="MIGRATION_AGENT_CAPACITY_TABLE")
+    migration_agent_capacity_wait_seconds: int = Field(default=30, ge=1, alias="MIGRATION_AGENT_CAPACITY_WAIT_SECONDS")
+    migration_agent_worker_id: str = Field(default="agent-worker", alias="MIGRATION_AGENT_WORKER_ID")
+    migration_agent_lease_seconds: int = Field(default=120, alias="MIGRATION_AGENT_LEASE_SECONDS")
+    migration_agent_lock_timeout_seconds: int = Field(default=10, ge=1, le=60, alias="MIGRATION_AGENT_LOCK_TIMEOUT_SECONDS")
+    migration_agent_heartbeat_seconds: int = Field(default=30, alias="MIGRATION_AGENT_HEARTBEAT_SECONDS")
+    migration_agent_outbox_recovery_interval_seconds: int = Field(default=60, ge=5, le=3600, alias="MIGRATION_AGENT_OUTBOX_RECOVERY_INTERVAL_SECONDS")
+    migration_agent_outbox_recovery_batch_size: int = Field(default=25, ge=1, le=1000, alias="MIGRATION_AGENT_OUTBOX_RECOVERY_BATCH_SIZE")
+    migration_agent_max_concurrency: int = Field(default=2, alias="MIGRATION_AGENT_MAX_CONCURRENCY")
+    # Loopback UDP base port; slot N listens on base+N. 0 disables the wake-up
+    # signal and leaves pure lease polling (required when API and worker run
+    # on different hosts).
+    migration_agent_wake_port: int = Field(default=0, ge=0, le=65000, alias="MIGRATION_AGENT_WAKE_PORT")
+    migration_agent_attachment_stage: str = Field(
+        default="@WORKBENCH_AGENT_ATTACHMENTS",
+        alias="MIGRATION_AGENT_ATTACHMENT_STAGE",
+    )
+    migration_agent_checkpoint_stage: str = Field(
+        default="@WORKBENCH_AGENT_CHECKPOINTS",
+        alias="MIGRATION_AGENT_CHECKPOINT_STAGE",
+    )
+    migration_agent_checkpoint_io_timeout_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        alias="MIGRATION_AGENT_CHECKPOINT_IO_TIMEOUT_SECONDS",
+    )
+    migration_agent_model_light: str = Field(default="", alias="MIGRATION_AGENT_MODEL_LIGHT")
+    migration_agent_plan_offer_min_workstreams: int = Field(default=3, ge=2, le=6, alias="MIGRATION_AGENT_PLAN_OFFER_MIN_WORKSTREAMS")
+    migration_agent_precedent_project_limit: int = Field(default=5, ge=1, le=30, alias="MIGRATION_AGENT_PRECEDENT_PROJECT_LIMIT")
+    migration_agent_source_research_idle_boundaries: int = Field(default=4, ge=2, le=12, alias="MIGRATION_AGENT_SOURCE_RESEARCH_IDLE_BOUNDARIES")
+    # Reading a precedent's whole source design (often 15-20 tables) is one legitimate batch.
+    migration_agent_contract_batch_limit: int = Field(default=24, ge=2, le=48, alias="MIGRATION_AGENT_CONTRACT_BATCH_LIMIT")
+    migration_agent_multi_target_limit: int = Field(default=10, ge=2, le=30, alias="MIGRATION_AGENT_MULTI_TARGET_LIMIT")
+    # Multi-target runs: a target's join path that is neither data-verified nor
+    # confirmed earlier leaves that source out of the target (its columns are
+    # reported for review) instead of stopping every other target. "ask" keeps
+    # the target in needs_research for the supervisor's single-target flow.
+    migration_agent_multi_target_unjoined_policy: Literal["exclude", "ask"] = Field(
+        default="exclude", alias="MIGRATION_AGENT_MULTI_TARGET_UNJOINED_POLICY")
+    # When less than this share of a reused design's supporting tables joins
+    # the driving source, the design fits another client's shape: a fresh
+    # source proposal is prepared and kept if it joins more of its tables.
+    migration_agent_multi_target_min_joined_fraction: float = Field(
+        default=0.5, ge=0.0, le=1.0, alias="MIGRATION_AGENT_MULTI_TARGET_MIN_JOINED_FRACTION")
+    # A target without any precedent gets its sources proposed by a model from
+    # the requested source schema's metadata; the host validates every name
+    # and verifies the joins against the data. Proposals below this confidence
+    # are reported for review instead of being used.
+    migration_agent_source_scout_enabled: bool = Field(default=True, alias="MIGRATION_AGENT_SOURCE_SCOUT_ENABLED")
+    migration_agent_source_scout_model: str = Field(default="", alias="MIGRATION_AGENT_SOURCE_SCOUT_MODEL")
+    migration_agent_source_scout_min_confidence: float = Field(
+        default=0.6, ge=0.0, le=1.0, alias="MIGRATION_AGENT_SOURCE_SCOUT_MIN_CONFIDENCE")
+    migration_agent_source_scout_max_sources: int = Field(
+        default=8, ge=1, le=24, alias="MIGRATION_AGENT_SOURCE_SCOUT_MAX_SOURCES")
+    migration_agent_source_scout_max_tables: int = Field(
+        default=200, ge=5, le=1000, alias="MIGRATION_AGENT_SOURCE_SCOUT_MAX_TABLES")
+    migration_agent_source_scout_timeout_seconds: int = Field(
+        default=60, ge=5, le=300, alias="MIGRATION_AGENT_SOURCE_SCOUT_TIMEOUT_SECONDS")
+    # Verified contracts, catalog candidates and read-tool results are kept for
+    # the whole conversation (or run) and revalidated on every claim, so a
+    # resume or the next turn never re-reads unchanged Snowflake metadata.
+    migration_agent_knowledge_enabled: bool = Field(default=True, alias="MIGRATION_AGENT_KNOWLEDGE_ENABLED")
+    migration_agent_knowledge_table: str = Field(default="TBL_AGENT_RUN_KNOWLEDGE", alias="MIGRATION_AGENT_KNOWLEDGE_TABLE")
+    # Upper bound on reusing any stored item (contracts included) before it is
+    # read again from Snowflake.
+    migration_agent_knowledge_ttl_seconds: int = Field(default=21600, ge=60, le=604800, alias="MIGRATION_AGENT_KNOWLEDGE_TTL_SECONDS")
+    # A stored contract confirmed against the catalog within this window is
+    # reused by the next claim without another catalog query (resumes after a
+    # question are typically minutes apart). Older ones get one batched
+    # column-signature check before reuse. 0 checks on every claim.
+    migration_agent_knowledge_recheck_seconds: int = Field(default=600, ge=0, le=86400, alias="MIGRATION_AGENT_KNOWLEDGE_RECHECK_SECONDS")
+    # Relationship graph: join candidates are generated from current contracts
+    # of the selected sources' schemas, verified against the data and scored.
+    migration_agent_relationship_graph_enabled: bool = Field(default=True, alias="MIGRATION_AGENT_RELATIONSHIP_GRAPH_ENABLED")
+    migration_agent_relationship_universe_limit: int = Field(default=80, ge=2, le=500, alias="MIGRATION_AGENT_RELATIONSHIP_UNIVERSE_LIMIT")
+    migration_agent_relationship_learning_limit: int = Field(default=200, ge=0, le=500, alias="MIGRATION_AGENT_RELATIONSHIP_LEARNING_LIMIT")
+    migration_agent_auto_apply_verified_joins: bool = Field(default=True, alias="MIGRATION_AGENT_AUTO_APPLY_VERIFIED_JOINS")
+    # Reuse a join a user confirmed earlier for the same (or an identically
+    # shaped) table pair instead of asking the same question again.
+    migration_agent_reuse_confirmed_joins: bool = Field(default=True, alias="MIGRATION_AGENT_REUSE_CONFIRMED_JOINS")
+    # Extra EXPLAIN attempts allowed to find the column expressions that make
+    # a generated mapping query fail, so the other columns still compile.
+    migration_agent_sql_isolation_max_compiles: int = Field(
+        default=16, ge=0, le=64, alias="MIGRATION_AGENT_SQL_ISOLATION_MAX_COMPILES"
+    )
+    # Join checks in source preparation. A join whose output has more rows
+    # than the driving source by this ratio blocks the target unless the CTE
+    # designer can express the lookup at one row per key; coverage below the
+    # minimum is reported for review.
+    migration_agent_join_max_fanout: float = Field(default=1.05, ge=1.0, le=10.0, alias="MIGRATION_AGENT_JOIN_MAX_FANOUT")
+    migration_agent_join_min_coverage: float = Field(default=0.95, ge=0.0, le=1.0, alias="MIGRATION_AGENT_JOIN_MIN_COVERAGE")
+    # Measure join cardinality and fan-out at every effort, not only when the
+    # policy reconciles results (a fan-out otherwise surfaces as wrong rows).
+    migration_agent_join_cardinality_check: bool = Field(default=True, alias="MIGRATION_AGENT_JOIN_CARDINALITY_CHECK")
+    # Let the agent write CTEs when the data needs them: one row per key for a
+    # lookup with duplicate keys, and an aggregate per driving key for a rule
+    # that combines several child rows.
+    migration_agent_cte_designer_enabled: bool = Field(default=True, alias="MIGRATION_AGENT_CTE_DESIGNER_ENABLED")
+    # Joins an aggregate CTE may contain between the driving source and the
+    # rows it combines (a link table counts as one).
+    migration_agent_cte_bridge_max_hops: int = Field(default=2, ge=1, le=4, alias="MIGRATION_AGENT_CTE_BRIDGE_MAX_HOPS")
+    # A precedent CTE written for another schema is reused with its tables
+    # re-pointed at the same-named current sources (validated like any CTE).
+    migration_agent_precedent_cte_retarget_enabled: bool = Field(
+        default=True, alias="MIGRATION_AGENT_PRECEDENT_CTE_RETARGET_ENABLED")
+    # Firm values (project values): earlier mappings that bind a target column
+    # to a firm value teach the agent to bind it the same way. A binding needs
+    # this many earlier mappings; confidence is what a bound row carries; the
+    # override flag lets precedent firm values replace a source guess.
+    migration_agent_firm_values_enabled: bool = Field(default=True, alias="MIGRATION_AGENT_FIRM_VALUES_ENABLED")
+    migration_agent_firm_value_min_support: int = Field(default=1, ge=1, le=20, alias="MIGRATION_AGENT_FIRM_VALUE_MIN_SUPPORT")
+    migration_agent_firm_value_confidence: float = Field(default=0.9, ge=0.0, le=1.0, alias="MIGRATION_AGENT_FIRM_VALUE_CONFIDENCE")
+    migration_agent_firm_value_override_source: bool = Field(default=True, alias="MIGRATION_AGENT_FIRM_VALUE_OVERRIDE_SOURCE")
+    migration_agent_firm_value_candidate_limit: int = Field(default=3, ge=1, le=10, alias="MIGRATION_AGENT_FIRM_VALUE_CANDIDATE_LIMIT")
+    # The firm-value catalogue (app/agent_tools/firm_value_catalog.json when empty).
+    migration_agent_firm_value_catalog_path: str = Field(default="", alias="MIGRATION_AGENT_FIRM_VALUE_CATALOG_PATH")
+    # Filter a driving table's soft-deleted rows (DELETED, IS_DELETED, ...) unless the plan already does.
+    migration_agent_soft_delete_filter_enabled: bool = Field(
+        default=True, alias="MIGRATION_AGENT_SOFT_DELETE_FILTER_ENABLED")
+    # Send the mapping specialists FIR's target-column recipes and stored recommendations (reads only).
+    migration_agent_specialist_fir_context_enabled: bool = Field(
+        default=True, alias="MIGRATION_AGENT_SPECIALIST_FIR_CONTEXT_ENABLED")
+    # While the migration executor runs, the supervisor narrates its progress: at most one update per
+    # min-gap, a heartbeat after the quiet interval, and no more than the narration limit per run.
+    migration_agent_progress_updates_enabled: bool = Field(
+        default=True, alias="MIGRATION_AGENT_PROGRESS_UPDATES_ENABLED")
+    migration_agent_progress_heartbeat_seconds: int = Field(
+        default=120, ge=15, le=1800, alias="MIGRATION_AGENT_PROGRESS_HEARTBEAT_SECONDS")
+    migration_agent_progress_min_gap_seconds: int = Field(
+        default=45, ge=5, le=900, alias="MIGRATION_AGENT_PROGRESS_MIN_GAP_SECONDS")
+    migration_agent_progress_narration_limit: int = Field(
+        default=40, ge=0, le=200, alias="MIGRATION_AGENT_PROGRESS_NARRATION_LIMIT")
+    # Supervisor context window in tokens; 0 uses the model's Cortex window (200K for claude-sonnet-4-5,
+    # 1M for claude-sonnet-4-6). Deep Agents summarizes older turns at 85% of it.
+    migration_agent_max_completion_tokens: int = Field(
+        default=16_384, ge=1024, le=65_536, alias="MIGRATION_AGENT_MAX_COMPLETION_TOKENS")
+    migration_agent_context_window_tokens: int = Field(
+        default=0, ge=0, le=1_000_000, alias="MIGRATION_AGENT_CONTEXT_WINDOW_TOKENS")
+    # Cap on supervisor input+output tokens per run; 0 means no token cap.
+    migration_agent_token_budget: int = Field(default=0, ge=0, alias="MIGRATION_AGENT_TOKEN_BUDGET")
+    # Learning scope (app/core/learning_scope.py): the fixed target schema
+    # learnings key on, older target names that are the same table, and the
+    # table fingerprints that identify a source system when schema names don't.
+    migration_canonical_target_schema: str = Field(
+        default="", alias="MIGRATION_CANONICAL_TARGET_SCHEMA")
+    migration_canonical_target_tables: str = Field(default="", alias="MIGRATION_CANONICAL_TARGET_TABLES")
+    migration_target_aliases_json: str = Field(default="", alias="MIGRATION_TARGET_ALIASES_JSON")
+    migration_source_system_fingerprints_json: str = Field(
+        default="", alias="MIGRATION_SOURCE_SYSTEM_FINGERPRINTS_JSON")
+    # Attachments are read once per run: role, the user's intended use, and
+    # cited facts (each quote is checked against the file). SQL is read by the
+    # parser; notes, transcripts, documents and spreadsheets by this model
+    # (empty uses MIGRATION_AGENT_MODEL_MEDIUM).
+    migration_agent_attachment_reading_enabled: bool = Field(default=True, alias="MIGRATION_AGENT_ATTACHMENT_READING_ENABLED")
+    migration_agent_attachment_model: str = Field(default="", alias="MIGRATION_AGENT_ATTACHMENT_MODEL")
+    migration_agent_attachment_max_chars: int = Field(
+        default=60_000, ge=2_000, le=400_000, alias="MIGRATION_AGENT_ATTACHMENT_MAX_CHARS")
+    migration_agent_attachment_timeout_seconds: int = Field(
+        default=120, ge=10, le=600, alias="MIGRATION_AGENT_ATTACHMENT_TIMEOUT_SECONDS")
+    # The SQL debugger diagnoses a failing compile or preview, applies the
+    # standard fix for the cause (or one model-proposed expression) and verifies
+    # it before the column-isolation fallback holds anything back.
+    migration_agent_sql_debug_enabled: bool = Field(default=True, alias="MIGRATION_AGENT_SQL_DEBUG_ENABLED")
+    # Snowflake compiles/probes the debugger may spend per mapping.
+    migration_agent_sql_debug_max_attempts: int = Field(
+        default=12, ge=0, le=64, alias="MIGRATION_AGENT_SQL_DEBUG_MAX_ATTEMPTS")
+    migration_agent_sql_debug_max_model_repairs_per_column: int = Field(
+        default=1, ge=0, le=3, alias="MIGRATION_AGENT_SQL_DEBUG_MAX_MODEL_REPAIRS_PER_COLUMN")
+    # Model for the one corrected expression when no standard fix applies;
+    # empty uses MIGRATION_AGENT_MODEL_MEDIUM.
+    migration_agent_sql_debug_model: str = Field(default="", alias="MIGRATION_AGENT_SQL_DEBUG_MODEL")
+    migration_agent_sql_debug_timeout_seconds: int = Field(
+        default=60, ge=5, le=300, alias="MIGRATION_AGENT_SQL_DEBUG_TIMEOUT_SECONDS")
+    # Distinct source values shown to the repair model for a data error; 0 sends none.
+    migration_agent_sql_debug_sample_values: int = Field(
+        default=5, ge=0, le=20, alias="MIGRATION_AGENT_SQL_DEBUG_SAMPLE_VALUES")
+    # Column mappings scored below this confidence get a (non-blocking) review item.
+    migration_agent_column_review_confidence: float = Field(
+        default=0.75, ge=0.0, le=1.0, alias="MIGRATION_AGENT_COLUMN_REVIEW_CONFIDENCE"
+    )
+    # Per-kind evidence weights for column confidence (see agent_tools/column_confidence.py).
+    migration_agent_column_evidence_weights_json: str = Field(
+        default="", alias="MIGRATION_AGENT_COLUMN_EVIDENCE_WEIGHTS_JSON"
+    )
+    # Distinct child key values sampled (ORDER BY HASH) per candidate.
+    migration_agent_relationship_sample_values: int = Field(default=5000, ge=10, le=1_000_000, alias="MIGRATION_AGENT_RELATIONSHIP_SAMPLE_VALUES")
+    migration_agent_relationship_min_child_values: int = Field(default=1, ge=1, le=10_000, alias="MIGRATION_AGENT_RELATIONSHIP_MIN_CHILD_VALUES")
+    migration_agent_relationship_verify_batch: int = Field(default=25, ge=1, le=200, alias="MIGRATION_AGENT_RELATIONSHIP_VERIFY_BATCH")
+    migration_agent_relationship_type_value_limit: int = Field(default=20, ge=1, le=500, alias="MIGRATION_AGENT_RELATIONSHIP_TYPE_VALUE_LIMIT")
+    # How strongly missing parent keys count against a candidate (coverage ** n).
+    migration_agent_relationship_orphan_sensitivity: float = Field(default=20.0, ge=1.0, le=200.0, alias="MIGRATION_AGENT_RELATIONSHIP_ORPHAN_SENSITIVITY")
+    migration_agent_relationship_chance_floor: float = Field(default=0.05, ge=0.0001, le=1.0, alias="MIGRATION_AGENT_RELATIONSHIP_CHANCE_FLOOR")
+    migration_agent_relationship_duplicate_parent_penalty: float = Field(default=0.5, ge=0.0, le=1.0, alias="MIGRATION_AGENT_RELATIONSHIP_DUPLICATE_PARENT_PENALTY")
+    # A verified join is applied without a question only above this coverage.
+    migration_agent_relationship_min_auto_coverage: float = Field(default=0.9, ge=0.0, le=1.0, alias="MIGRATION_AGENT_RELATIONSHIP_MIN_AUTO_COVERAGE")
+    # JSON overrides of relationship_graph.DEFAULT_NAME_PRIORS / DEFAULT_EVIDENCE_WEIGHTS.
+    migration_agent_relationship_name_priors_json: str = Field(default="", alias="MIGRATION_AGENT_RELATIONSHIP_NAME_PRIORS_JSON")
+    migration_agent_relationship_evidence_weights_json: str = Field(default="", alias="MIGRATION_AGENT_RELATIONSHIP_EVIDENCE_WEIGHTS_JSON")
+    # A plan decision at or above both values is applied without a question.
+    migration_agent_auto_resolve_confidence: float = Field(default=0.75, ge=0.5, le=1.0, alias="MIGRATION_AGENT_AUTO_RESOLVE_CONFIDENCE")
+    migration_agent_auto_resolve_margin: float = Field(default=0.15, ge=0.0, le=1.0, alias="MIGRATION_AGENT_AUTO_RESOLVE_MARGIN")
+    migration_agent_model_medium: str = Field(default="", alias="MIGRATION_AGENT_MODEL_MEDIUM")
+    migration_agent_model_high: str = Field(default="", alias="MIGRATION_AGENT_MODEL_HIGH")
+    migration_agent_model_timeout_seconds: float = Field(
+        default=180.0,
+        gt=0,
+        alias="MIGRATION_AGENT_MODEL_TIMEOUT_SECONDS",
+    )
+    migration_agent_extraction_chunk_chars: int = Field(default=24000, ge=1000, le=100000)
+    migration_agent_extraction_note_limit: int = Field(default=20, ge=1, le=100)
+    migration_agent_test_case_limit: int = Field(default=100, ge=1, le=1000, alias="MIGRATION_AGENT_TEST_CASE_LIMIT")
+    migration_agent_learning_search_service: str = Field(default="", alias="MIGRATION_AGENT_LEARNING_SEARCH_SERVICE")
+    migration_agent_sql_allowed_functions: list[str] = Field(default_factory=list)
+    migration_agent_sql_preview_max_rows: int = Field(
+        default=20, ge=1, le=1000, alias="MIGRATION_AGENT_SQL_PREVIEW_MAX_ROWS"
+    )
+    migration_agent_sql_timeout_seconds: int = Field(
+        default=120, ge=5, le=1800, alias="MIGRATION_AGENT_SQL_TIMEOUT_SECONDS"
+    )
+    migration_agent_sql_result_max_bytes: int = Field(
+        default=1_000_000, ge=10_000, le=10_000_000, alias="MIGRATION_AGENT_SQL_RESULT_MAX_BYTES"
+    )
     cors_allowed_origins: str = Field(default="", alias="CORS_ALLOWED_ORIGINS")
     guardrails_enabled: bool = Field(default=True, alias="GUARDRAILS_ENABLED")
     guardrails_debug_routes_enabled: bool = Field(
@@ -1274,7 +1545,7 @@ class Settings(BaseSettings):
     @property
     def resolved_transformation_rule_agent(self) -> str:
         return self._resolve_agent_name(
-            "",
+            self.snowflake_transformation_rule_agent,
             legacy_object_name="TRANSFORMATION_RULE_AGENT",
             default_object_name="AGT_TRANSFORMATION_RULE",
         )

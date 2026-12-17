@@ -57,10 +57,12 @@ class SnowflakeAnalystClient:
         auth_mode: str = "oauth_bearer",
         role: str | None = None,
         warehouse: str | None = None,
+        before_request=None,
     ) -> None:
         resolved_host = (host or "").strip()
         if not resolved_host:
             raise SnowflakeAgentError("SNOWFLAKE_HOST is not set for Cortex Analyst requests.")
+        self._before_request = before_request or (lambda operation, retry: None)
         self._token = token
         self._host = resolved_host
         self._base_url = f"https://{resolved_host}"
@@ -167,6 +169,7 @@ class SnowflakeAnalystClient:
         try:
             response = None
             for attempt in range(2):
+                self._before_request("cortex_analyst", attempt > 0)
                 try:
                     response = _shared_http_client(self._base_url).post(
                         f"{self._base_url}{self._ENDPOINT}",
@@ -247,6 +250,7 @@ class SnowflakeAnalystClient:
             stream=True,
         )
         headers = {**self._build_headers(), "Accept": "text/event-stream"}
+        self._before_request("cortex_analyst", False)
         try:
             with _shared_http_client(self._base_url).stream(
                 "POST",

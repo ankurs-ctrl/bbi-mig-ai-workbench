@@ -277,15 +277,15 @@ def test_legacy_validated_learning_remains_guidance_even_for_same_project():
     assert pack[0]['guidance_only'] and not pack[0]['applicable']
 
 
-def test_fast_job_has_ten_batches_for_37_targets_and_no_batch_over_four():
+def test_fast_job_has_five_batches_for_37_targets_and_no_batch_over_eight():
     from tests.test_automap_fast_job import authored, proxy
     client = proxy()
     req = authored(pending=37)
     req.meta['auto_map_fast_path'] = 'v1'
     pending = req.model_copy(update={'data': req.data.model_copy(update={'attributes': req.data.attributes[-37:]})})
     batches = client._balanced_retrieval_batches(pending)
-    assert len(batches) == 10
-    assert sum(map(len, batches)) == 37 and max(map(len, batches)) == 4
+    assert len(batches) == 5
+    assert sum(map(len, batches)) == 37 and max(map(len, batches)) == 8
 
 
 def test_local_request_spec_uses_manifest_and_does_not_load_tools():
@@ -354,7 +354,7 @@ def test_spcs_fallback_pool_matches_fan_out_and_never_exhausts(monkeypatch):
     # Make any wait on the pool fail immediately, as an exhausted pool would.
     original = snowflake.SnowflakeSessionLeasePool.lease
     def strict_lease(self, **kwargs):
-        assert self._limit._value > 0, 'fallback workers exceeded the caller lease pool'
+        assert self._limit._available > 0, 'fallback workers exceeded the caller lease pool'
         return original(self, **kwargs)
     monkeypatch.setattr(snowflake.SnowflakeSessionLeasePool, 'lease', strict_lease)
     try:

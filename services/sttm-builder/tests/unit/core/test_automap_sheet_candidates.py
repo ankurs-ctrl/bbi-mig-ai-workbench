@@ -569,9 +569,9 @@ def test_empty_and_prose_only_results_become_suggestions_without_fake_zero_perce
         candidate_source_attributes=['src.OTHER']))
     assert mapping.candidates == []
     assert mapping.selected_candidate_id is None
-    assert mapping.suggestions
-    assert mapping.suggestions[0].kind == 'relationship'
-    assert mapping.suggestions[0].source_references == ['src.OTHER']
+    assert not mapping.suggestions
+    assert mapping.unmatched_reason
+    assert mapping.candidate_source_attributes == ['src.OTHER']
 
 
 def test_unscoped_and_other_row_warnings_do_not_get_copied_to_a_mapping():
@@ -647,3 +647,67 @@ def test_source_and_transformation_packets_separate_display_names_from_execution
     packet=transformation_packet(raw,factor=False)
     assert packet['context']['execution_display_names']==names
     assert packet['context']['relation_graph']['nodes'][0]['alias']=='src'
+
+
+def test_model_proposed_join_is_prefilled_only_after_current_output_binding_checks():
+    req=join_request()
+    mapping,_=validate(option(suggestions=[{'kind':'relationship','message':'Use this model-proposed lookup.',
+        'join_recommendation':{'left_relation_id':'D.S.T','right_relation_id':'D.S.LOOKUP','join_type':'LEFT',
+        'conditions':[{'left_column':'src.NAME','right_column':'lookup.ID','operator':'=','connector':'AND'}]}}]),req=req)
+    rec=mapping.suggestions[0].join_recommendation
+    assert rec.join_type=='LEFT' and rec.conditions==[{'left_column':'NAME','right_column':'ID','operator':'=','connector':'AND'}]
+    assert mapping.suggestions[0].origin=='model' and not req.context.relation_graph.edges
+
+
+def test_completed_specialist_survives_equal_confidence_pending_source_candidate():
+    from app.core.automap_rule_handoff import definition_hash
+    req=request(); req.meta['automap_rules_policy']='rules-v2'
+    primary=AttributeMapping.model_validate(option(confidence=.8, preprocessing_rule='TRIM(src.NAME)',
+        preprocessing_rule_type='Custom', preprocessing_nl_rule='Trim whitespace',
+        transformation_classification='complex', rule_stage='rule_complete'))
+    primary.rule_definition_hash=definition_hash(primary,req.context)
+    pending=option(confidence=.8, preprocessing_rule='Direct', preprocessing_nl_rule='Trim whitespace',
+        rule_stage='rule_pending')
+    row,_=validate(primary=primary.model_dump(),alternatives=[pending],req=req)
+    assert row.rule_stage=='rule_complete'
+    assert row.preprocessing_rule=='TRIM(src.NAME)'
+    selected=next(c for c in row.candidates if c.candidate_id==row.selected_candidate_id)
+    assert selected.rule_stage=='rule_complete' and selected.validation_status=='valid'
+    assert any(c.rule_stage=='rule_pending' and c.validation_status=='unvalidated' for c in row.candidates)
+
+
+def test_checked_specialist_primary_replaces_stale_identical_source_roster_receipt():
+    from app.core.automap_rule_handoff import definition_hash
+    req = request()
+    req.meta.update(automap_generation_policy='draft-v3', automap_rules_policy='rules-v2')
+    primary = option(preprocessing_rule='TRIM(src.NAME)', preprocessing_rule_type='Custom',
+                     transformation_classification='complex', rule_stage='rule_complete',
+                     rule_candidate_id='checked-candidate', preprocessing_nl_rule='Trim spaces')
+    mapping = AttributeMapping.model_validate(primary)
+    mapping.rule_definition_hash = definition_hash(mapping, req.context)
+    stale = MappingCandidate.model_validate({**primary, 'rule_stage': None,
+        'rule_definition_hash': None, 'candidate_id': 'source-id', 'validation_status': 'unvalidated',
+        'warnings': ['Malformed proposal field transformation_classification: "derived"']})
+    mapping.candidates = [stale]
+    mapping.draft_candidate_id = 'source-id'
+    result = SourceMappingResult(mappings={'NAME':mapping})
+    response = STTMBuilderResponse.from_invocation(req, thread_id=None, parent_message_id=None,
+        agent=SubAgent.SOURCE_MAPPING_AGENT,result=result,message=None,status=STTMStatus.COMPLETED,
+        meta={'transformation_stage':{'target_outcomes':{'NAME':{'status':'rule_complete','candidate_id':'checked-candidate'}}}})
+    validated = validate_row_candidates(SimpleNamespace(_query_session=ExplainSession()),req,response).result.mappings['NAME']
+    assert validated.selected_candidate_id
+    selected = next(item for item in validated.candidates if item.candidate_id == validated.selected_candidate_id)
+    assert selected.validation_status == 'valid'
+    assert selected.rule_stage == 'rule_complete'
+    assert selected.rule_definition_hash == mapping.rule_definition_hash
+
+
+def test_duplicate_relation_explanations_use_names_without_generated_hashes():
+    from app.core.execution_display_names import execution_display_names
+    nodes = [{'relation_id':str(index),'alias':f'accounts_{index:06d}',
+        'table':{'database':'D','schema':schema,'table':'ACCOUNTS'}}
+        for index,schema in enumerate(['CRM','OTHER','CRM'])]
+    result = execution_display_names({'relation_graph':{'nodes':nodes}})['relations']
+    assert [item['display_name'] for item in result] == ['CRM.ACCOUNTS (source 1)','OTHER.ACCOUNTS','CRM.ACCOUNTS (source 2)']
+    assert all('accounts_000' not in item['display_name'] for item in result)
+    assert result[0]['execution_alias'] == 'accounts_000000'

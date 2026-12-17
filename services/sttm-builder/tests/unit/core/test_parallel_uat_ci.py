@@ -435,8 +435,8 @@ def test_actual_deploy_fast_canary_and_rollback_change_only_three_env_fields(tmp
             receipt = rendered_canary_receipt(backend['env'])
             assert (receipt['enabled'], receipt['project_ids'], receipt['revision']) == expected
             assert receipt['eligible_501'] is expected[0]
-            assert receipt['eligible_301'] is (expected[0] and expected[1] == '*')
-            assert receipt['eligible_502'] is (expected[0] and expected[1] == '*')
+            assert receipt['eligible_301'] is expected[0]
+            assert receipt['eligible_502'] is expected[0]
             config = Settings(_env_file=None, **backend['env'])
             for project in ('301', '501', '502', '1501', '5010', '0501'):
                 for opt_in in (True, False):
@@ -446,7 +446,7 @@ def test_actual_deploy_fast_canary_and_rollback_change_only_three_env_fields(tmp
                     if opt_in:
                         request.meta['auto_map_resolution_mode'] = 'preserve_and_complete'
                     accepted = AutoMappingProxyClient(config)._accept_resolution(request)
-                    eligible = expected[0] and (expected[1] == '*' and project != '0501' or project == '501')
+                    eligible = expected[0] and project != '0501'
                     assert ('auto_map_fast_path' in accepted.meta) == (eligible and opt_in)
             for container in containers[1:]:
                 assert not fast_fields & container.get('env', {}).keys()

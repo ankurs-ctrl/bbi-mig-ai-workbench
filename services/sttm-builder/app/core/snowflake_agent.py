@@ -60,7 +60,9 @@ class SnowflakeAgentClient:
         request_timeout: float | None = None,
         role: str | None = None,
         warehouse: str | None = None,
+        before_request=None,
     ) -> None:
+        self._before_request = before_request or (lambda operation, retry: None)
         self._token = token
         self.model = model or os.getenv("SNOWFLAKE_AGENT_ORCHESTRATION_MODEL", self._DEFAULT_MODEL)
         self._timeout = request_timeout or float(os.getenv("SNOWFLAKE_AGENT_TIMEOUT_SECONDS", "240"))
@@ -141,6 +143,7 @@ class SnowflakeAgentClient:
         emitted_event = False
         last_error: Exception | None = None
         for attempt in range(1, self._retry_attempts + 1):
+            self._before_request("cortex_agent", attempt > 1)
             try:
                 with client.stream(
                     "POST",
@@ -232,6 +235,7 @@ class SnowflakeAgentClient:
         client = _shared_http_client(self._base_url)
         attempts = self._retry_attempts if allow_retries else 1
         for attempt in range(1, attempts + 1):
+            self._before_request("cortex_agent", attempt > 1)
             try:
                 response = client.post(
                     f"{self._base_url}{endpoint}",
@@ -307,6 +311,26 @@ class SnowflakeAgentClient:
         if not isinstance(spec, dict):
             raise SnowflakeAgentError("Agent response did not contain an agent_spec object.")
         return deepcopy(spec)
+
+    @staticmethod
+    def without_analyst(spec: dict[str, Any]) -> dict[str, Any]:
+        """Keep caller-authorized tools, excluding Analyst for incomplete coverage."""
+        from app.core.semantic_evidence import SEMANTIC_GAP_GUIDANCE
+        config = deepcopy({key: spec[key] for key in (
+            "models", "instructions", "orchestration", "tools", "tool_resources",
+        ) if key in spec})
+        config.setdefault("tools", [])
+        config.setdefault("tool_resources", {})
+        SnowflakeAgentClient._validated_run_config(config)
+        removed = {tool["tool_spec"]["name"] for tool in config["tools"]
+                   if tool.get("tool_spec", {}).get("type") == "cortex_analyst_text_to_sql"}
+        config["tools"] = [tool for tool in config["tools"]
+                           if tool.get("tool_spec", {}).get("name") not in removed]
+        for name in removed:
+            config["tool_resources"].pop(name, None)
+        instructions = config.setdefault("instructions", {})
+        instructions["orchestration"] = str(instructions.get("orchestration") or "") + "\n" + SEMANTIC_GAP_GUIDANCE
+        return config
 
     @staticmethod
     def with_bundle_analyst(spec: dict[str, Any], *, semantic_view: str, warehouse: str) -> dict[str, Any]:

@@ -297,6 +297,8 @@ export type WorkbenchContextSnapshotV2 = {
     joins?: Array<Record<string, unknown>>;
     filters?: Array<Record<string, unknown>>;
     selected_columns_by_table?: Record<string, string[]>;
+    /** "agent" for CTEs the Deep Agent designed; absent or "user" otherwise. */
+    origin?: string | null;
     lineage?: Array<Record<string, unknown>>;
   }>;
   relation_graph?: RelationGraphContext | null;
@@ -309,10 +311,13 @@ export type WorkbenchContextSnapshotV2 = {
     order_by_sql?: string | null;
     groups?: Array<Record<string, unknown>>;
   };
+  unassigned_sql_expressions?: WorkbenchContextSnapshotV2["mapping_rows"];
   mapping_sql?: string | null;
   authored_sql_semantic_key?: string | null;
   mapping_preview_sql?: string | null;
   mapping_sql_variant?: "original" | "optimized" | null;
+  publication_sql_source?: "compiled" | "authored";
+  published_mapping_sql?: string | null;
   compiled_mapping_sql?: string | null;
   compiled_mapping_preview_sql?: string | null;
   compiled_mapping_script_sql?: string | null;
@@ -370,6 +375,13 @@ export type STTMBuilderRequestData = {
 
 export type MappingOption = {
   original_confidence_score?: number | null;
+  transformation_confidence_score?: number | null;
+  confidence_policy_version?: string | null;
+  confidence_provenance?: Record<string, unknown>;
+  rule_candidate_id?: string | null;
+  rule_stage?: string | null;
+  rule_stage_reason?: string | null;
+  rule_definition_hash?: string | null;
   source_attributes: string[];
   confidence_score: number;
   confidence_reason?: string | null;
@@ -417,6 +429,7 @@ export type AutoMapCandidate = Omit<MappingOption, "confidence_score"> & {
 };
 
 export type AutoMapSuggestion = {
+  origin?: "model" | "validation" | "history" | null;
   recommendation_status?: "pending" | "saved";
   suggestion_id: string;
   kind: "relationship" | "value" | "business_rule" | "source_data" | "outside_selection" | "evidence" | "cte" | "transformation";
@@ -504,6 +517,21 @@ export type STTMBuilderEnvelopeRequest = ApiEnvelope<
   operation: STTMOperation;
 };
 
+export type AutoMapContextBudget = {
+  policy_version: string;
+  packet_version?: string | null;
+  packet_digest?: string | null;
+  message_digest?: string | null;
+  exhaustive: boolean;
+  final_chars: number;
+  final_bytes: number;
+  max_chars: number;
+  max_bytes: number;
+  included_evidence_ids?: string[];
+  deferred_group_ids?: string[];
+  budget_deferred_targets?: string[];
+};
+
 export type STTMBuilderEnvelopeResponse = ApiEnvelope<
   STTMBuilderContext,
   STTMBuilderResponseData
@@ -511,6 +539,12 @@ export type STTMBuilderEnvelopeResponse = ApiEnvelope<
   operation: STTMOperation;
   thread_id: string | null;
   parent_message_id?: number | null;
+  meta: Record<string, unknown> & {
+    auto_map_retrieval?: Record<string, unknown> & {
+      auto_map_fast_path?: Record<string, unknown> & {context_budget?: AutoMapContextBudget};
+    };
+    transformation_preparation_failures?: Array<{code: string; error_type: string; message?: string; targets: string[]}>;
+  };
   agent: STTMAgent | null;
   result: SourceMappingResult | TransformationResult | null;
   message?: string | null;
@@ -736,6 +770,25 @@ export type MappingSqlCompileResponse = {
   input_hash?: string | null;
 };
 
+export type MappingSqlGraphRepairResponse = {
+  repaired: boolean;
+  summary: string;
+  changes: Array<{
+    target_column: string;
+    previous_expression?: string | null;
+    proposed_expression: string;
+    source_dependencies: string[];
+    reason: string;
+  }>;
+  cte_changes: Array<{
+    relation_id: string;
+    previous_sql: string;
+    proposed_sql: string;
+    reason: string;
+  }>;
+  compiled?: MappingSqlCompileResponse | null;
+};
+
 export type MappingSqlReviewRequest = {
   canonical_preview_sql?: string | null;
   source_tables: TableRef[];
@@ -798,6 +851,10 @@ export type MappingSqlPreviewRow = {
 };
 
 export type MappingSqlPreviewRequest = MappingSqlReviewRequest & {
+  driving_relation_id?: string | null;
+  where_predicates?: string[];
+  group_by_expressions?: string[];
+  order_by_expressions?: string[];
   chosen_variant: "original" | "optimized";
   approved_preview_sql?: string | null;
   approved_generated_sql?: string | null;

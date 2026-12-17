@@ -1,0 +1,1 @@
+Apply files/ to your repository root, preserving paths. Read files/docs/automap-remediation-20261111/INSTALL.md and VALIDATION.md first. No environment files are included.

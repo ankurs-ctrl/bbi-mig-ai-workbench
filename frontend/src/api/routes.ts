@@ -48,16 +48,23 @@ export const API_ROUTES = {
     sttms: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/sttms`,
     attributes: (projectId: string) =>
       `/v1/projects/${encodeURIComponent(projectId)}/attributes`,
+    customRules: (projectId: string) =>
+      `/v1/projects/${encodeURIComponent(projectId)}/custom-rules`,
+    customRule: (projectId: string, ruleId: string) =>
+      `/v1/projects/${encodeURIComponent(projectId)}/custom-rules/${encodeURIComponent(ruleId)}`,
     batchUpsertAttributes: (projectId: string) =>
       `/v1/projects/${encodeURIComponent(projectId)}/attributes/batch-upsert`,
     attribute: (projectId: string, attributeId: string) =>
       `/v1/projects/${encodeURIComponent(projectId)}/attributes/${encodeURIComponent(attributeId)}`,
+    attributeUsages: (projectId: string, attributeId: string) =>
+      `/v1/projects/${encodeURIComponent(projectId)}/attributes/${encodeURIComponent(attributeId)}/usages`,
     importAttributes: (projectId: string) =>
       `/v1/projects/${encodeURIComponent(projectId)}/attributes/import`,
     precedentLinks: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/precedent-links`,
   },
   sttms: {
     get: (sttmId: string) => `/v1/sttms/${encodeURIComponent(sttmId)}`,
+    sqlImportRecovery: (sttmId: string) => `/v1/sttms/${encodeURIComponent(sttmId)}/sql-import-recovery`,
     autosave: (sttmId: string) => `/v1/sttms/${encodeURIComponent(sttmId)}/autosave`,
     postSaveJob: (sttmId: string, jobId: string) =>
       `/v1/sttms/${encodeURIComponent(sttmId)}/post-save-jobs/${encodeURIComponent(jobId)}`,
@@ -99,6 +106,12 @@ export const API_ROUTES = {
     firJobResume: (jobId: string) =>
       `/v1/workbench/fir/jobs/${encodeURIComponent(jobId)}/resume`,
     firPatterns: '/v1/workbench/fir/patterns',
+    firPatternsBrowse: '/v1/workbench/fir/patterns/browse',
+    firPatternsPromotionCandidates: '/v1/workbench/fir/patterns/promotion-candidates',
+    firPatternScope: (patternId: string) =>
+      `/v1/workbench/fir/patterns/${encodeURIComponent(patternId)}/scope`,
+    firPatternRetire: (patternId: string) =>
+      `/v1/workbench/fir/patterns/${encodeURIComponent(patternId)}/retire`,
     recommendations: '/v1/workbench/recommendations',
     recommendationPreview: (recommendationId: string) =>
       `/v1/workbench/recommendations/${encodeURIComponent(recommendationId)}/preview`,

@@ -666,7 +666,11 @@ def test_coordinator_timeout_does_not_release_running_backend():
             total_seconds=0.15, output_budget=MessageBudget(2000, 2000))
         assert entered.is_set() and not finished.is_set()
         assert result.shards[0].status == ScanStatus.TIMED_OUT
-        assert database.rows[0]["STATE"] == "HELD"
+        # At the deadline, renewal may conservatively quarantine an active
+        # call. Both states protect it from reuse; neither may become FREE.
+        assert database.rows[0]["STATE"] in {"HELD", "QUARANTINED"}
+        assert database.rows[0]["OWNER_TOKEN"]
+        assert database.rows[0]["JOB_ID"] == "job"
     finally:
         unblock.set()
     assert finished.wait(3)

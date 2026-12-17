@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, type ReactNode } from 'react';
-import { AiaBox, AiaButton, AiaIconButton } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, useAiaAssistantDock } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 import { CloseOutlinedIcon } from '@/utils/icons';
 import { textStyleCssVars } from '@/config/typography-tokens';
@@ -39,6 +39,7 @@ export function SttmNoticeDialog({
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = previous; };
   }, [open]);
+  const { dockWidth: assistantDockWidth } = useAiaAssistantDock();
   if (!open) {
     return null;
   }
@@ -53,6 +54,7 @@ export function SttmNoticeDialog({
       sx={{
         position: 'fixed',
         inset: 0,
+        right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
         zIndex: 1400,
         px: 2,
         py: 4,

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { AiaBox } from "@/components/ui";
+import { AiaBox, AiaLoadingOverlay } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { textStyleCssVars } from "@/config/typography-tokens";
 import { AppError } from "@/api/errors/app-error";
 import { authService, clearBrowserWorkbenchSession } from "@/services/authService";
 import { onSessionFailure } from "@/services/session-cache-scope";
+import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
 
 type SessionStatus = "checking" | "ready" | "signed-out" | "denied" | "unavailable";
 
@@ -18,8 +19,9 @@ function isNotSignedIn(error: unknown) {
 }
 
 /**
- * Coordinates identity-scoped page reads without blocking the app shell.
- * - Bootstrap has no separate loading screen; header/navigation render immediately.
+ * Coordinates identity-scoped page reads.
+ * - Header/navigation render immediately, but a blocking loader covers them (and the
+ *   AI Assistant) until the session call settles, so nothing can be clicked before then.
  * - 401 clears the rejected cookie before returning to the public sign-in page.
  * - Permission denial and temporary failures remain distinct, without redirecting.
  */
@@ -61,7 +63,22 @@ export default function SessionGate({ children }: { children: ReactNode }) {
   if (status === "ready") {
     return <>{children}</>;
   }
-  if (status === "checking" || status === "signed-out") return null;
+  if (status === "checking" || status === "signed-out") {
+    // Keep a spinner up until the session call settles, so the page is never blank.
+    return (
+      <AiaBox
+        data-testid="session-loading"
+        sx={{ position: "relative", flex: 1, minHeight: "100%", backgroundColor: "var(--color-app-bg)" }}
+      >
+        <AiaLoadingOverlay
+          blocking
+          zIndex={MODAL_ABOVE_AI_CHAT_Z_INDEX}
+          open
+          label={status === "signed-out" ? "Returning to sign in…" : "Loading your session…"}
+        />
+      </AiaBox>
+    );
+  }
 
   // Only genuine permission/service failures need a page-level explanation.
   return (

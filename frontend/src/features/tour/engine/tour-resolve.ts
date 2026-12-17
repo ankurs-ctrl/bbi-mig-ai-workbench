@@ -16,6 +16,14 @@ export function resolveActiveTabTourId(): TourId | null {
   return null;
 }
 
+/** Select Tables screen: SQL, Data Preview and Table Relationships tabs each have their own tour. */
+export function resolveSelectTablesTabTourId(): TourId | null {
+  if (hasVisibleTourAnchor("sttm-query-preview")) return "sttm-select-tables-sql";
+  if (hasVisibleTourAnchor("sttm-select-tables-data-preview-panel")) return "sttm-select-tables-data-preview";
+  if (hasVisibleTourAnchor("sttm-table-relationships-panel")) return "sttm-table-relationships";
+  return null;
+}
+
 /**
  * Primary page tour for auto-launch — one per route, ignoring tabs/modals/contextual UI.
  * Ensures revisiting a page does not pick a different unseen contextual tour id.
@@ -57,6 +65,10 @@ export function resolveTourIdForContext(
     if (hasVisibleTourAnchor("sttm-dbt-conversion-panel")) return "sttm-dbt-conversion";
     if (hasVisibleTourAnchor("sttm-test-cases-panel")) return "sttm-test-cases";
     return "sttm-summary";
+  }
+
+  if (normalized.startsWith("/sttm/builder/new")) {
+    return resolveSelectTablesTabTourId() ?? "sttm-table-selection";
   }
 
   return resolved.id;

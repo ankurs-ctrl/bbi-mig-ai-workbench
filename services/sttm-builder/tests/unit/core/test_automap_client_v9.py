@@ -212,6 +212,9 @@ def test_full_37_target_parent_and_four_workers_reach_decisions_with_normal_revi
         return original_run(messages,**kwargs)
     monkeypatch.setattr(worker._agent,'run_detailed',model)
     headers={'X-Workbench-OAuth-Role':'SAME_CALLER_ROLE','X-Workbench-OAuth-User':'OFFLINE_CALLER'}
+    from app.core.conversation_memory import ConversationMemoryService
+    monkeypatch.setattr(ConversationMemoryService,'save_workspace_snapshot',lambda *a,**k:'offline-snapshot')
+    monkeypatch.setattr(ConversationMemoryService,'record_fir_event',lambda *a,**k:None)
     root=client._prepare_job_request(req,session=SimpleNamespace(sql=deny),owner='OFFLINE_CALLER',headers=headers)
     frozen=root.model_dump(mode='json')
     restored=client._restore_resolution(STTMBuilderEnvelopeRequest.model_validate(json.loads(json.dumps(frozen))))
@@ -224,12 +227,12 @@ def test_full_37_target_parent_and_four_workers_reach_decisions_with_normal_revi
         return httpx.Response(200,json=response.model_dump(mode='json'),request=outgoing)
     monkeypatch.setattr(httpx.Client,'send',send)
     final=client._invoke_with_headers(restored,headers=headers)
-    assert len(responses)==10
-    assert sorted(len(response.result.mappings) for response in responses)==[3]*3+[4]*7
+    assert len(responses)==5
+    assert sorted(len(response.result.mappings) for response in responses)==[7]*3+[8]*2
     assert len(final.result.mappings)==37
     assert all(row.source_attributes==['a.X47'] for row in final.result.mappings.values())
     packets=[unpack(messages) for messages,_ in worker._agent.calls]
-    assert sum(packet.get('protocol')=='auto_map_fast_path_v1' for packet in packets)==10
+    assert sum(packet.get('protocol')=='auto_map_fast_path_v1' for packet in packets)==5
     assert len(packets) <= 3 * len(responses)
     assert final.meta['auto_mapping_dispatch']['failed_batches']==[]
     assert root.model_dump(mode='json')==frozen

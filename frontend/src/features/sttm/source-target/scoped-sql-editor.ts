@@ -54,11 +54,17 @@ export function localScopeSourceTables(scope: QueryScope, scopes: QueryScope[], 
   return [...tableIds];
 }
 
+const SCOPED_INSTANCE_PREFIX = "cte-relation:";
+
+export function scopedPhysicalTableId(id: string) {
+  return id.startsWith(SCOPED_INSTANCE_PREFIX) ? id.slice(id.indexOf("|") + 1) : id;
+}
+
 export function bindScopeRelations(scope: QueryScope, tables: TableMeta[]) {
   const relationIds = new Map<string, string>();
   const aliases: Record<string, string> = {};
   const references: Record<string, string> = {};
-  for (const relation of scope.relations) {
+  const bound = scope.relations.map((relation) => {
     const parts = relation.identifier_parts;
     const exact = tables.filter((table) => String(table.id) === relation.relation_name);
     const matches = exact.length ? exact : tables.filter((table) => {
@@ -69,9 +75,25 @@ export function bindScopeRelations(scope: QueryScope, tables: TableMeta[]) {
     if (matches.length !== 1) {
       throw new Error(`${matches.length ? "Ambiguous" : "Unavailable"} source identity: ${relation.relation_name}`);
     }
-    const tableId = String(matches[0].id);
-    if ([...relationIds.values()].includes(tableId)) {
-      throw new Error("This scope uses the same table more than once. Its SQL is preserved; separate relation-instance controls are required before visual editing.");
+    return { relation, table: matches[0] };
+  });
+  const counts = new Map<string, number>();
+  for (const { table } of bound) {
+    const id = String(table.id);
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const instanceTables: TableMeta[] = [];
+  for (const { relation, table } of bound) {
+    const physicalId = String(table.id);
+    const repeated = (counts.get(physicalId) ?? 0) > 1;
+    const tableId = repeated
+      ? `${SCOPED_INSTANCE_PREFIX}${encodeURIComponent(relation.alias_sql)}|${physicalId}`
+      : physicalId;
+    if (repeated) {
+      instanceTables.push({
+        ...table, id: tableId, schema: "SQL_ALIAS", name: relation.alias,
+        columns: table.columns?.map(column => ({ ...column, tableId, tableName: relation.alias })),
+      });
     }
     relationIds.set(relation.relation_instance_id, tableId);
     aliases[tableId] = relation.alias_sql;
@@ -94,7 +116,11 @@ export function bindScopeRelations(scope: QueryScope, tables: TableMeta[]) {
       source: "USER_DEFINED", locked: false,
     };
   });
-  return { relationIds, aliases, references, joins };
+  const editorTables = [
+    ...tables.filter(table => (counts.get(String(table.id)) ?? 0) < 2),
+    ...instanceTables,
+  ];
+  return { relationIds, aliases, references, joins, instanceTables, editorTables };
 }
 
 function resolveColumn(scope: QueryScope, binding: ReturnType<typeof bindScopeRelations>, column: ScopedColumn, tables: TableMeta[]) {
@@ -103,7 +129,8 @@ function resolveColumn(scope: QueryScope, binding: ReturnType<typeof bindScopeRe
   ));
   const matches = candidates.flatMap((relation) => {
     const tableId = binding.relationIds.get(relation.relation_instance_id)!;
-    const table = tables.find((item) => String(item.id) === tableId)!;
+    const table = binding.instanceTables.find(item => item.id === tableId)
+      ?? tables.find(item => String(item.id) === tableId)!;
     return (table.columns ?? []).filter((item) => item.name && matchesIdentifier(item.name, column))
       .map((item) => ({ tableId, name: item.name as string }));
   });
@@ -120,7 +147,8 @@ export function scopeSelectedColumns(scope: QueryScope, binding: ReturnType<type
     if (output.star) {
       for (const relation of scope.relations.filter((item) => !output.star_qualifier || item.alias === output.star_qualifier)) {
         const tableId = binding.relationIds.get(relation.relation_instance_id)!;
-        selected[tableId] = tables.find((table) => String(table.id) === tableId)?.columns
+        selected[tableId] = (binding.instanceTables.find(table => table.id === tableId)
+          ?? tables.find(table => String(table.id) === tableId))?.columns
           ?.map((column) => column.name).filter((name): name is string => Boolean(name)) ?? [];
       }
     }
@@ -140,7 +168,7 @@ export function scopeHasIncompleteColumnCatalog(scope: QueryScope, selectedTable
 /** Column toggles change direct outputs only, not computed expressions or aliases. */
 export function scopeProjection(scope: QueryScope, binding: ReturnType<typeof bindScopeRelations>, tables: TableMeta[], selected: Record<string, string[]>, baseline: Record<string, string[]>, aliases = binding.aliases) {
   if (JSON.stringify(selected) === JSON.stringify(baseline)) return scope.projection_sql;
-  if (scopeHasIncompleteColumnCatalog(scope, [...binding.relationIds.values()], tables)) {
+  if (scopeHasIncompleteColumnCatalog(scope, [...binding.relationIds.values()], [...tables, ...binding.instanceTables])) {
     throw new Error("The complete source-column catalog is required before changing output selections. SQL has not been simplified.");
   }
   const outputs: string[] = [];

@@ -1,5 +1,5 @@
 "use client";
-import { AiaBox, AiaButton, AiaIconButton, AiaStack } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaStack, useAiaAssistantDock } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
 import { useState } from "react";
@@ -181,6 +181,7 @@ export default function PublishMappingModal({
     });
   };
 
+  const { dockWidth: assistantDockWidth } = useAiaAssistantDock();
   if (!open) {
     return null;
   }
@@ -194,6 +195,7 @@ export default function PublishMappingModal({
       sx={{
         position: "fixed",
         inset: 0,
+        right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
         zIndex: 1400,
         px: 2,
         py: 4,

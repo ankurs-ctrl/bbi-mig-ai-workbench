@@ -342,6 +342,10 @@ def _session_select_row(session_id: str, settings: Settings, *, touch: bool = Fa
             cursor.close()
     if not row:
         return None
+    return _session_record(row)
+
+
+def _session_record(row) -> OAuthSessionRecord:
     return OAuthSessionRecord(
         session_id=str(row["SESSION_ID"]),
         snowflake_user=str(row["SNOWFLAKE_USER"]),
@@ -508,6 +512,8 @@ def decrypt_refresh_token(record: OAuthSessionRecord, settings: Settings) -> str
 
 
 def _refresh_session_if_needed(record: OAuthSessionRecord, settings: Settings, *, touch: bool = True) -> OAuthSessionRecord:
+    if not record.is_active:
+        raise HTTPException(status_code=401, detail="OAuth session requires authentication")
     now = _utcnow()
     if record.access_token_expires_at > now + timedelta(
         seconds=max(30, settings.auth_access_token_refresh_skew_seconds)
@@ -516,32 +522,90 @@ def _refresh_session_if_needed(record: OAuthSessionRecord, settings: Settings, *
             _touch_session(record.session_id, settings)
         return record
 
-    refresh_token = decrypt_refresh_token(record, settings)
-    if not refresh_token:
-        invalidate_session(record.session_id, settings)
-        raise HTTPException(status_code=401, detail="OAuth session has expired")
+    return _refresh_expired_session(record, settings)
 
-    refreshed = _refresh_tokens(refresh_token, settings)
-    principal_context = {
-        "snowflake_user": record.snowflake_user,
-        "email": record.email,
-        "display_name": record.display_name,
-        "snowflake_user_token": refreshed.access_token,
-        "snowflake_role": record.snowflake_role,
-        "oauth_session_id": record.session_id,
-    }
-    principal = resolve_and_upsert(principal_context, settings)
-    _upsert_session_record(
-        session_id=record.session_id,
-        principal=principal,
-        tokens=refreshed,
-        settings=settings,
-        created_at=record.created_at,
-    )
-    updated = _session_select_row(record.session_id, settings)
-    if not updated:
-        raise HTTPException(status_code=401, detail="OAuth session disappeared during refresh")
-    return updated
+
+def _refresh_expired_session(record: OAuthSessionRecord, settings: Settings) -> OAuthSessionRecord:
+    """Serialize rotation across API/worker processes using the existing row.
+
+    The lock covers only refresh, not ordinary valid-token reads. Re-read after
+    acquiring it: another replica may already have rotated the token. No new
+    table, process-local proof or retry of an uncertain refresh is used.
+    """
+    from dataclasses import replace
+    with get_service_connection(settings) as connection:
+        cursor = connection.cursor(DictCursor)
+        active = False
+        try:
+            cursor.execute("ALTER SESSION SET LOCK_TIMEOUT = 35, STATEMENT_TIMEOUT_IN_SECONDS = 45")
+            cursor.execute("BEGIN TRANSACTION")
+            active = True
+            cursor.execute(f"UPDATE {settings.qualified_oauth_sessions_table} "
+                "SET LAST_ACCESSED_AT = CONVERT_TIMEZONE('UTC', CURRENT_TIMESTAMP())::TIMESTAMP_NTZ "
+                "WHERE SESSION_ID = %s AND IS_ACTIVE = TRUE",
+                (record.session_id,))
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=401, detail="OAuth session requires authentication")
+            cursor.execute(f"SELECT * FROM {settings.qualified_oauth_sessions_table} "
+                "WHERE SESSION_ID = %s AND IS_ACTIVE = TRUE", (record.session_id,))
+            row = cursor.fetchone()
+            if not row:
+                raise HTTPException(status_code=401, detail="OAuth session requires authentication")
+            current = _session_record(row)
+            if (current.snowflake_user.casefold(), current.snowflake_role) != (record.snowflake_user.casefold(), record.snowflake_role):
+                raise HTTPException(status_code=401, detail="OAuth session identity changed")
+            now = _utcnow()
+            if current.access_token_expires_at > now + timedelta(seconds=max(30, settings.auth_access_token_refresh_skew_seconds)):
+                connection.commit();active = False
+                return current
+            refresh_token = decrypt_refresh_token(current, settings)
+            if not refresh_token or (current.refresh_token_expires_at and current.refresh_token_expires_at <= now):
+                cursor.execute(f"UPDATE {settings.qualified_oauth_sessions_table} SET IS_ACTIVE = FALSE WHERE SESSION_ID = %s", (current.session_id,))
+                connection.commit();active = False
+                raise HTTPException(status_code=401, detail="OAuth session requires authentication")
+            try:
+                tokens = _refresh_tokens(refresh_token, settings)
+            except OAuthTokenExchangeError as exc:
+                if any(item.get("message") in {"invalid_grant", "invalid_token"} for item in (exc.details or [])):
+                    cursor.execute(f"UPDATE {settings.qualified_oauth_sessions_table} SET IS_ACTIVE = FALSE WHERE SESSION_ID = %s", (current.session_id,))
+                    connection.commit();active = False
+                    raise HTTPException(status_code=401, detail="OAuth session requires authentication") from None
+                raise
+            except httpx.TransportError:
+                # A lost response may have rotated the grant. Never retry it
+                # automatically with an old refresh token.
+                cursor.execute(f"UPDATE {settings.qualified_oauth_sessions_table} SET IS_ACTIVE = FALSE WHERE SESSION_ID = %s", (current.session_id,))
+                connection.commit();active = False
+                raise HTTPException(status_code=401, detail="OAuth refresh outcome is uncertain; sign in again") from None
+            # Preserve the existing principal verification before accepting rotation.
+            principal = resolve_and_upsert({"snowflake_user": current.snowflake_user,
+                "email": current.email, "display_name": current.display_name,
+                "snowflake_user_token": tokens.access_token, "snowflake_role": current.snowflake_role,
+                "oauth_session_id": current.session_id}, settings)
+            if (principal.snowflake_user.casefold(), principal.snowflake_role) != (current.snowflake_user.casefold(), current.snowflake_role):
+                raise HTTPException(status_code=401, detail="OAuth refreshed identity changed")
+            access = _encrypt(settings, tokens.access_token)
+            refresh = _encrypt(settings, tokens.refresh_token)
+            cursor.execute(f"UPDATE {settings.qualified_oauth_sessions_table} SET "
+                "ACCESS_TOKEN_ENCRYPTED = %s, REFRESH_TOKEN_ENCRYPTED = %s, "
+                "ACCESS_TOKEN_EXPIRES_AT = %s, REFRESH_TOKEN_EXPIRES_AT = %s, "
+                "LAST_REFRESHED_AT = %s, LAST_ACCESSED_AT = %s "
+                "WHERE SESSION_ID = %s AND IS_ACTIVE = TRUE",
+                (access, refresh, tokens.access_token_expires_at, tokens.refresh_token_expires_at,
+                 now, now, current.session_id))
+            if cursor.rowcount != 1:
+                raise HTTPException(status_code=401, detail="OAuth session is no longer active")
+            connection.commit();active = False
+            return replace(current, access_token_encrypted=access, refresh_token_encrypted=refresh,
+                access_token_expires_at=tokens.access_token_expires_at,
+                refresh_token_expires_at=tokens.refresh_token_expires_at, last_refreshed_at=now, last_accessed_at=now)
+        finally:
+            if active:
+                try:
+                    connection.rollback()
+                except Exception:
+                    logger.warning("OAuth refresh rollback unavailable; refresh was not replayed")
+            cursor.close()
 
 
 def build_login_redirect(request: Request, settings: Settings) -> RedirectResponse:
@@ -725,3 +789,56 @@ def extract_custom_oauth_context(request: Request, settings: Settings) -> dict[s
         "snowflake_role": record.snowflake_role,
         "oauth_session_id": record.session_id,
     }
+def resolve_worker_oauth_context(
+    session_id: str,
+    expected_snowflake_user: str,
+    settings: Settings,
+    *, expected_role: str | None = None,
+) -> tuple[str, str | None]:
+    """Only the original user/role may delegate this run, using the app login."""
+    from app.core.exceptions import DelegatedSessionRequired
+    try:
+        record = _session_select_row(session_id, settings)
+        if record is None or not record.is_active:
+            raise HTTPException(status_code=401, detail="The delegated OAuth session is unavailable")
+        if (record.snowflake_user.casefold() != expected_snowflake_user.casefold()
+                or expected_role is not None and record.snowflake_role != expected_role):
+            raise HTTPException(status_code=403, detail="The delegated session owner or role does not match the run")
+        refreshed = _refresh_session_if_needed(record, settings)
+        if (refreshed.snowflake_user.casefold(), refreshed.snowflake_role) != (record.snowflake_user.casefold(), record.snowflake_role):
+            raise HTTPException(status_code=403, detail="The delegated identity changed during refresh")
+        return decrypt_access_token(refreshed, settings), refreshed.snowflake_role
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            raise DelegatedSessionRequired("Sign in again to resume this run under your own application session.") from None
+        raise
+
+
+def delegated_session_guard(session_id, owner, role, token, settings, *, interval_seconds=5, record_reader=None):
+    """Bounded revocation checks at model/tool boundaries; no token fallback.
+
+    A rotated token requires rebuilding caller clients at the retained checkpoint,
+    rather than mixing old pooled sessions with a new run identity in flight.
+    """
+    import threading
+    import time
+    from app.core.exceptions import DelegatedSessionRequired
+    lock = threading.Lock()
+    checked_at = None
+    def check():
+        nonlocal checked_at
+        with lock:
+            now = time.monotonic()
+            if checked_at is not None and now - checked_at < interval_seconds:
+                return
+            current = record_reader(session_id) if record_reader is not None else _session_select_row(session_id, settings)
+            if (current is None or not current.is_active
+                    or current.snowflake_user.casefold() != owner.casefold()
+                    or current.snowflake_role != role
+                    or current.access_token_expires_at <= _utcnow()):
+                raise DelegatedSessionRequired("The application session changed or expired. Resume after signing in if prompted.")
+            if not hmac.compare_digest(decrypt_access_token(current, settings).encode(), token.encode()):
+                from app.core.exceptions import DelegatedCredentialsRotated
+                raise DelegatedCredentialsRotated("Caller credentials rotated; continue from the retained checkpoint.")
+            checked_at = now
+    return check

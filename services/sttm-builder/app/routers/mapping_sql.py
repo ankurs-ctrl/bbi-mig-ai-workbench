@@ -17,6 +17,8 @@ from app.schema.contracts import ApiRequestEnvelope, ApiResponseEnvelope, ApiWar
 from app.schema.mapping_sql import (
     MappingSqlCompileRequest,
     MappingSqlCompileResponse,
+    MappingSqlGraphRepairRequest,
+    MappingSqlGraphRepairResponse,
     MappingSqlParseRequest,
     MappingSqlParseResponse,
     MappingSqlPreviewRequest,
@@ -64,6 +66,28 @@ def _resolve_project_values(
             + ". Correct them in Project Settings before publishing."
         ]
     return []
+
+
+@router.post("/repair-graph", response_model=ApiResponseEnvelope[MappingSqlGraphRepairResponse])
+def repair_mapping_graph(
+    body: ApiRequestEnvelope[MappingSqlGraphRepairRequest] | MappingSqlGraphRepairRequest,
+    request: Request,
+    service: Annotated[MappingSqlService, Depends(get_mapping_sql_execution_service)],
+) -> ApiResponseEnvelope[MappingSqlGraphRepairResponse]:
+    if isinstance(body, MappingSqlGraphRepairRequest):
+        payload, request_id, actor, context = body, None, None, {}
+    else:
+        payload, request_id, actor, context = body.data, body.request_id, body.actor, body.context
+    result = service.repair_graph(payload)
+    return build_response_envelope(
+        operation="mapping_sql.repair_graph",
+        request=request,
+        request_id=request_id,
+        actor=actor,
+        context=context,
+        warnings=[],
+        data=result,
+    )
 
 
 @router.post("/compile", response_model=ApiResponseEnvelope[MappingSqlCompileResponse])

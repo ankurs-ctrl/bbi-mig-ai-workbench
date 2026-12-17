@@ -1,0 +1,3010 @@
+{
+  "mapping_correctness": "passed",
+  "overall_strict_tool_test": "failed",
+  "strict_tool_test_limitation": "Source agent used supplied complete evidence and made zero optional native-tool calls; the stricter test requiring both stages to call a tool was not satisfied.",
+  "targets": 40,
+  "sources": 12,
+  "fixture": "sanitized_three_rows",
+  "elapsed_seconds": 184.4,
+  "test_setup_seconds": 50.25,
+  "batch_sizes": [
+    8,
+    8,
+    8,
+    8,
+    8
+  ],
+  "failed_batches": [],
+  "actual_model_posts": 7,
+  "actual_rule_model_posts": 2,
+  "model_input_sizes": [
+    {
+      "agent": "AGT_SOURCE_MAPPING",
+      "final_chars": 90938,
+      "final_bytes": 90938,
+      "target_count": 8,
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "firm_value_binding_present": true
+    },
+    {
+      "agent": "AGT_SOURCE_MAPPING",
+      "final_chars": 99926,
+      "final_bytes": 99926,
+      "target_count": 8,
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "firm_value_binding_present": true
+    },
+    {
+      "agent": "AGT_SOURCE_MAPPING",
+      "final_chars": 94502,
+      "final_bytes": 94502,
+      "target_count": 8,
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "firm_value_binding_present": true
+    },
+    {
+      "agent": "AGT_SOURCE_MAPPING",
+      "final_chars": 97181,
+      "final_bytes": 97181,
+      "target_count": 8,
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "firm_value_binding_present": true
+    },
+    {
+      "agent": "AGT_SOURCE_MAPPING",
+      "final_chars": 90942,
+      "final_bytes": 90942,
+      "target_count": 8,
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "firm_value_binding_present": true
+    },
+    {
+      "agent": "AGT_TRANSFORMATION_RULE",
+      "final_chars": 22334,
+      "final_bytes": 22334,
+      "target_count": 1,
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "firm_value_binding_present": true
+    },
+    {
+      "agent": "AGT_TRANSFORMATION_RULE",
+      "final_chars": 23116,
+      "final_bytes": 23116,
+      "target_count": 1,
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "firm_value_binding_present": true
+    }
+  ],
+  "native_evidence_tool_usage": [
+    {
+      "STAGE": "source_mapping",
+      "CALLS": 0,
+      "BYTES": 0,
+      "RECORDS": 0
+    },
+    {
+      "STAGE": "transformation_rule",
+      "CALLS": 1,
+      "BYTES": 2412,
+      "RECORDS": 1
+    }
+  ],
+  "output_matches_expected": true,
+  "fir_recipe_used": true,
+  "validation_status": {
+    "ID": "valid",
+    "DISPLAY_NAME": "valid",
+    "FIRM_VALUE": "valid",
+    "VALUE_CASE": "valid",
+    "OWNERNAME": "valid",
+    "ID_COPY_01": "valid",
+    "ID_COPY_02": "valid",
+    "ID_COPY_03": "valid",
+    "ID_COPY_04": "valid",
+    "ID_COPY_05": "valid",
+    "ID_COPY_06": "valid",
+    "ID_COPY_07": "valid",
+    "ID_COPY_08": "valid",
+    "ID_COPY_09": "valid",
+    "ID_COPY_10": "valid",
+    "ID_COPY_11": "valid",
+    "ID_COPY_12": "valid",
+    "ID_COPY_13": "valid",
+    "ID_COPY_14": "valid",
+    "ID_COPY_15": "valid",
+    "ID_COPY_16": "valid",
+    "ID_COPY_17": "valid",
+    "ID_COPY_18": "valid",
+    "ID_COPY_19": "valid",
+    "ID_COPY_20": "valid",
+    "ID_COPY_21": "valid",
+    "ID_COPY_22": "valid",
+    "ID_COPY_23": "valid",
+    "ID_COPY_24": "valid",
+    "ID_COPY_25": "valid",
+    "ID_COPY_26": "valid",
+    "ID_COPY_27": "valid",
+    "ID_COPY_28": "valid",
+    "ID_COPY_29": "valid",
+    "ID_COPY_30": "valid",
+    "ID_COPY_31": "valid",
+    "ID_COPY_32": "valid",
+    "ID_COPY_33": "valid",
+    "ID_COPY_34": "valid",
+    "ID_COPY_35": "valid"
+  },
+  "execution_occupied_after": 0,
+  "source_phase_median_seconds": {
+    "admission_cleanup": 0.0,
+    "admission_wait": 16.959,
+    "final_check": 0.0,
+    "lifecycle_bind": 0.0,
+    "model_run": 25.005,
+    "permit_renewal": 0.0,
+    "request_readback": 17.822,
+    "response_readback": 1.77,
+    "response_write": 11.449,
+    "snapshot_write": 7.831,
+    "thread_create": 0.335,
+    "thread_persist": 7.811
+  },
+  "phase_note": "model_run includes provider acknowledgement/polling and durable result handling; it is not pure model inference. Shared control-session queue time overlaps phase durations and must not be added again.",
+  "runtime_calls": [
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "ID_COPY_02",
+        "ID_COPY_04",
+        "ID_COPY_09",
+        "ID_COPY_14",
+        "ID_COPY_19",
+        "ID_COPY_24",
+        "ID_COPY_29",
+        "ID_COPY_34"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794511449.351445,
+        "request_readback": 1794511452.313397,
+        "admission_wait": 1794511469.420456,
+        "permit_renewal": 1794511486.379138,
+        "lifecycle_bind": 1794511486.379162,
+        "thread_create": 1794511486.3792,
+        "thread_persist": 1794511487.192171,
+        "model_run": 1794511493.960851,
+        "admission_cleanup": 1794511519.404186,
+        "response_write": 1794511519.509275,
+        "response_readback": 1794511530.957899,
+        "final_check": 1794511532.5448372
+      },
+      "control_session_wait_seconds": 21.093537,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 83.192717,
+      "phase_seconds": {
+        "snapshot_write": 2.961927,
+        "request_readback": 17.106907,
+        "admission_wait": 16.958544,
+        "permit_renewal": 2.3e-05,
+        "lifecycle_bind": 4.1e-05,
+        "thread_create": 0.812962,
+        "thread_persist": 6.768622,
+        "model_run": 25.443114,
+        "admission_cleanup": 0.105091,
+        "response_write": 11.448512,
+        "response_readback": 1.586923,
+        "final_check": 5.1e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "ID_COPY_05",
+        "ID_COPY_10",
+        "ID_COPY_15",
+        "ID_COPY_20",
+        "ID_COPY_25",
+        "ID_COPY_30",
+        "ID_COPY_35",
+        "VALUE_CASE"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794511450.4098802,
+        "request_readback": 1794511458.240932,
+        "admission_wait": 1794511473.090026,
+        "permit_renewal": 1794511491.366786,
+        "lifecycle_bind": 1794511491.366799,
+        "thread_create": 1794511491.366807,
+        "thread_persist": 1794511491.6798239,
+        "model_run": 1794511499.939845,
+        "admission_cleanup": 1794511522.4918242,
+        "response_write": 1794511522.492039,
+        "response_readback": 1794511534.441565,
+        "final_check": 1794511536.436564
+      },
+      "control_session_wait_seconds": 18.209212,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 86.025964,
+      "phase_seconds": {
+        "snapshot_write": 7.830976,
+        "request_readback": 14.848976,
+        "admission_wait": 18.276597,
+        "permit_renewal": 2.3e-05,
+        "lifecycle_bind": 7e-06,
+        "thread_create": 0.313013,
+        "thread_persist": 8.259951,
+        "model_run": 22.551786,
+        "admission_cleanup": 0.000215,
+        "response_write": 11.949424,
+        "response_readback": 1.994982,
+        "final_check": 1.2e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 2,
+      "stage": "transformation_rule",
+      "target_ids": [
+        "VALUE_CASE"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794511536.49681,
+        "request_write": 1794511536.497101,
+        "request_readback": 1794511540.1068878,
+        "admission_wait": 1794511551.431637,
+        "permit_renewal": 1794511557.2745569,
+        "lifecycle_bind": 1794511557.274574,
+        "thread_create": 1794511557.274593,
+        "thread_persist": 1794511557.599045,
+        "model_run": 1794511560.901081,
+        "admission_cleanup": 1794511581.703768,
+        "response_write": 1794511581.703922,
+        "response_readback": 1794511585.164344,
+        "final_check": 1794511587.1168451
+      },
+      "control_session_wait_seconds": 4.045295,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 50.619625,
+      "phase_seconds": {
+        "snapshot_write": 0.000295,
+        "request_write": 3.609757,
+        "request_readback": 11.324632,
+        "admission_wait": 5.842889,
+        "permit_renewal": 1.9e-05,
+        "lifecycle_bind": 1.8e-05,
+        "thread_create": 0.324448,
+        "thread_persist": 3.302008,
+        "model_run": 20.802509,
+        "admission_cleanup": 0.000156,
+        "response_write": 3.460378,
+        "response_readback": 1.952499,
+        "final_check": 1.7e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "FIRM_VALUE",
+        "ID",
+        "ID_COPY_07",
+        "ID_COPY_12",
+        "ID_COPY_17",
+        "ID_COPY_22",
+        "ID_COPY_27",
+        "ID_COPY_32"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794511450.4558249,
+        "request_readback": 1794511458.2946591,
+        "admission_wait": 1794511476.516246,
+        "permit_renewal": 1794511492.797152,
+        "lifecycle_bind": 1794511492.797166,
+        "thread_create": 1794511492.797173,
+        "thread_persist": 1794511493.132471,
+        "model_run": 1794511501.914158,
+        "admission_cleanup": 1794511524.779896,
+        "response_write": 1794511524.780115,
+        "response_readback": 1794511536.4781592,
+        "final_check": 1794511538.078086
+      },
+      "control_session_wait_seconds": 17.093346,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 87.621524,
+      "phase_seconds": {
+        "snapshot_write": 7.838768,
+        "request_readback": 18.22143,
+        "admission_wait": 16.280768,
+        "permit_renewal": 1.6e-05,
+        "lifecycle_bind": 7e-06,
+        "thread_create": 0.335293,
+        "thread_persist": 8.781613,
+        "model_run": 22.865544,
+        "admission_cleanup": 0.000219,
+        "response_write": 11.697944,
+        "response_readback": 1.599913,
+        "final_check": 9e-06
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "ID_COPY_01",
+        "ID_COPY_03",
+        "ID_COPY_08",
+        "ID_COPY_13",
+        "ID_COPY_18",
+        "ID_COPY_23",
+        "ID_COPY_28",
+        "ID_COPY_33"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794511451.601155,
+        "request_readback": 1794511462.150424,
+        "admission_wait": 1794511479.9992871,
+        "permit_renewal": 1794511496.656632,
+        "lifecycle_bind": 1794511496.656647,
+        "thread_create": 1794511496.656657,
+        "thread_persist": 1794511497.459339,
+        "model_run": 1794511505.2702012,
+        "admission_cleanup": 1794511530.275222,
+        "response_write": 1794511530.275423,
+        "response_readback": 1794511540.106452,
+        "final_check": 1794511541.876747
+      },
+      "control_session_wait_seconds": 16.028888,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 90.274843,
+      "phase_seconds": {
+        "snapshot_write": 10.549172,
+        "request_readback": 17.848705,
+        "admission_wait": 16.657217,
+        "permit_renewal": 1.7e-05,
+        "lifecycle_bind": 1e-05,
+        "thread_create": 0.802672,
+        "thread_persist": 7.810796,
+        "model_run": 25.0048,
+        "admission_cleanup": 0.000209,
+        "response_write": 9.830946,
+        "response_readback": 1.770272,
+        "final_check": 2.6e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "DISPLAY_NAME",
+        "ID_COPY_06",
+        "ID_COPY_11",
+        "ID_COPY_16",
+        "ID_COPY_21",
+        "ID_COPY_26",
+        "ID_COPY_31",
+        "OWNERNAME"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794511449.352629,
+        "request_readback": 1794511453.473663,
+        "admission_wait": 1794511471.2958531,
+        "permit_renewal": 1794511488.833875,
+        "lifecycle_bind": 1794511488.833884,
+        "thread_create": 1794511488.833893,
+        "thread_persist": 1794511489.124494,
+        "model_run": 1794511496.792528,
+        "admission_cleanup": 1794511547.023909,
+        "response_write": 1794511547.0240362,
+        "response_readback": 1794511549.22115,
+        "final_check": 1794511551.620022
+      },
+      "control_session_wait_seconds": 26.0942,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 102.266533,
+      "phase_seconds": {
+        "snapshot_write": 4.120998,
+        "request_readback": 17.822036,
+        "admission_wait": 17.537875,
+        "permit_renewal": 1e-05,
+        "lifecycle_bind": 9e-06,
+        "thread_create": 0.290597,
+        "thread_persist": 7.667969,
+        "model_run": 50.230953,
+        "admission_cleanup": 0.000128,
+        "response_write": 2.197093,
+        "response_readback": 2.398853,
+        "final_check": 1.2e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 2,
+      "stage": "transformation_rule",
+      "target_ids": [
+        "DISPLAY_NAME"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794511551.680436,
+        "request_write": 1794511551.680903,
+        "request_readback": 1794511555.9372292,
+        "admission_wait": 1794511565.2894678,
+        "permit_renewal": 1794511571.6612391,
+        "lifecycle_bind": 1794511571.66133,
+        "thread_create": 1794511571.66136,
+        "thread_persist": 1794511571.955879,
+        "model_run": 1794511577.4738271,
+        "admission_cleanup": 1794511609.118782,
+        "response_write": 1794511609.119358,
+        "response_readback": 1794511611.1293921,
+        "final_check": 1794511612.934206
+      },
+      "control_session_wait_seconds": 6.087217,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 61.253286,
+      "phase_seconds": {
+        "snapshot_write": 0.000471,
+        "request_write": 4.25629,
+        "request_readback": 9.352159,
+        "admission_wait": 6.371711,
+        "permit_renewal": 9.7e-05,
+        "lifecycle_bind": 3e-05,
+        "thread_create": 0.294512,
+        "thread_persist": 5.517899,
+        "model_run": 31.644674,
+        "admission_cleanup": 0.00059,
+        "response_write": 2.009999,
+        "response_readback": 1.80482,
+        "final_check": 3.4e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    }
+  ],
+  "definitions": {
+    "ID": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "DISPLAY_NAME": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.NAME"
+      ],
+      "source_dependencies": [
+        "src.NAME"
+      ],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [
+        "$FirmPrefix"
+      ],
+      "preprocessing_rule": "$FirmPrefix || COALESCE(TRIM(src.NAME), 'Unknown')",
+      "preprocessing_nl_rule": "Puts the approved firm prefix in front of the trimmed contact name and uses 'Unknown' when the name is NULL.",
+      "confidence_score": 0.9,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": 0.9,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 1.0,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": 1.0,
+            "applicable": true
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 1,
+        "applicable_cited_recipe_count": 1,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.95,
+        "model_score": 0.9,
+        "source_model_score": 0.95,
+        "transformation_model_score": 0.9
+      },
+      "rule_stage": "rule_complete",
+      "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+      "used_learning_ids": [
+        "tmp_f2f90cce6399c1d7fc7b545f"
+      ],
+      "validation_status": null
+    },
+    "FIRM_VALUE": {
+      "mapping_mode": "attribute",
+      "source_attributes": [],
+      "source_dependencies": [],
+      "constant_value": "$FirmPrefix",
+      "attribute_name": "FirmPrefix",
+      "value_binding_ids": [
+        "$FirmPrefix"
+      ],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "value",
+      "rule_stage_reason": "Direct constant or Firm Value assignment; no custom rule is required.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "VALUE_CASE": {
+      "mapping_mode": "source",
+      "source_attributes": [],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [
+        "$FirmPrefix"
+      ],
+      "preprocessing_rule": "CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END",
+      "preprocessing_nl_rule": "Returns 'Test firm' when the firm prefix equals 'TEST-' and 'Other firm' otherwise.",
+      "confidence_score": 0.9,
+      "original_confidence_score": 0.9,
+      "transformation_confidence_score": 0.9,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.9,
+        "source_model_score": 0.9,
+        "transformation_model_score": 0.9
+      },
+      "rule_stage": "rule_complete",
+      "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "OWNERNAME": {
+      "mapping_mode": "constant",
+      "source_attributes": [],
+      "source_dependencies": [],
+      "constant_value": "NULL",
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.79,
+      "original_confidence_score": 1.0,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.0,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": null,
+            "applicable": false
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 0.79,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.4167,
+        "model_score": 1.0,
+        "source_model_score": 1.0,
+        "transformation_model_score": null
+      },
+      "rule_stage": "value",
+      "rule_stage_reason": "Direct constant or Firm Value assignment; no custom rule is required.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_01": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_02": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_03": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_04": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_05": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_06": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.ID"
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_07": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_08": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_09": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_10": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_11": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.ID"
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_12": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_13": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_14": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_15": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_16": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.ID"
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_17": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_18": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_19": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_20": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_21": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.ID"
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_22": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_23": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_24": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_25": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_26": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.ID"
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_27": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_28": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_29": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_30": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_31": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.ID"
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_32": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_33": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_34": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    },
+    "ID_COPY_35": {
+      "mapping_mode": "source",
+      "source_attributes": [
+        "src.\"ID\""
+      ],
+      "source_dependencies": [],
+      "constant_value": null,
+      "attribute_name": null,
+      "value_binding_ids": [],
+      "preprocessing_rule": null,
+      "preprocessing_nl_rule": null,
+      "confidence_score": 0.95,
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "used_learning_ids": [],
+      "validation_status": null
+    }
+  },
+  "final_normal_rerun": "Blocked before model submission by warehouse resource monitor CREDIT_LIMIT, native SQL code 90073. No claim that this rerun passed.",
+  "deployment_boundary": "Production scheduler and workers called real Snowflake agents from local processes. Newly deployed multi-replica SPCS images were not exercised."
+}

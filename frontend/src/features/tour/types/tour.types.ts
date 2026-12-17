@@ -5,6 +5,10 @@ export type TourId =
   | "mappings"
   | "administration-user-management"
   | "new-mapping"
+  | "new-mapping-sql-picker"
+  | "new-mapping-excel-picker"
+  | "new-mapping-upload-review"
+  | "new-mapping-sql-edit"
   | "new-project"
   | "sttm-table-selection"
   | "sttm-tables-selected"
@@ -19,7 +23,10 @@ export type TourId =
   | "sttm-test-cases"
   | "sttm-preprocess"
   | "sttm-publish"
-  | "sttm-sql-preview";
+  | "sttm-sql-preview"
+  | "sttm-select-tables-sql"
+  | "sttm-select-tables-data-preview"
+  | "sttm-table-relationships";
 
 export type TourStepPlacement = "top" | "bottom" | "left" | "right" | "center";
 

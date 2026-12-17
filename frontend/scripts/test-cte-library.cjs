@@ -3,6 +3,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 const vm = require('node:vm');
+const {createLoader} = require('./integrated-test-loader.cjs');
+const loadModule = createLoader({'@/api/axiosInstance':{getApiErrorMessage:error=>String(error)}});
+const realSlice = loadModule('features/sttm/store/sttm-builder-slice');
 const root = path.resolve(__dirname, '..');
 const parse = name => {const source = fs.readFileSync(path.join(root, name), 'utf8');return ts.createSourceFile(name,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);};
 function initializer(ast, name) {
@@ -34,6 +37,12 @@ function evaluate(text, context) {
  const result=await load(undefined,{rejectWithValue:error=>{throw error;}});
  assert.equal(calls[0].length,0,'load the global authorized endpoint, not the active project');
  assert.deepEqual(Array.from(result.derivedSources,x=>x.projectId),['p1','p2',null]);
+ const catalog=result.derivedSources;
+ const initial={...realSlice.default(undefined,{type:'init'}),derivedSources:[{...catalog[0],isSelected:true,sqlText:'SELECT 42'}]};
+ const reopened=realSlice.default(initial,realSlice.fetchDerivedSources.fulfilled(result,'request')).derivedSources;
+ assert.deepEqual(Array.from(reopened,source=>source.id),['a','b','s']);
+ assert.equal(reopened[0].sqlText,'SELECT 42');
+ assert.equal(reopened[1].isSelected,false);
  const panel=parse('src/features/sttm/source-target/source-target-db-selection.tsx');
  const filter=initializer(panel,'visibleDerivedSources').getText(panel);
  const sources=result.derivedSources.map(source=>({...source,isSelected:source.id==='a'}));
@@ -44,10 +53,7 @@ function evaluate(text, context) {
  assert.equal(view('p1','missing').length,0);
  assert.equal(view('all','Revenue').length,2,'identical CTE names from different projects remain distinct');
  assert.equal(sources[0].isSelected,true,'browsing never changes workspace selection');
- const closureText=fs.readFileSync(path.join(root,'src/features/sttm/shared/derived-source-closure.ts'),'utf8');
- const module={exports:{}};
- vm.runInNewContext(ts.transpileModule(closureText,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{module,exports:module.exports});
- const workspace=module.exports.workspaceDerivedSources([
+ const workspace=loadModule('features/sttm/shared/derived-source-closure').workspaceDerivedSources([
  {id:'parent',projectId:'p2',sourceName:'Parent',sqlText:'SELECT ID FROM DB.S.T',isSelected:false},
  {id:'child',projectId:'p2',sourceName:'Child',sqlText:'SELECT ID FROM Parent',parentDerivedSourceIds:['parent'],isSelected:true},
  ]);

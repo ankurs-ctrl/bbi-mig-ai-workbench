@@ -97,9 +97,13 @@ def _hydrate_prepared_workspace(
             updates[key] = getattr(body.context, key)
         updates["prepared_context_hash"] = None
         updates["learning_context"] = None
-    return body.model_copy(
-        update={"context": body.context.model_copy(update=updates)}
-    )
+    result = body.model_copy(update={"context": body.context.model_copy(update=updates)})
+    if not changed_workspace:
+        from app.core.automap_prepared_evidence import TrustedPreparedAutoMap
+        artifact = hydrated["workspace"].get("_prepared_automap_context")
+        if isinstance(artifact, dict) and artifact:
+            result.context._prepared_automap = TrustedPreparedAutoMap(artifact)
+    return result
 
 
 def _apply_sttm_preflight(
@@ -123,6 +127,7 @@ def _apply_sttm_preflight(
         *(warning.model_dump() for warning in decision.warnings),
     ]
     guarded = STTMBuilderEnvelopeRequest.model_validate(payload)
+    guarded.context._prepared_automap = normalized.context._prepared_automap
     attach_governance_decision(request, decision)
     return guarded, decision
 
@@ -177,8 +182,7 @@ def invoke(
         Depends(get_prepared_workspace_context_service),
     ],
 ) -> STTMBuilderResponse:
-    if isinstance(body, STTMBuilderEnvelopeRequest):
-        body = _hydrate_prepared_workspace(body, prepared_service)
+    body = _hydrate_prepared_workspace(normalize_sttm_builder_invoke_body(body), prepared_service)
     normalized, decision = _apply_sttm_preflight(request, body)
     if auto_mapping_proxy.should_delegate(normalized):
         prepared = service.prepare_auto_map_request(normalized)
@@ -200,8 +204,7 @@ def invoke_stream(
         Depends(get_prepared_workspace_context_service),
     ],
 ) -> StreamingResponse:
-    if isinstance(body, STTMBuilderEnvelopeRequest):
-        body = _hydrate_prepared_workspace(body, prepared_service)
+    body = _hydrate_prepared_workspace(normalize_sttm_builder_invoke_body(body), prepared_service)
     principal = get_current_principal(request)
     body = service.restore_auto_map_outcome(
         normalize_sttm_builder_invoke_body(body), owner=str(getattr(principal, "snowflake_user", None) or getattr(principal, "user_id", None) or ""),

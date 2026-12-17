@@ -19,16 +19,22 @@ class _TransactionSession:
     def __init__(self) -> None:
         self.statements: list[str] = []
 
-    def sql(self, statement: str):
+    def sql(self, statement: str, params=None):
         self.statements.append(statement)
+        if statement.startswith('UPDATE') and 'BOOTSTRAP_LOCK' in statement:
+            return SimpleNamespace(collect=lambda:[{'number of rows updated':1}])
         return _TransactionQuery()
 
 
 def _service() -> ProjectService:
     service = ProjectService.__new__(ProjectService)
-    service._settings = SimpleNamespace()
+    service._settings = SimpleNamespace(snowflake_projects_table='PROJECTS', snowflake_workspace_snapshots_table='SNAPSHOTS')
     service._session = _TransactionSession()
     service.ensure_storage_exists = lambda: None
+    service._table_columns = lambda table:{'SNAPSHOT_ID','SNAPSHOT_PAYLOAD','STTM_ID'}
+    service._qualified_name = lambda name: 'DB.S.' + name
+    service._initialize_blank_mappings = lambda project, payloads, **kwargs: [service.create_sttm(project.project_id, payload,
+        user_id=kwargs['user_id'], display_name=kwargs['display_name'], session_id=None, thread_id=None, emit_fir=False) for payload in payloads]
     return service
 
 
@@ -105,7 +111,9 @@ def test_template_bootstrap_creates_target_locked_shells_without_fir() -> None:
     assert created_payloads[0].metadata["logical_target_table_key"] == "CRM.HOUSEHOLD"
     snapshot = created_payloads[0].workspace_snapshot.model_dump(mode="json")
     assert snapshot["mapping_rows"][0]["target_column"] == "HOUSEHOLD_ID"
-    assert service._session.statements == ["BEGIN", "COMMIT"]
+    assert service._session.statements[0] == 'BEGIN'
+    assert service._session.statements[-1] == 'COMMIT'
+    assert service._session.statements.count('BEGIN') == 1
 
 
 def test_empty_project_is_allowed_when_target_schema_has_no_tables() -> None:

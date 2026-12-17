@@ -715,7 +715,7 @@ export const dbService = {
         semantic_bundle_id: payload.semantic_bundle_id ?? null,
         semantic_view_name: payload.semantic_view_name ?? null,
       }),
-      { timeout: 120000 },
+      { timeout: 120000, skipGlobalError: true },
     );
   },
 
@@ -742,7 +742,7 @@ export const dbService = {
         semantic_bundle_id: payload.semantic_bundle_id ?? null,
         semantic_view_name: payload.semantic_view_name ?? null,
       }),
-      { timeout: 120000 },
+      { timeout: 120000, skipGlobalError: true },
     );
   },
 

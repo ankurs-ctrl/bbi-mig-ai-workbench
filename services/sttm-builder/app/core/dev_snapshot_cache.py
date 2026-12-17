@@ -30,6 +30,10 @@ _GET_PREFIXES = (
     "/api/v1/workbench/recommendations",
 )
 _DROP_BODY_KEYS = {"request_id", "trace_id", "warnings", "meta"}
+# Successful writes under these paths change project/mapping reads (e.g. an
+# autosave moves the mapping to the top of the "latest first" list).
+_MUTATION_PREFIXES = ("/api/v1/projects", "/api/v1/sttms/", "/api/v1/upload/")
+_MUTATION_STALE_PREFIXES = ("/api/v1/projects", "/api/v1/sttms/")
 
 
 def _canonical_body(raw: bytes) -> bytes:
@@ -67,6 +71,28 @@ class DevSnapshotCacheMiddleware:
             return path in _POST_READ_PATHS
         return method == "GET" and path.startswith(_GET_PREFIXES)
 
+    def _purge_stale_reads(self) -> None:
+        for cache_file in self.directory.glob("*.json"):
+            try:
+                cached_path = str(json.loads(cache_file.read_text(encoding="utf-8")).get("path", ""))
+                if cached_path.startswith(_MUTATION_STALE_PREFIXES):
+                    cache_file.unlink(missing_ok=True)
+            except (OSError, TypeError, ValueError, AttributeError):
+                logger.warning("Ignoring invalid dev snapshot %s", cache_file, exc_info=True)
+
+    async def _forward_mutation(self, scope: Scope, receive: Receive, send: Send) -> None:
+        status = 500
+
+        async def status_send(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = int(message.get("status", 500))
+            await send(message)
+
+        await self.app(scope, receive, status_send)
+        if status < 400:
+            self._purge_stale_reads()
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or self.mode == "off":
             await self.app(scope, receive, send)
@@ -74,7 +100,11 @@ class DevSnapshotCacheMiddleware:
         method = str(scope.get("method", "GET")).upper()
         path = str(scope.get("path", ""))
         if not self._eligible(method, path):
-            await self.app(scope, receive, send)
+            # Replay mode keeps its fixtures: purging would make reads fail offline.
+            if self.mode != "replay" and method != "GET" and path.startswith(_MUTATION_PREFIXES):
+                await self._forward_mutation(scope, receive, send)
+            else:
+                await self.app(scope, receive, send)
             return
 
         force_refresh = QueryParams(scope.get("query_string", b"")).get("force_refresh", "").lower()

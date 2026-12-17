@@ -14,7 +14,7 @@ function compile(filename, source) {
   return loaded.exports;
 }
 function load(filename) { return compile(filename, fs.readFileSync(filename, 'utf8')); }
-const {missingTargetMappings, savedMappingEvidence, savedRunBlockers} = load(path.resolve(__dirname, '../src/features/sttm/shared/mapping-row-recovery.ts'));
+const {missingTargetMappings, reconcileUploadedTargets, savedMappingEvidence, savedRunBlockers} = load(path.resolve(__dirname, '../src/features/sttm/shared/mapping-row-recovery.ts'));
 const blank = (targetColumn, id = targetColumn) => ({id, targetColumn, status: 'UNMAPPED', sourceColumn: null});
 const saved = {...blank('NAME', 'saved'), status:'UNMAPPED', sourceColumn:'cte."Name"',
   unmatchedReason:'Required relations are disconnected', transformationClassification:'unresolved'};
@@ -30,7 +30,7 @@ assert.equal(missingTargetMappings([blank('NAME', 'VALUE')], [blank('VALUE')])[0
 assert.deepEqual(savedMappingEvidence({unmatched_reason:'exact reason', used_learning_ids:['learn'],
   candidate_source_attributes:['cte."Name"']}), {
   proposedSqlSource:null, draftIssues:[], reconciliationWarnings:[], descriptionEdited:false,
-  aiCandidates:[], aiSuggestions:[], selectedAiCandidateId:null, aiReviewStatus:null, aiUndoSnapshot:null, validation:null,
+  aiGeneration:null, aiCandidates:[], aiSuggestions:[], selectedAiCandidateId:null, aiReviewStatus:null, aiUndoSnapshot:null, validation:null,
   unmatchedReason:'exact reason', usedLearningIds:['learn'], candidateSourceColumns:['cte."Name"'],
   usedInferenceIds:[], usedRecommendationIds:[],
 });
@@ -42,17 +42,22 @@ assert.equal(saved.unmatchedReason, 'Required relations are disconnected');
 
 const slicePath = path.resolve(__dirname, '../src/features/sttm/store/sttm-builder-slice.ts');
 const slice = ts.createSourceFile(slicePath, fs.readFileSync(slicePath, 'utf8'), ts.ScriptTarget.Latest, true);
-let recoveryReducer, restoreRow;
+let recoveryReducer, restoreRow, libraryRuleNoteSource;
 function visit(node) {
+  if (ts.isVariableDeclaration(node) && node.name.getText(slice) === 'libraryRuleNote') libraryRuleNoteSource = node.initializer.getText(slice);
   if (ts.isPropertyAssignment(node) && node.name.getText(slice) === 'ensureTargetMappings') recoveryReducer = node.initializer.getText(slice);
-  if (ts.isBinaryExpression(node) && node.left.getText(slice) === 'state.mappings'
-    && ts.isCallExpression(node.right) && node.right.expression.getText(slice) === 'rawMappingRows.map') restoreRow = node.right.arguments[0].getText(slice);
+  if (ts.isVariableDeclaration(node) && node.name.getText(slice) === 'hydratedMappingRows'
+    && ts.isCallExpression(node.initializer)) restoreRow = node.initializer.arguments[0].getText(slice);
   ts.forEachChild(node, visit);
 }
 visit(slice);
 assert.ok(recoveryReducer);
 assert.ok(restoreRow);
-const ensure = compile(slicePath, `module.exports = missingTargetMappings => (${recoveryReducer});`)(missingTargetMappings);
+assert.ok(libraryRuleNoteSource);
+const ensure = compile(slicePath, `module.exports = (missingTargetMappings, reconcileUploadedTargets, sqlIdentifierKey, hasMappingDefinition, resolveSelectedTargetTable, selectAuthoredSqlIsCurrent) => (${recoveryReducer});`)(
+  missingTargetMappings, reconcileUploadedTargets, value => value, row => !!row.sourceColumn,
+  value => value.targets.find(table => table.isSelected), () => false,
+);
 const state = {mappings:existing, selectedMappingIds:['saved'], pendingManualEditSnapshots:{saved:{...saved}}, pendingAiMappingReviews:[{mappingId:'saved'}]};
 ensure(state, {payload:targets});
 assert.equal(state.mappings.length, 3);
@@ -67,6 +72,7 @@ const restore = compile(slicePath, `module.exports = (savedMappingEvidence) => {
   const legacyAliasRewrites = new Map();
   const dependencyIsAvailable = () => true;
   const downgradedTargetColumns = [];
+  const libraryRuleNote = (${libraryRuleNoteSource});
   return (${restoreRow});
 };`)(savedMappingEvidence);
 const restored = restore({id:'saved', target_column:'NAME', status:'UNMAPPED',
@@ -77,6 +83,11 @@ assert.equal(restored.status, 'UNMAPPED');
 assert.equal(restored.confidenceScore, 0.97);
 assert.equal(restored.transformationClassification, 'unresolved');
 assert.deepEqual(restored.usedLearningIds, ['learn']);
+const restoredLibrary = restore({id:'library', target_column:'NAME', source_columns:['cte.NAME'],
+  LIBRARY_RULE_ID:'rule-1', LIBRARY_RULE_NAME:'Normalize name', LIBRARY_RULE_VERSION:'3'}, 0);
+assert.equal(restoredLibrary.libraryRuleId, 'rule-1');
+assert.equal(restoredLibrary.libraryRuleName, 'Normalize name');
+assert.equal(restoredLibrary.libraryRuleVersion, 3);
 console.log('Target coverage appends idempotently, preserves edits and quoted identities, and actual reopen hydration retains validation evidence.');
 
 const graphReducers = {};
@@ -134,40 +145,11 @@ console.log('Mixed Auto-map failure preserves mapped expressions, clears process
 
 const pagePath = path.resolve(__dirname, '../src/app/sttm/builder/new/mapping/page.tsx');
 const page = ts.createSourceFile(pagePath, fs.readFileSync(pagePath, 'utf8'), ts.ScriptTarget.Latest, true);
-let autoCompileEffect;
-function visitPage(node) {
-  if (ts.isCallExpression(node) && node.expression.getText(page) === 'useEffect'
-    && node.arguments[0]?.getText(page).includes('lastAutomaticCompileHash.current === compilerContextHash')) autoCompileEffect = node.arguments[0].getText(page);
-  ts.forEachChild(node, visitPage);
-}
-visitPage(page);
-assert.ok(autoCompileEffect);
-const runEffect = compile(pagePath, `module.exports = context => { const {
-  autoCompile, mappingLoading, currentSqlArtifact, isCompilingSql, reviewLoading,
-  savedWorkspaceHydrating, isLoadingProjectAttributes, pendingManualEditSnapshots,
-  draftCount, lastAutomaticCompileHash, compilerContextHash, window, compileCurrentMappingSql
-} = context; return (${autoCompileEffect})(); };`);
-const timers = [];
-let compiles = 0;
-const input = {autoCompile:false, mappingLoading:false, currentSqlArtifact:{source:'generated'}, savedWorkspaceHydrating:false,
-  isLoadingProjectAttributes:false, pendingManualEditSnapshots:{},
-  activeTab:'mapping', isCompilingSql:false, reviewLoading:false, draftCount:1,
-  lastAutomaticCompileHash:{current:null}, compilerContextHash:'current',
-  window:{setTimeout:callback=>{timers.push(callback);return 1;},clearTimeout:()=>{}},
-  compileCurrentMappingSql:()=>{compiles++;}};
-runEffect(input);
-assert.equal(timers.length, 0);
-input.autoCompile = true;
-runEffect(input);
-assert.equal(timers.length, 1);
-timers.shift()();
-assert.equal(compiles, 1);
-assert.equal(input.lastAutomaticCompileHash.current, 'current');
-input.compilerContextHash = 'blocked';
-input.draftCount = 0;
-runEffect(input);
-assert.equal(timers.length, 0);
-console.log('Settled concrete drafts compile independently of validation counts; empty rows do not trigger compilation.');
+const pageText = page.getFullText();
+assert.doesNotMatch(pageText, /lastAutomaticCompileHash|setAutoCompile/);
+assert.match(pageText, /buildWorkingMappingSql\(\{\s*mappings, sourceQuerySql:.*cteDraft\?\.sourceSql/);
+assert.match(pageText, /generatedSql=\{mappingSqlTabText\(generatedEditorSql\)\}/);
+console.log('Workspace SQL is generated from live inputs without automatic compile.');
 
 const reducers = {};
 let captureSource, cloneSource;
@@ -235,3 +217,57 @@ for(const field of ['sources','targets']) {
   assert.notEqual(key('DB.SCHEMA."lower"'),key('DB.SCHEMA."LOWER"'));
 }
 console.log('Real Immer edit/commit invalidates exact literal, escaped quote, quoted identifier and comment newline SQL; legacy keys fail closed.');
+const imported = (name, index = 0) => ({
+  ...blank(name, `upload:${name}:${index}`), targetSqlName: `"${name}"`,
+  status: 'MAPPED', sourceColumn: 'S.VALUE', expression: 'UPPER(S.VALUE)',
+});
+const catalog = [{...blank('TargetColumn'), targetType: 'VARCHAR'}];
+const fromSql = imported('xxxTargetColumn');
+const resolve = (rows, columns = catalog) => reconcileUploadedTargets(rows, columns, row => !!row.sourceColumn);
+const corrected = resolve([fromSql, blank('TargetColumn'), imported('UnknownAlias')]);
+assert.equal(corrected.length, 1);
+assert.equal(corrected[0].targetColumn, 'TargetColumn');
+assert.equal(corrected[0].targetSqlName, '"TargetColumn"');
+const unquoted = {...imported('targetColumn'), targetSqlName:'targetColumn'};
+assert.equal(resolve([unquoted])[0].targetColumn, 'TargetColumn');
+assert.equal(resolve([unquoted])[0].targetSqlName, '"TargetColumn"');
+assert.equal(resolve([imported('targetColumn')])[0].targetColumn, 'TargetColumn');
+assert.equal(corrected[0].expression, 'UPPER(S.VALUE)');
+assert.equal(corrected[0].targetType, 'VARCHAR');
+const exact = imported('TargetColumn');
+assert.deepEqual(resolve([fromSql, exact]), [{...exact, targetType: 'VARCHAR', importedProjectionSqlName: exact.targetSqlName, targetOrdinal: undefined, validation: null}]);
+assert.equal(resolve([fromSql], [blank('TARGETCOLUMN')])[0].targetColumn, 'TARGETCOLUMN');
+assert.deepEqual(resolve([fromSql], [...catalog, blank('TARGETCOLUMN')]), []);
+assert.deepEqual(resolve([fromSql, imported('xxxTargetColumn', 1)]), []);
+const edited = {...blank('TargetColumn'), sourceColumn: 'S.MANUAL'};
+assert.deepEqual(resolve([fromSql, edited]), [edited]);
+const openedUpload = {
+  targets: [{qualifiedName:'D.S.TARGET', isSelected:true}],
+  targetAttributeGroup: {qualifiedName:'D.S.TARGET'},
+  mappings: [fromSql, imported('UnknownAlias')],
+  unassignedSqlExpressions: [],
+  selectedMappingIds: [fromSql.id, 'upload:UnknownAlias:0'],
+};
+ensure(openedUpload, {payload:catalog});
+assert.deepEqual(openedUpload.mappings.map(row => row.targetColumn), ['TargetColumn']);
+assert.deepEqual(openedUpload.selectedMappingIds, [fromSql.id]);
+assert.deepEqual(openedUpload.unassignedSqlExpressions.map(row => row.targetColumn), ['UnknownAlias']);
+ensure(openedUpload, {payload:catalog});
+assert.equal(openedUpload.unassignedSqlExpressions.length, 1);
+
+const mixedNames = ['BillingStreet', 'OwnerId', 'Transaction_Firm__c', ...Array.from({length: 32}, (_, i) => `Column${i}`)];
+const initialSqlRows = [imported('FINSERV__STATUS__C'), {...imported('Name'), targetSqlName:'Name'},
+  ...mixedNames.map(name => imported(name)), ...['ShippingStreet', 'ShippingPostalCode', 'BillingStateCode'].map(name => imported(name))];
+const physicalTargets = ['FINSERV__STATUS__C', 'NAME', ...mixedNames.map(name => name.toUpperCase())].map(name => blank(name));
+const review = [];
+const mapped = reconcileUploadedTargets(initialSqlRows, physicalTargets, row => !!row.expression, review);
+assert.equal(initialSqlRows.length, 40);
+assert.equal(mapped.length, 37);
+assert.equal(review.length, 3);
+assert.equal(mapped.find(row => row.targetColumn === 'BILLINGSTREET').importedProjectionSqlName, '"BillingStreet"');
+assert.ok(mapped.every(row => row.expression === 'UPPER(S.VALUE)'));
+assert.deepEqual(review.map(row => row.targetColumn), ['ShippingStreet', 'ShippingPostalCode', 'BillingStateCode']);
+const collisionReview = [];
+const collision = reconcileUploadedTargets([imported('ownerid'), imported('OwnerId')], [blank('OWNERID')], row => !!row.expression, collisionReview);
+assert.deepEqual(collision, []);
+assert.equal(collisionReview.length, 2);

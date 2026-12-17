@@ -13,7 +13,7 @@ function load(relative) {
   }).outputText, filename);
   return loaded.exports;
 }
-const { hydrateBuilderFromSql } = load('../src/features/sttm/source-target/sql-hydration.ts');
+const { hydrateBuilderFromSql, toRootGroups } = load('../src/features/sttm/source-target/sql-hydration.ts');
 const tables = ['A', 'B'].map(name => ({id: `D.S.${name}`, database: 'D', schema: 'S', name,
   columns: [{name:'ID'}, {name:'TS'}, {name:'ACTIVE'}, {name:'NAME'}]}));
 const hydrated = hydrateBuilderFromSql("SELECT a.ID, UPPER(a.NAME) AS CLEAN FROM D.S.A a LEFT JOIN D.S.B b ON a.ID=b.ID WHERE a.ACTIVE=TRUE QUALIFY ROW_NUMBER() OVER(PARTITION BY a.ID ORDER BY a.TS)=1 ORDER BY a.ID DESC NULLS FIRST LIMIT 5", tables);
@@ -38,7 +38,7 @@ assert.throws(()=>selectedDerivedClosure([{id:'f',isSelected:true,parentDerivedS
 assert.throws(()=>selectedDerivedClosure([{id:'f',isSelected:true,parentDerivedSourceIds:['f']}]), /Cyclic/);
 console.log('SQL hydration and dependency closure regressions passed.');
 
-const {bindScopeRelations, localScopeSourceTables, scopeProjection, scopeSelectedColumns} = load('../src/features/sttm/source-target/scoped-sql-editor.ts');
+const {bindScopeRelations, localScopeSourceTables, scopedPhysicalTableId, scopeProjection, scopeSelectedColumns} = load('../src/features/sttm/source-target/scoped-sql-editor.ts');
 const ref = (qualifier, name) => ({qualifier, name, name_sql:name, quoted:false, qualifier_quoted:false});
 const direct = ref('a', 'ID');
 const scope = {
@@ -88,8 +88,21 @@ const allColumns=scopeSelectedColumns(starScope,binding,tables);
 assert.equal(scopeProjection(starScope,binding,tables,{'D.S.A':['ID']},allColumns),'a."ID"');
 assert.throws(()=>scopeProjection(starScope,binding,tables.map(table=>({...table,columns:[]})),
   {'D.S.A':['ID']},{}),/complete source-column catalog/);
-const selfJoin={...scope,relations:[scope.relations[0],{...scope.relations[0],relation_instance_id:'r1',alias:'b'}]};
-assert.throws(()=>bindScopeRelations(selfJoin,tables),/same table more than once/);
+const selfJoin = {...scope, relations: [scope.relations[0], {
+  ...scope.relations[0], relation_instance_id: 'r1', alias: 'b', alias_sql: 'b', sql: 'D.S.A AS b',
+}]};
+const selfBinding = bindScopeRelations(selfJoin, tables);
+const [leftId, rightId] = selfBinding.relationIds.values();
+assert.notEqual(leftId, rightId);
+assert.equal(scopedPhysicalTableId(leftId), 'D.S.A');
+assert.equal(scopedPhysicalTableId(rightId), 'D.S.A');
+assert.equal(selfBinding.references[rightId], 'D.S.A AS b');
+assert.deepEqual([selfBinding.joins[0].leftTableId, selfBinding.joins[0].rightTableId], [leftId, rightId]);
+const filters = toRootGroups('a.ACTIVE = TRUE AND b.ACTIVE = FALSE',
+  new Map([['a', leftId], ['b', rightId]]), selfBinding.instanceTables);
+assert.deepEqual(filters[0].children.map(child => child.field), ['SQL_ALIAS.a.ACTIVE', 'SQL_ALIAS.b.ACTIVE']);
+const selfSelected = scopeSelectedColumns(selfJoin, selfBinding, tables);
+assert.match(scopeProjection(selfJoin, selfBinding, tables, {...selfSelected, [rightId]: ['NAME']}, selfSelected), /b\."NAME"/);
 const ambiguousScope={...scope,relations:[{...scope.relations[0],relation_name:'A',identifier_parts:[{name:'A',quoted:false}]}]};
 assert.throws(()=>bindScopeRelations(ambiguousScope,[...tables,{...tables[0],id:'D.OTHER.A',schema:'OTHER'}]),/Ambiguous/);
 console.log('Canonical full-join predicates, output aliases, computed outputs and wildcard edits passed.');

@@ -1,11 +1,11 @@
-import { selectionValidationSignature, readSourceValidation, firmValuesSignature, type SourceValidation } from "../shared/validation-context";
+import { selectionValidationSignature, sourcePreparationSignature, readSourceValidation, firmValuesSignature, type SourceValidation } from "../shared/validation-context";
 import { rowMappingStatus, rowValidationIsCurrent, validatedRow, completeMappingDefinition, hasMappingDefinition } from "../shared/row-validation-state";
 import { definitionKey, previousMappingCandidate, currentValidationCandidate, reviewCatalog, concreteCandidate } from "@/features/sttm/mapping/mapping-review-model";
 import { mappingReviewSummary } from "@/features/sttm/mapping/mapping-review-summary";
 import { rankedRowCandidates, candidateRowUpdates, candidateConfidence, candidatePolicyCompatible, refreshCandidateValidation, type CandidateValidationFailure, aiUndoSnapshot } from "@/features/sttm/mapping/sheet-candidates";
 import type { AutoMapCandidate, AutoMapSuggestion } from "@/types/api-contract";
 import { sqlTableReference } from '@/features/sttm/shared/sql-identifiers';
-import { sqlIdentifierKey } from '@/features/sttm/shared/sql-identifiers';
+import { sqlIdentifierKey, sqlIdentifierParts, sqlIdentifierSuffixMatches } from '@/features/sttm/shared/sql-identifiers';
 import { sha256 } from "@noble/hashes/sha256";
 import { createSlice, createAsyncThunk, createAction, type PayloadAction } from "@reduxjs/toolkit";
 import { getApiErrorMessage } from "@/api/axiosInstance";
@@ -15,7 +15,7 @@ import { dbService } from "@/services/dbService";
 import { restoreImportedPhysicalInstances } from "@/features/sttm/shared/imported-physical-instances";
 import { workbenchService, type TableRef } from "@/services/workbenchService";
 import {
-  type PreparedWorkspaceContext,
+  preparedContextService, type PreparedWorkspaceContext,
 } from "@/services/preparedContextService";
 import { authService } from "@/services/authService";
 import { getSttmBuilderAssistantPage } from "@/features/sttm/shared/sttm-builder-routes";
@@ -76,10 +76,12 @@ import { selectedDerivedRelations } from "@/features/sttm/shared/derived-source-
 import { hydrateDerivedColumns } from "@/features/sttm/shared/derived-source-columns";
 import {
   buildWorkbenchContextSnapshot,
+  relationshipItems,
   type WorkbenchCheckpoint,
 } from "@/features/sttm/context/workbench-context";
 import {
   buildLegacyAliasRewrites,
+  readablePreviewSql,
   relationAliasFor,
   rewriteLegacyAliasReference,
 } from "@/features/sttm/mapping/relation-alias";
@@ -88,8 +90,8 @@ import {
   computeAuthoredSqlSemanticKey,
 } from "@/features/sttm/mapping/authored-sql-key";
 import { normalizeCompilerContextHash, savedCompilerSemanticContext } from "@/features/sttm/mapping/mapping-sql-artifact";
-import { derivedDefinitionSql, derivedSqlAlias } from "@/features/sttm/mapping/mapping-utils";
-import { missingTargetMappings, savedMappingEvidence } from "@/features/sttm/shared/mapping-row-recovery";
+import { buildCteDraft, buildFallbackSourceQuerySql, buildWorkingMappingSql, derivedDefinitionSql, derivedSqlAlias } from "@/features/sttm/mapping/mapping-utils";
+import { bindImportedExpression, missingTargetMappings, reconcileUploadedTargets, savedMappingEvidence } from "@/features/sttm/shared/mapping-row-recovery";
 
 export {
   collectSelectedSourceQualifiedNames,
@@ -142,6 +144,15 @@ function authoredSqlKeyFromState(state: SttmBuilderState): string {
   });
 }
 
+/** Display-only baseline. Never an execution/validation proof. */
+export function compiledSqlDisplayKey(state: SttmBuilderState): string {
+  return JSON.stringify([state.activeProjectId, state.activeSttmId, state.sourceQuerySql, authoredSqlKeyFromState(state)]);
+}
+export function selectRetainedCompiledSql(state: SttmBuilderState): string | null {
+  return state.compiledMappingDisplayKey === compiledSqlDisplayKey(state)
+    ? state.compiledMappingScriptSql || state.compiledMappingPreviewSql || null : null;
+}
+
 /** Authored SQL is authoritative only while the workspace still matches its key. */
 export function selectAuthoredSqlIsCurrent(state: SttmBuilderState): boolean {
   return authoredSqlIsCurrent(state.mappingSql, state.authoredSqlSemanticKey, {
@@ -156,6 +167,42 @@ export function selectAuthoredSqlIsCurrent(state: SttmBuilderState): boolean {
     sourceOrderBySql: state.sourceOrderBySql,
     sourceQueryModifiers: state.sourceQueryModifiers,
   });
+}
+
+/** For assistant context only. Live workspace SQL carries no validation authority. */
+export function selectAssistantMappingSql(state: SttmBuilderState) {
+  if (selectAuthoredSqlIsCurrent(state)) {
+    return { mappingSql: state.mappingSql, mappingPreviewSql: state.mappingPreviewSql };
+  }
+  const compiled = selectRetainedCompiledSql(state);
+  if (compiled && state.compiledMappingReady) {
+    return { mappingSql: compiled, mappingPreviewSql: state.compiledMappingPreviewSql };
+  }
+  const sourceTables = resolveSelectedSourceTables(state);
+  const baseSql = buildFallbackSourceQuerySql({
+    sourceQuerySql: state.sourceQuerySql,
+    sourceTables: sourceTables.map(table => makeTableRef(table.qualifiedName)),
+    derivedSources: state.derivedSources.filter(source => source.isSelected),
+    relationships: relationshipItems(state.relationships),
+    drivingTable: qualifiedTableRefOrNull(state.drivingTableId),
+  });
+  const graph = buildRelationGraph(sourceTables, state.derivedSources, state.relationships,
+    state.mappings, [], state.sourceQueryModifiers);
+  const hasMappings = state.mappings.some(hasMappingDefinition);
+  const cte = hasMappings && buildCteDraft({
+    graph, drivingId: state.drivingTableId, mappings: state.mappings,
+    filterSql: state.sourceFilterSql, groupBySql: state.sourceGroupBySql, orderBySql: state.sourceOrderBySql,
+  });
+  const sql = cte && cte.status !== 'blocked' ? cte.sql : buildWorkingMappingSql({
+    mappings: state.mappings, sourceQuerySql: baseSql, sourceQueryModifiers: state.sourceQueryModifiers,
+    sourceFilterSql: state.sourceFilterSql, sourceGroupBySql: state.sourceGroupBySql, sourceOrderBySql: state.sourceOrderBySql,
+  });
+  const mappingSql = readablePreviewSql(sql, graph.nodes.map(node => ({
+    identity: node.relation_id,
+    alias: node.alias,
+    displaySeed: node.table?.table ?? state.derivedSources.find(source => source.id === node.relation_id)?.sourceName,
+  })));
+  return { mappingSql: hasMappings ? mappingSql : null, mappingPreviewSql: (hasMappings || baseSql) ? mappingSql : null };
 }
 
 function snapshotTableFqn(value: unknown): string | null {
@@ -405,6 +452,8 @@ function buildRelationGraph(
       ...(source.definitionSourceId ? { definition_relation_id: source.definitionSourceId } : {}),
       physical_view_name: source.physicalViewName ?? null,
       sql_text: derivedDefinitionSql(source) || null,
+      definition_sql: source.definitionSql ?? null,
+      query_scope: source.queryScope ?? null,
       original_cte_name: String(source.queryScope?.name_sql ?? source.queryScope?.name ?? source.sourceName),
       output_columns: source.outputColumns ?? source.previewColumns?.map((column) => ({
         name: column.name,
@@ -1217,8 +1266,8 @@ function buildPendingAiMappingReviewRows(
       confidenceScore: mapping.confidenceScore ?? (sourceAttributes.length ? 0.9 : 0.72),
       confidenceReason:
         sourceAttributes.length > 0
-          ? "The rule is scoped to the current mapping context and is ready for review."
-          : "The rule was generated for the current target attribute and still needs source review.",
+          ? "The rule uses the current mapping context."
+          : "The rule was generated for the current target attribute; its source is not specified.",
       candidateSourceAttributes: mapping.candidateSourceColumns ?? [],
       unmatchedReason: mapping.unmatchedReason ?? null,
       preprocessingRule: responseRule.rule,
@@ -1250,7 +1299,7 @@ function buildPendingAiMappingReviewRows(
         targetColumn: mapping.targetColumn,
         sourceAttributes,
         confidenceScore: mapping.confidenceScore ?? (sourceAttributes.length ? 0.9 : 0.72),
-        confidenceReason: "Matched the generated rule to the current target attribute for review.",
+        confidenceReason: "Matched the generated rule to the current target attribute.",
         candidateSourceAttributes: mapping.candidateSourceColumns ?? [],
         unmatchedReason: mapping.unmatchedReason ?? null,
         preprocessingRule: responseRule.rule,
@@ -1460,7 +1509,9 @@ function applyMappingSuggestion(mapping: MappingState, suggestion: PendingAiMapp
     || (mappingMode === "source" && !["DIRECT", "IDENTITY"].includes(nextRule.toUpperCase())
         && !shouldPersistExpression);
   const applicable = !requiresReview && (
-    (mappingMode === "constant" && mapping.constantValue !== null)
+    (mappingMode === "source" && shouldPersistExpression && "artifactType" in suggestion
+      && ["transformation_rules", "deep_transformation_rule"].includes(suggestion.artifactType ?? ""))
+    || (mappingMode === "constant" && mapping.constantValue !== null)
     || (mappingMode === "attribute" && Boolean(mapping.attributeName))
     || sourceAttributes.length > 0);
   mapping.status = rowMappingStatus(mapping);
@@ -1603,9 +1654,12 @@ export function autoMapCompletionCounts(state: SttmBuilderState, targetNames: st
   void _unresolved; // Count unresolved rows from the resulting state, not model estimates.
   const run = state.autoMapRun;
   const rows = state.mappings.filter(row => targetNames.some(name => normalizeTargetKey(name) === normalizeTargetKey(row.targetColumn)));
+  const original = (id: string) => run?.requestId === requestId ? run.baseline[id] : undefined;
+  const current = rows.filter(row => row.aiGeneration?.generationId === requestId);
+  // Old durable jobs retain their original review-queue counting contract.
+  if (!current.length && !rows.some(row => row.aiGeneration)) {
   const pending = state.pendingAiMappingReviews.filter(review => review.autoMapRunId === requestId
     && targetNames.some(name => normalizeTargetKey(name) === normalizeTargetKey(review.targetColumn)));
-  const original = (id: string) => run?.requestId === requestId ? run.baseline[id] : undefined;
   return {
     newMappings: rows.filter(row => {
       const baseline = original(row.id);
@@ -1621,14 +1675,38 @@ export function autoMapCompletionCounts(state: SttmBuilderState, targetNames: st
     }).length,
     unresolved: rows.filter(row => rowMappingStatus(row, selectionValidationSignature(state)) === "UNMAPPED").length,
   };
+  }
+  const count = (outcome: string) => current.filter(row => row.aiGeneration?.outcome === outcome).length;
+  const supported = current.filter(row => row.aiGeneration?.supportedProposal).length;
+  return {
+    requested: targetNames.length,
+    processed: current.length,
+    supportedProposals: supported,
+    newMappings: count("applied"),
+    replaced: count("replaced"),
+    unchanged: count("unchanged"),
+    heldForEdits: count("held"),
+    withoutSupportedProposal: targetNames.length - supported,
+    newProposals: current.filter(row => row.aiGeneration?.supportedProposal && !autoMapHasDefinition(original(row.id) ?? {} as MappingState)).length,
+    replacementProposals: current.filter(row => row.aiGeneration?.supportedProposal && autoMapHasDefinition(original(row.id) ?? {} as MappingState)).length,
+    preservedDefinitions: rows.filter(row => autoMapHasDefinition(original(row.id) ?? {} as MappingState)
+      && !["applied", "replaced"].includes(row.aiGeneration?.generationId === requestId ? row.aiGeneration.outcome : "")).length,
+    unresolved: targetNames.length - supported,
+  };
 }
 
 export function autoMapCompletionMessage(total: number, counts: {
   newMappings: number; newProposals: number; replacementProposals: number; preservedDefinitions: number; unresolved: number;
+  replaced?: number; unchanged?: number; heldForEdits?: number; supportedProposals?: number;
 }) {
-  return `Auto-map processed ${total} targets: ${counts.newMappings} new draft mappings applied, ${counts.newProposals} new proposals, `
+  if (counts.replaced === undefined) {
+  return `Auto-map processed ${total} targets: ${counts.newMappings} new mappings applied, ${counts.newProposals} new proposals, `
     + `${counts.replacementProposals} replacement proposals available, ${counts.preservedDefinitions} existing definitions retained, `
     + `${counts.unresolved} with no suggestion returned.`;
+  }
+  return `Auto-map processed ${total} targets: ${counts.newMappings} new mappings applied, ${counts.replaced ?? 0} definitions replaced, `
+    + `${counts.unchanged ?? 0} reevaluated and unchanged, ${counts.heldForEdits ?? 0} held for your edits, `
+    + `${counts.unresolved} without a supported proposal.`;
 }
 
 function formatAutoMappingReview(review: AutoMapPreservationReview): string {
@@ -1749,6 +1827,7 @@ export type SttmBuilderState = {
     valuesRevision?: string;
     manualEditsDuringRun?: string[];
     deliveryTrace?: Array<{stage: string; at: number; checkpoint: string}>;
+    processedTargetNames?: string[];
   } | null;
   sourceQueryModifiers?: Record<string, string>;
   sourceDatabases: DatabaseNode[];
@@ -1822,6 +1901,7 @@ export type SttmBuilderState = {
   sourceOrderBySql: string;
 
   mappings: MappingState[];
+  unassignedSqlExpressions: MappingState[];
   selectedMappingIds: string[];
   /**
    * Snapshots of mapping rows before the user's first edit in the current
@@ -1842,6 +1922,7 @@ export type SttmBuilderState = {
   compiledMappingSql: string;
   compiledMappingPreviewSql: string;
   compiledMappingContextHash: string | null;
+  compiledMappingDisplayKey?: string | null;
   // Workspace signature (see mapping-validation.ts) of the last Compile & Validate that
   // the backend reported as execution-ready. Publishing requires it to match the current
   // workspace. Persisted through the snapshot's validation_history.
@@ -1851,6 +1932,7 @@ export type SttmBuilderState = {
   isPreProcessModalOpen: boolean;
   activeMappingId: string | null;
   pendingAiMappingReviews: PendingAiMappingReview[];
+  aiMappingReviewApplying?: "one" | "all" | null;
   autoMapStatusMessage: string | null;
   autoMapProcessingIds: string[];
   // Advisory only: mapped rows whose saved source relations were not resolvable
@@ -1872,6 +1954,8 @@ export type SttmBuilderState = {
   openSttmTargetPage: string | null;
   openSttmErrorMessage: string | null;
   openSttmRequestId: string | null;
+  attributePendingRequests: Record<string, boolean>;
+  attributeErrors: Record<string, string>;
   attributeRequestIds: { source: string | null; target: string | null };
   relationshipRequestId: string | null;
   relationshipScopeKey?: string;
@@ -1899,13 +1983,17 @@ export function snapshotFromState(
 ) {
   const selectedSources = resolveSelectedSourceTables(state);
   const target = resolveSelectedTargetTable(state) ?? null;
+  const assistantRequest = action === "assistant.requested";
+  const includeConversation = assistantRequest || action === "transformation.requested";
+  const sql = assistantRequest ? selectAssistantMappingSql(state) : state;
+  const includeCompiledSql = !assistantRequest || Boolean(selectRetainedCompiledSql(state));
   return buildWorkbenchContextSnapshot({
     action,
     milestone: options.milestone,
     page: options.page ?? (state.targetAttributeGroup ? "mapping" : "builder"),
     surface: options.surface ?? (state.targetAttributeGroup ? "MAPPING" : "SOURCE_SELECTION"),
     sessionId: state.session ? String(state.session.user_id) : null,
-    threadId: state.agentThreadId,
+    threadId: includeConversation ? state.agentThreadId : null,
     projectId: state.activeProjectId,
     projectName: state.activeProjectName,
     sttmId: state.activeSttmId,
@@ -1925,18 +2013,19 @@ export function snapshotFromState(
     sourceFilterGroups: state.sourceFilterGroups,
     sourceQueryModifiers: state.sourceQueryModifiers,
     mappings: state.mappings,
+    unassignedSqlExpressions: state.unassignedSqlExpressions,
     selectedMappingIds: state.selectedMappingIds,
     activeMappingId: state.activeMappingId,
-    mappingSql: state.mappingSql,
+    mappingSql: sql.mappingSql,
     authoredSqlSemanticKey: state.authoredSqlSemanticKey,
     unresolvedSourceTables: state.unresolvedSourceTables,
-    mappingPreviewSql: state.mappingPreviewSql,
+    mappingPreviewSql: sql.mappingPreviewSql,
     mappingSqlVariant: state.mappingSqlVariant,
-    compiledMappingSql: state.compiledMappingSql,
-    compiledMappingScriptSql: state.compiledMappingScriptSql,
-    compiledMappingReady: state.compiledMappingReady,
-    compiledMappingPreviewSql: state.compiledMappingPreviewSql,
-    compiledMappingContextHash: state.compiledMappingContextHash,
+    compiledMappingSql: includeCompiledSql ? state.compiledMappingSql : null,
+    compiledMappingScriptSql: includeCompiledSql ? state.compiledMappingScriptSql : null,
+    compiledMappingReady: includeCompiledSql && state.compiledMappingReady,
+    compiledMappingPreviewSql: includeCompiledSql ? state.compiledMappingPreviewSql : null,
+    compiledMappingContextHash: includeCompiledSql ? state.compiledMappingContextHash : null,
     semanticContextItems: state.semanticContextItems,
     sqlValidatedSignature: state.sqlValidatedSignature,
     sourceValidation: state.sourceValidation,
@@ -1948,7 +2037,7 @@ export function snapshotFromState(
     semanticStatus: state.semanticStatus,
     semanticViewName: options.semanticViewName ?? state.semanticViewName,
     semanticLineage: state.semanticLineage,
-    conversationHistory: state.chatMessages,
+    conversationHistory: includeConversation ? state.chatMessages : [],
     mappingArtifacts: state.pendingAiMappingReviews.map(review => ({ ...review })),
     autoMapOutcome: state.autoMapOutcome ?? (state.mappingSuggestions.length ? {
       provenance: "browser_recovered_proposals",
@@ -1956,12 +2045,12 @@ export function snapshotFromState(
       sttm_id: state.activeSttmId,
       proposals: state.mappingSuggestions,
     } : null),
-    assistantMemory: {
+    assistantMemory: includeConversation ? {
       owner_id: state.session ? String(state.session.user_id) : null,
       project_id: state.activeProjectId,
       sttm_id: state.activeSttmId,
       logical_conversation_id: state.agentLogicalConversationId,
-    },
+    } : null,
     scopeType: options.scopeType,
     candidateAction: options.candidateAction,
     browsingContext: options.browsingContext,
@@ -2006,13 +2095,13 @@ export function preparedWorkspaceSnapshot(
     auto_map_outcome: null,
   };
   const filters = (preparedWorkspace.filters ?? {}) as Record<string, unknown>;
-  // Empty compiled SQL is meaningful but cannot mask authored SQL. Each
+  // Compiled output cannot mask authored SQL or invalidate cached evidence. Each
   // representation has a separate dependency in prepared-context reuse.
   const sqlRepresentations = {
-    compiled: preparedWorkspace.compiled_mapping_sql ?? null,
     authored: preparedWorkspace.raw_mapping_sql ?? null,
-    mapping: preparedWorkspace.mapping_sql ?? null,
-    preview: preparedWorkspace.mapping_preview_sql ?? null,
+    legacyAuthored: preparedWorkspace.mapping_sql
+      && preparedWorkspace.mapping_sql !== preparedWorkspace.compiled_mapping_sql
+      ? preparedWorkspace.mapping_sql : null,
   };
   const dependency = {
     project_id: preparedWorkspace.project_id ?? null,
@@ -2028,7 +2117,8 @@ export function preparedWorkspaceSnapshot(
     relationships: preparedWorkspace.relationships ?? [],
     relation_graph: preparedWorkspace.relation_graph ?? null,
     mapping_intent: preparedWorkspace.mapping_intent ?? null,
-    mapping_rows: preparedWorkspace.mapping_rows ?? [],
+    mapping_rows: ((preparedWorkspace.mapping_rows ?? []) as Array<Record<string, unknown>>)
+      .map(row => ({target_column: row.target_column, target_type: row.target_type ?? null})),
     filters: {
       filter_sql: filters.filter_sql ?? null,
       base_query_sql: filters.base_query_sql ?? null,
@@ -2104,6 +2194,7 @@ export type PersistedSttmBuilderSession = {
   sourceGroupBySql: string;
   sourceOrderBySql: string;
   mappings: MappingState[];
+  unassignedSqlExpressions?: MappingState[];
   sourceQueryModifiers?: Record<string, string>;
   selectedMappingIds: string[];
   mappingSql: string;
@@ -2116,6 +2207,7 @@ export type PersistedSttmBuilderSession = {
   compiledMappingSql: string;
   compiledMappingPreviewSql: string;
   compiledMappingContextHash: string | null;
+  compiledMappingDisplayKey?: string | null;
   sqlValidatedSignature?: string | null;
   sourceValidation?: SourceValidation | null;
   validationValuesSignature?: string | null;
@@ -2133,6 +2225,7 @@ export type PersistedSttmBuilderSession = {
 };
 
 const autoMapBatchesInitialized = createAction<{
+  requestId?: string;
   totalCount: number;
 }>("sttmBuilder/autoMapBatchesInitialized");
 
@@ -2156,6 +2249,7 @@ const autoMapBatchApplied = createAction<{
 }>("sttmBuilder/autoMapBatchApplied");
 
 const autoMapBatchFailed = createAction<{
+  requestId?: string;
   completedMappingIds: string[];
   processedCount: number;
   totalCount: number;
@@ -2239,11 +2333,11 @@ function extractAssistantDisplayText(
       (rootMessage.includes("{")
         ? rootMessage.slice(0, rootMessage.indexOf("{")).trim()
         : rootMessage);
-    const lines = ["## Derived Source Ready"];
+    const lines = ["## Derived Source Draft"];
 
-    if (requestSummary) {
+    if (requestSummary && !/```|^\s*(?:WITH|SELECT)\b/i.test(requestSummary)) {
       lines.push(`- **What I generated:** ${requestSummary}`);
-    } else if (detailText && !looksLikeEmbeddedAgentEnvelope(detailText)) {
+    } else if (detailText && !looksLikeEmbeddedAgentEnvelope(detailText) && !/```|^\s*(?:WITH|SELECT)\b/im.test(detailText)) {
       lines.push(`- **What I generated:** ${detailText}`);
     }
     if (sourceNameSuggestion) {
@@ -2323,6 +2417,7 @@ const initialLoadState: BuilderLoadState = {
   relationships: "idle",
   autoMap: "idle",
   chat: "idle",
+  derivedSources: "idle",
 };
 
 const initialErrorState: BuilderErrorState = {
@@ -2450,6 +2545,7 @@ const initialState: SttmBuilderState = {
   sourceOrderBySql: "",
 
   mappings: [],
+  unassignedSqlExpressions: [],
   selectedMappingIds: [],
   pendingManualEditSnapshots: {},
   autoMapBlockedByManualEdits: false,
@@ -2469,6 +2565,7 @@ const initialState: SttmBuilderState = {
   isPreProcessModalOpen: false,
   activeMappingId: null,
   pendingAiMappingReviews: [],
+  aiMappingReviewApplying: null,
   autoMapStatusMessage: null,
   autoMapProcessingIds: [],
   pendingSourceReconciliation: [],
@@ -2486,6 +2583,8 @@ const initialState: SttmBuilderState = {
   openSttmTargetPage: null,
   openSttmErrorMessage: null,
   openSttmRequestId: null,
+  attributePendingRequests: {},
+  attributeErrors: {},
   attributeRequestIds: { source: null, target: null },
   relationshipRequestId: null,
 };
@@ -2527,8 +2626,7 @@ export function autoMapScope(state: SttmBuilderState, options?: AutoMapOptions) 
     || rows.some((row,index) => rows.some((other,j) => j !== index && normalizeTargetKey(other.targetColumn) === normalizeTargetKey(row.targetColumn))))
     throw new Error("No valid current target scope is available for Auto-map.");
   // The visible no-checkbox action reevaluates every target. Preserve-only
-  // completion/retry remain explicit compatibility operations, never a silent
-  // fallback when all-target reevaluation is unsupported by the server.
+  // completion/retry remain explicit compatibility operations.
   const reevaluateAll = options?.action === "reeval_all" || (!ids.length && options?.action == null);
   const existing = reevaluateAll || ids.length
     ? rows.filter(row => names.some(name => normalizeTargetKey(name) === normalizeTargetKey(row.targetColumn)) && autoMapHasDefinition(row)).map(row => row.targetColumn) : [];
@@ -2580,26 +2678,33 @@ export function autoMapTargetOutcomeCodes(response: STTMBuilderEnvelopeResponse)
 }
 
 export function autoMapSourceInputs(state: SttmBuilderState): string {
+  const derivedIds = new Set((state.derivedSources ?? []).filter(source => source.isSelected).map(source => source.id));
+  const pending = [...derivedIds];
+  while (pending.length) {
+    const id = pending.pop();
+    const source = (state.derivedSources ?? []).find(item => item.id === id);
+    for (const parent of source?.parentDerivedSourceIds ?? source?.derivedSourceIds ?? []) {
+      if (!derivedIds.has(parent)) { derivedIds.add(parent); pending.push(parent); }
+    }
+  }
   return stablePreparedContextValue({
     project: state.activeProjectId, sttm: state.activeSttmId,
-    sources: (state.sources ?? []).filter(source => source.isSelected).map(source => source.qualifiedName).sort(),
+    sources: (state.sources ?? []).filter(source => source.isSelected).map(source => source.tableId?.startsWith("sql-instance:") ? `${source.tableId}:${source.qualifiedName}` : source.qualifiedName).sort(),
     target: (state.targets ?? []).filter(target => target.isSelected).map(target => target.qualifiedName),
-    sourceColumns: state.sourceAttributeGroups,
+    // Loaded catalog/count metadata is evidence, not an authored selection.
     targetColumns: state.targetAttributeGroup?.columns.map(column => ({name: column.name, type: column.type})),
-    derived: state.derivedSources, joins: state.relationships, driver: state.drivingTableId,
-    authoredSql: state.mappingSql, compiledSql: state.compiledMappingSql, sourceSql: state.sourceQuerySql,
+    derived: (state.derivedSources ?? []).filter(source => derivedIds.has(source.id)).map(source => ({
+      id: source.id, sql: source.sqlText, definition: source.definitionSql, scope: source.queryScope,
+      selectedColumns: source.selectedColumnsByTable, view: source.physicalViewName,
+    })), joins: state.relationships, driver: state.drivingTableId,
+    authoredSql: state.mappingSql === state.compiledMappingSql ? null : state.mappingSql, sourceSql: state.sourceQuerySql,
     filter: state.sourceFilterSql, groups: state.sourceFilterGroups, groupSql: state.sourceGroupBySql,
     orderSql: state.sourceOrderBySql, modifiers: state.sourceQueryModifiers, mappingIntent: state.mappingIntent,
   });
 }
 
 export function autoMapSharedInputs(state: SttmBuilderState): string {
-  return stablePreparedContextValue({ source: autoMapSourceInputs(state),
-    semanticBundle: state.semanticBundleId, semanticHash: state.semanticBundleHash,
-    semanticContext: state.semanticContextItems, semanticLineage: state.semanticLineage,
-    learningContextId: state.learningContextId, learningContextHash: state.learningContextHash,
-    values: state.validationValuesSignature,
-  });
+  return autoMapSourceInputs(state);
 }
 
 export function autoMapInputsMatch(state: SttmBuilderState): boolean {
@@ -2607,7 +2712,7 @@ export function autoMapInputsMatch(state: SttmBuilderState): boolean {
 }
 
 export function autoMapValuesSignature(values: unknown[]): string {
-  return stablePreparedContextValue(values.map(value => stablePreparedContextValue(value)).sort());
+  return firmValuesSignature(values as Array<Record<string, unknown>>);
 }
 
 function autoMapReviewIsApplicable(mapping: MappingState, review: PendingAiMappingReview): boolean {
@@ -2860,6 +2965,12 @@ function applyAutoMapResponseToState(
     // while this request was running. Suggestions remain available for review.
     if (state.autoMapRun?.targetNames && !state.autoMapRun.targetNames.some(name => normalizeTargetKey(name) === normalizeTargetKey(mapping.targetColumn))) continue;
     if (failedTargets.has(normalizeTargetKey(mapping.targetColumn))) {
+      const generationId = state.autoMapRun?.requestId ?? response.request_id;
+      // Record a terminal unfinished outcome, while retaining any successful
+      // receipt already applied for this generation.
+      if (draftResults && generationId && !(mapping.aiGeneration?.generationId === generationId && mapping.aiGeneration.supportedProposal)) {
+        mapping.aiGeneration = {generationId, supportedProposal: false, outcome: "unsupported"};
+      }
       restoreAutoMapStatus(state, mapping);
       continue;
     }
@@ -2867,28 +2978,37 @@ function applyAutoMapResponseToState(
     if (rowResult && ((Array.isArray(rowResult.candidates) && rowResult.candidates.length > 0)
       || response.meta?.automap_sheet_candidates_v1 === true)) {
       const expected = state.autoMapRun?.expectedInputs[mapping.id];
-      if (state.autoMapRun?.manualEditsDuringRun?.includes(mapping.id)
+      const heldForEdits = Boolean(state.autoMapRun?.manualEditsDuringRun?.includes(mapping.id)
         || state.pendingManualEditSnapshots[mapping.id]
-        || (expected !== undefined && expected !== autoMapInputSignature(mapping))) continue;
+        || (expected !== undefined && expected !== autoMapInputSignature(mapping)));
       const original = state.autoMapRun?.baseline[mapping.id] ?? mapping;
-      const protectedDefinition = Boolean(original.manuallySaved || original.manuallyEditedAfterAutoMap
+      // A fresh button run explicitly authorizes replacing saved definitions.
+      // Only edits made after its baseline was captured hold the returned draft.
+      const explicitRegeneration = Boolean(state.autoMapRun?.targetNames?.some(name => normalizeTargetKey(name) === normalizeTargetKey(mapping.targetColumn)));
+      const protectedDefinition = heldForEdits || (!explicitRegeneration && Boolean(original.manuallySaved || original.manuallyEditedAfterAutoMap
         || original.aiReviewStatus === "confirmed" || original.aiReviewStatus === "edited"
         || mapping.manuallySaved || mapping.manuallyEditedAfterAutoMap
         || mapping.aiReviewStatus === "confirmed" || mapping.aiReviewStatus === "edited"
-        || (autoMapHasDefinition(original) && original.aiReviewStatus !== "unreviewed"));
+        || (autoMapHasDefinition(original) && original.aiReviewStatus !== "unreviewed")));
+      const generationId = state.autoMapRun?.requestId ?? response.request_id;
       const historical = (mapping.aiCandidates ?? []).filter(candidate => !candidatePolicyCompatible(candidate));
-      const fresh = rankedRowCandidates(rowResult.candidates ?? []);
+      const incoming = rankedRowCandidates(rowResult.candidates ?? []);
+      const fresh = incoming.length || mapping.aiGeneration?.generationId !== generationId ? incoming
+        : rankedRowCandidates((mapping.aiCandidates ?? []).filter(candidatePolicyCompatible));
       mapping.aiCandidates = [...fresh, ...historical];
       mapping.aiSuggestions = rowResult.suggestions ?? [];
       mapping.candidateSourceColumns = [];
       state.pendingAiMappingReviews = state.pendingAiMappingReviews.filter(review => review.mappingId !== mapping.id);
       // Backend draft selection is independent of the legacy valid-only choice.
       const selected = fresh.find(candidate => concreteCandidate(candidate) && candidatePolicyCompatible(candidate));
+      mapping.aiGeneration = generationId ? {generationId, supportedProposal: Boolean(selected), outcome: protectedDefinition ? "held"
+        : !selected ? "unsupported" : definitionKey(original, reviewCatalog(state.sources, state.derivedSources)) === definitionKey(selected, reviewCatalog(state.sources, state.derivedSources))
+          ? "unchanged" : autoMapHasDefinition(original) ? "replaced" : "applied"} : null;
       if (protectedDefinition) {
         const diagnostic = preservedDiagnostic(mapping.targetColumn);
         restoreAutoMapStatus(state, mapping, diagnostic ? diagnostic.status === "definition_preserved" : undefined);
       } else if (selected) {
-        const undo = mapping.aiUndoSnapshot ?? aiUndoSnapshot(original);
+        const undo = explicitRegeneration ? aiUndoSnapshot(original) : mapping.aiUndoSnapshot ?? aiUndoSnapshot(original);
         Object.assign(mapping, candidateRowUpdates(selected), {aiUndoSnapshot: undo});
         if (selected.validation_status === "invalid") {
           mapping.validation = validatedRow(mapping, selectionValidationSignature(state), "failed", mapping.unmatchedReason ?? undefined, "generation");
@@ -2905,7 +3025,7 @@ function applyAutoMapResponseToState(
           mapping.unmatchedReason = rowResult.unmatched_reason || "No concrete draft was returned.";
         }
       }
-      if (state.autoMapRun) state.autoMapRun.expectedInputs[mapping.id] = autoMapInputSignature(mapping);
+      if (state.autoMapRun && !heldForEdits) state.autoMapRun.expectedInputs[mapping.id] = autoMapInputSignature(mapping);
       continue;
     }
     const reevaluate = state.autoMapRun?.reevaluateTargets?.some(name => normalizeTargetKey(name) === normalizeTargetKey(mapping.targetColumn)) || evidenceRequiresReview(mapping.targetColumn);
@@ -3121,15 +3241,47 @@ export const fetchTables = createAsyncThunk(
   }
 );
 
+export const fetchSelectedTableCounts = createAsyncThunk(
+  'sttmBuilder/fetchSelectedTableCounts',
+  async (qualifiedNames: string[], {getState}) => {
+    const sttmId = (getState() as {sttmBuilder: SttmBuilderState}).sttmBuilder.activeSttmId;
+    const schemas = new Map<string, {database: string; schema: string}>();
+    qualifiedNames.forEach(name => { const ref = qualifiedTableRefOrNull(name); if (ref) schemas.set(`${ref.database}.${ref.schema}`, ref); });
+    const counts: Array<{name: string; rows: string; columns: number}> = [];
+    const pending = [...schemas.values()]; let next = 0;
+    await Promise.all(Array.from({length: Math.min(2, pending.length)}, async () => {
+      while (next < pending.length) {
+        const ref = pending[next++];
+        try {
+          const tables = await dbService.getSchemaTables(ref.database, ref.schema);
+          tables.forEach(table => counts.push({name: `${ref.database}.${ref.schema}.${table.table_name}`, rows: table.row_count == null ? '--' : String(table.row_count), columns: table.column_count ?? 0}));
+        } catch (error) { console.warn('Catalog counts unavailable', {schema: ref.schema, error}); }
+      }
+    }));
+    return {sttmId, counts};
+  },
+);
+
 /** Fetch attributes/columns for selected source tables. */
 export const fetchAttributes = createAsyncThunk(
   "sttmBuilder/fetchAttributes",
   async (
     { qualifiedNames, side }: { qualifiedNames: string[]; side: "source" | "target" },
-    { getState, rejectWithValue }
+    { getState, rejectWithValue, dispatch }
   ) => {
     const sttmId = (getState() as { sttmBuilder: SttmBuilderState }).sttmBuilder.activeSttmId;
     if (!qualifiedNames.length) return { side, groups: [], sttmId };
+    // Two bounded workers commit each successful batch immediately. A failed
+    // batch is retried table-by-table, retaining successful siblings.
+    if (qualifiedNames.length > 25) {
+      const batches = Array.from({length: Math.ceil(qualifiedNames.length / 25)}, (_, i) => qualifiedNames.slice(i * 25, (i + 1) * 25));
+      let next = 0;
+      await Promise.all(Array.from({length: 2}, async () => {
+        while (next < batches.length && (getState() as {sttmBuilder: SttmBuilderState}).sttmBuilder.activeSttmId === sttmId) await dispatch(fetchAttributes({qualifiedNames: batches[next++], side}));
+      }));
+      return {side, groups: [], sttmId};
+    }
+    const started = performance.now();
     try {
       const attrs = await dbService.getTableAttributes(qualifiedNames);
       const groups: ColumnGroup[] = attrs.map(
@@ -3155,9 +3307,18 @@ export const fetchAttributes = createAsyncThunk(
           ),
         })
       );
+      console.info("Table columns loaded", {tables: qualifiedNames.length, elapsedMs: Math.round(performance.now() - started)});
       return { side, groups, sttmId };
     } catch (err) {
-      return rejectWithValue(getErrorMessage(err, "Unable to load attributes."));
+      if (qualifiedNames.length > 1) {
+        for (const name of qualifiedNames) {
+          if ((getState() as {sttmBuilder: SttmBuilderState}).sttmBuilder.activeSttmId !== sttmId) break;
+          await dispatch(fetchAttributes({qualifiedNames: [name], side}));
+        }
+        return {side, groups: [], sttmId};
+      }
+      console.warn("Table columns failed", {tables: qualifiedNames.length, elapsedMs: Math.round(performance.now() - started), error: getErrorMessage(err, "Metadata request failed")});
+      return rejectWithValue({sttmId, message: getErrorMessage(err, "Unable to load attributes.")});
     }
   }
 );
@@ -3378,14 +3539,25 @@ export const acceptPendingAiMappingReviews = createAsyncThunk(
       const proof: AiReviewValueProof = {projectId: state.activeProjectId, sttmId: state.activeSttmId,
         sharedRevision: autoMapRevisionHash(autoMapSharedInputs(state)), valuesRevision: "",
         reviews: Object.fromEntries(reviews.map(review => [review.mappingId, autoMapRevisionHash(stablePreparedContextValue(review))]))};
-      const values = state.activeProjectId ? await listProjectAttributes(state.activeProjectId) : [];
+      const needsValues = reviews.some(review => review.autoMapValuesRevision || review.mappingMode === "attribute"
+        || review.valueBindingIds?.length || /[$@][A-Za-z_]/.test(review.preprocessingRule ?? ""));
+      const values = state.activeProjectId && needsValues
+        ? await listProjectAttributes(state.activeProjectId) : [];
       proof.valuesRevision = autoMapRevisionHash(autoMapValuesSignature(values));
       const current = (getState() as {sttmBuilder: SttmBuilderState}).sttmBuilder;
+      if (!options?.all && current.pendingAiMappingReviews[0] !== reviews[0]) {
+        throw new Error("The pending suggestion changed. Review the current suggestion before applying.");
+      }
       if (current.activeProjectId !== proof.projectId || current.activeSttmId !== proof.sttmId
           || autoMapRevisionHash(autoMapSharedInputs(current)) !== proof.sharedRevision)
         throw new Error("Mapping inputs changed while checking the proposal. Rerun Auto-map before accepting it.");
       if (options?.all) dispatch(applyAllPendingAiMappingReviews(proof));
-      else dispatch(applyPendingAiMappingReview(proof));
+      else {
+        dispatch(applyPendingAiMappingReview(proof));
+        const after = (getState() as {sttmBuilder: SttmBuilderState}).sttmBuilder;
+        if (after.pendingAiMappingReviews[0] === current.pendingAiMappingReviews[0])
+          throw new Error(after.errorState.autoMap ?? "The suggestion could not be applied. Review the current mapping and retry.");
+      }
     } catch (error) {
       return rejectWithValue(getErrorMessage(error, "Could not verify current project Values. Proposals were retained."));
     }
@@ -3421,11 +3593,14 @@ export const runAutoMap = createAsyncThunk(
         if (retryPlan.blocked.length) dispatch(autoMapStreamStatus({text:
           "Holding unchanged missing-input targets: " + retryPlan.blocked.join(", ")}));
       }
-      if (scope.explicitScope || scope.mode !== "preserve_and_complete") {
-        const capabilities = await workbenchService.getAutoMapCapabilities(state.activeProjectId ?? "");
-        if (!capabilities.selected_scope || (scope.mode !== "preserve_and_complete" && !capabilities.reevaluation))
-          throw new Error("Selected-target completion or reevaluation is not enabled for this project.");
-      }
+      const capabilities = scope.explicitScope || scope.mode !== "preserve_and_complete"
+        ? await workbenchService.getAutoMapCapabilities(state.activeProjectId ?? "")
+        : null;
+      // Every engine scopes work through data.attributes. Resolution metadata
+      // is an optional contract for installations that enabled the fast path.
+      const useResolutionMetadata = !capabilities || (
+        capabilities.selected_scope && (scope.mode === "preserve_and_complete" || capabilities.reevaluation)
+      );
       const sourceColumnNames = state.sourceAttributeGroups.flatMap((group) =>
         group.columns.map((column) => String(column.name || '')).filter(Boolean),
       );
@@ -3467,6 +3642,7 @@ export const runAutoMap = createAsyncThunk(
       );
       dispatch(
         autoMapBatchesInitialized({
+          requestId,
           totalCount: targetAttributes.length,
         }),
       );
@@ -3483,58 +3659,26 @@ export const runAutoMap = createAsyncThunk(
       };
       const selectedDerivedSourceIds = getSelectedDerivedSourceIds(state.derivedSources);
       const semanticSignature = autoMapSourceInputs(state);
-      if (!semanticBundleId || !semanticContextItems?.length || state.semanticDependencySignature !== semanticSignature) {
-        dispatch(
-          autoMapStreamStatus({
-            text: "Resolving semantic context for the current selection...",
-          }),
-        );
-        const sourceTables = selectedSourceTables.map((t) => makeTableRef(t.qualifiedName));
-        const relationships = buildRelationshipPayload(state.relationships);
-        const semanticRequest = {
-          project_id: state.activeProjectId,
-          workspace_derived_sources: workspaceDerivedSources(state.derivedSources),
-          selected_source_tables: sourceTables,
-          selected_derived_sources: selectedDerivedSourceIds,
-          target_table: selectedTargetTable ? makeTableRef(selectedTargetTable.qualifiedName) : null,
-          relationships: relationships as Array<Record<string, unknown>>,
-          requested_level: "FULL_REGISTRY" as const,
-          force: false,
-        };
-        let semanticRefresh;
-        try {
-          semanticRefresh = await dbService.refreshSemanticContext(semanticRequest);
-        } catch (error) {
-          if (!isSemanticRelationshipCompatibilityError(error)) throw error;
-          dispatch(
-            autoMapStreamStatus({
-              text: "Loading table semantics; selected joins will be passed directly to Auto-map...",
-            }),
-          );
-          semanticRefresh = await dbService.refreshSemanticContext({
-            ...semanticRequest,
-            relationships: [],
-          });
-        }
-        semanticBundleId = semanticRefresh.bundle_id;
-        semanticViewName = semanticRefresh.semantic_view_name ?? null;
-        semanticContextItems =
-          (semanticRefresh.semantic_context as SemanticContextItem[] | null | undefined) ??
-          semanticContextItems;
-        semanticLineage = semanticRefresh.lineage ?? semanticLineage;
-        semanticDatahubContext = semanticRefresh.datahub_context ?? semanticDatahubContext;
-        if (!semanticBundleId && !semanticViewName && !semanticContextItems?.length) {
-          throw new Error(
-            'Auto-map could not resolve semantic context for the current selection. Please ensure tables are properly selected.',
-          );
-        }
+      const reusablePreparedContext = Boolean(state.workspaceContextId && state.workspaceContextHash
+        && (state.workspaceContextStatus === "ready" || state.workspaceContextStatus === "partial")
+        && state.semanticDependencySignature === semanticSignature);
+      let preparedHandle = {workspace_context_id: state.workspaceContextId, workspace_context_hash: state.workspaceContextHash};
+      if (!reusablePreparedContext) {
+        dispatch(autoMapStreamStatus({text: "Loading published semantics and prepared evidence..."}));
+        const preparation = preparedWorkspaceSnapshot(snapshotFromState(state, "auto_map.requested", {
+          page: "mapping", surface: "MAPPING",
+        }) as unknown as Record<string, unknown>);
+        const prepared = await preparedContextService.prepare({workspace: preparation.workspace});
+        preparedHandle = prepared;
+        dispatch(applyPreparedWorkspaceContext({context: prepared, snapshotHash: preparation.dependencyHash}));
+        semanticBundleId = prepared.semantic_bundle_id ?? semanticBundleId;
       }
       dispatch(autoMapSemanticPrepared({signature: semanticSignature, semanticBundleId, semanticViewName,
         semanticContextItems, semanticLineage, semanticDatahubContext}));
       const requestSharedInputs = autoMapSharedInputs((getState() as {sttmBuilder: SttmBuilderState}).sttmBuilder);
       dispatch(
         autoMapStreamStatus({
-          text: "Semantic context ready. Starting auto-map...",
+          text: "Prepared evidence ready. Starting Auto-map...",
         }),
       );
 
@@ -3560,14 +3704,20 @@ export const runAutoMap = createAsyncThunk(
         .filter((value): value is string => Boolean(value));
       const autoMapRequest = {
         interface: "AUTO_MAP" as const,
+        workspace_context_id: preparedHandle.workspace_context_id,
+        workspace_context_hash: preparedHandle.workspace_context_hash,
+        learning_context_id: state.learningContextId,
+        learning_context_hash: state.learningContextHash,
         meta: {
           auto_map_sheet_review_v1: true,
-          auto_map_resolution_mode: scope.mode,
+          ...(useResolutionMetadata ? {
+            auto_map_resolution_mode: scope.mode,
+            ...(scope.explicitScope ? { auto_map_target_scope: scope.names } : {}),
+            ...(scope.mode === "reeval_selected" ? { auto_map_reevaluate_targets: scope.existing } : {}),
+          } : {}),
           ...(selectedTargetTable ? {auto_map_target_bindings: Object.fromEntries(enrichedTargetAttributes.map(attribute =>
             [attribute.target_attribute, autoMapTargetBindingId(selectedTargetTable.qualifiedName,attribute.target_attribute)]))} : {}),
-          ...(scope.explicitScope ? { auto_map_target_scope: scope.names } : {}),
           ...(retryPlan ? {auto_map_retry_outcomes: retryPlan.hints} : {}),
-          ...(scope.mode === "reeval_selected" ? { auto_map_reevaluate_targets: scope.existing } : {}),
           auto_map_shared_input_revision: autoMapRevisionHash(requestSharedInputs + valuesSignature),
         },
         thread_id: null,
@@ -3676,16 +3826,8 @@ export const runAutoMap = createAsyncThunk(
         let consecutivePollFailures = 0;
         const deadline = Date.now() + 20 * 60 * 1000;
         while (job.status === "queued" || job.status === "running") {
-          const allTargetsMapped =
-            job.attribute_count > 0
-            && job.completed_attribute_count >= job.attribute_count;
-          dispatch(
-            autoMapStreamStatus({
-              text: allTargetsMapped
-                ? `Auto-map ${job.stage ?? "finalizing"}: responses received for ${job.attribute_count} targets across ${job.batch_count} adaptive batches. Validating mapping outcomes.`
-                : `Auto-map ${job.stage ?? job.status}: ${job.completed_attribute_count}/${job.attribute_count} targets processed (not mapped) across ${job.batch_count} adaptive batches.`,
-            }),
-          );
+          dispatch(autoMapStreamStatus({requestId,stage:job.stage??job.status,
+            text:'',batchCount:job.batch_count}));
           for (const partial of job.partial_responses ?? []) {
             const receiptKey = JSON.stringify([partial.batch_index, partial.response.meta?.auto_map_native_checkpoint_token ?? null,
               partial.response.meta?.auto_map_native_provisional ?? false]);
@@ -3729,7 +3871,14 @@ export const runAutoMap = createAsyncThunk(
           await applyResponse(partial.response, partial.target_attributes, job.completed_attribute_count);
         }
         if (job.status === "failed") {
-          throw new Error(job.error?.message || "The Auto-map job failed.");
+          const failure = job.error;
+          const detail = failure?.code === "AUTO_MAP_PREPARATION_INVALID"
+            ? "Auto-map could not prepare its execution context. Please retry after the workspace finishes loading."
+            : failure?.message || "The Auto-map job failed.";
+          // Only server-controlled diagnostic identifiers belong in the visible error.
+          const reference = failure?.trace_id?.match(/^[A-Za-z0-9_-]{1,128}$/)?.[0];
+          const invariant = failure?.invariant?.match(/^[a-z0-9_]{1,80}$/)?.[0];
+          throw new Error(`${detail}${invariant ? ` (${invariant})` : ""}${reference ? ` Reference: ${reference}.` : ""}`);
         }
         // The merged terminal response is authoritative. Reapply it even when
         // partial batches were streamed so a missing/empty terminal partial
@@ -3779,7 +3928,7 @@ export const runAutoMap = createAsyncThunk(
             ) &&
             typeof event.data.message === "string"
           ) {
-            dispatch(autoMapStreamStatus({ text: event.data.message }));
+            dispatch(autoMapStreamStatus({requestId,text:"",stage:"model_run"}));
           } else if (event.event === "error" || event.event === "response.failed") {
             throw new Error(event.data.message || "Auto-map streaming request failed.");
           } else if (event.event === "final" || event.event === "response.completed") {
@@ -3820,8 +3969,13 @@ export const runAutoMap = createAsyncThunk(
           targetKeyVariants(target).has(normalizeTargetKey(name)));
         return !entry || autoMapRecord(entry[1])?.transformation_classification === "unresolved";
       }).length : autoMappingReviewHolder.current?.unresolved_count ?? failures.length;
+      const completion = autoMapCompletionCounts(latestState, scope.names, requestId, unresolvedCount);
+      if (autoMapOutcome) {
+        autoMapOutcome.completion = completion;
+        autoMapOutcome.browser_generation_id = requestId;
+      }
       return {
-        completion: autoMapCompletionCounts(latestState, scope.names, requestId, unresolvedCount),
+        completion,
         processedCount,
         autoMapOutcome,
         sheetReviewV1: true,
@@ -4556,6 +4710,7 @@ function cloneMappingSnapshot(mapping: MappingState): MappingState {
     ...mapping,
     aiCandidates: mapping.aiCandidates ? JSON.parse(JSON.stringify(mapping.aiCandidates)) : undefined,
     aiUndoSnapshot: mapping.aiUndoSnapshot ? JSON.parse(JSON.stringify(mapping.aiUndoSnapshot)) : null,
+    aiGeneration: mapping.aiGeneration ? {...mapping.aiGeneration} : null,
     sourceColumns: mapping.sourceColumns ? [...mapping.sourceColumns] : undefined,
     candidateSourceColumns: mapping.candidateSourceColumns
       ? [...mapping.candidateSourceColumns]
@@ -4590,6 +4745,15 @@ export const sttmBuilderSlice = createSlice({
   name: "sttmBuilder",
   initialState,
   reducers: {
+    recordSqlAssistantSummary: (state, action: PayloadAction<{id: string; content: string}>) => {
+      if (!action.payload.content.trim()) return;
+      const existing = state.chatMessages.find(message => message.id === action.payload.id);
+      const latestSqlMessage = [...state.chatMessages].reverse().find(message => message.id?.startsWith("sql-result:"));
+      if (existing?.content === action.payload.content || action.payload.id.startsWith("sql-result:") && latestSqlMessage?.content === action.payload.content) return;
+      if (existing) { existing.content = action.payload.content; existing.status = "completed"; }
+      else state.chatMessages.push({id: action.payload.id, role: "assistant", content: action.payload.content, status: "completed"});
+      state.assistantUnreadCount += 1;
+    },
     clearAssistantSignalsForContext: (state) => {
       state.assistantSignals = [];
       state.assistantInferences = [];
@@ -4701,6 +4865,7 @@ export const sttmBuilderSlice = createSlice({
           ? `${message.content}\n\n> Response interrupted: ${action.payload.errorMessage}`
           : action.payload.errorMessage;
         message.status = "failed";
+        message.createdAt = new Date().toISOString();
         message.isStreaming = false;
         message.statusPhase = null;
         message.statusMessage = null;
@@ -4711,6 +4876,7 @@ export const sttmBuilderSlice = createSlice({
         id: action.payload.messageId,
         role: "assistant",
         content: action.payload.errorMessage,
+        createdAt: new Date().toISOString(),
         status: "failed",
         isStreaming: false,
       });
@@ -4725,10 +4891,17 @@ export const sttmBuilderSlice = createSlice({
     },
     autoMapStreamStatus: (
       state,
-      action: PayloadAction<{ text: string }>
+      action: PayloadAction<{ text: string; requestId?:string; stage?:string; batchCount?:number }>
     ) => {
-      const text = action.payload.text.trim();
-      state.autoMapStatusMessage = text || null;
+      if(action.payload.requestId && !isCurrentAutoMapRun(state,action.payload.requestId))return;
+      const run=state.autoMapRun;
+      if(!run || !state.mappingLoading)return;
+      const total=run.targetNames?.length??0;
+      const done=run.processedTargetNames?.length??0;
+      const stage=({queued:'Preparing batches',preparing:'Preparing evidence',source_mapping:'Source agent running',
+        transformation:'Transformation agent running',model_run:'Model running',finalizing:'Saving results'} as Record<string,string>)[action.payload.stage??'']
+        ?? (action.payload.stage?'Processing mappings':'Preparing mappings');
+      state.autoMapStatusMessage = `${stage} · ${done}/${total} targets processed${action.payload.batchCount ? ` · ${action.payload.batchCount} source batches` : ''}`;
     },
     applySemanticRefresh: (
       state,
@@ -4892,17 +5065,26 @@ export const sttmBuilderSlice = createSlice({
         ?? state.targetDatabases.flatMap((database) => database.schemas)
           .flatMap((schema) => schema.tables)
           .find((table) => table.tableId === tableId);
-      const previousTargetKey = (
-        previousTarget?.qualifiedName
-        ?? state.targetAttributeGroup?.qualifiedName
-        ?? ''
-      ).toUpperCase();
-      const nextTargetKey = (nextTarget?.qualifiedName ?? tableId).toUpperCase();
-      const targetChanged = Boolean(previousTargetKey && previousTargetKey !== nextTargetKey);
+      const previousTargetName = previousTarget?.qualifiedName ?? state.targetAttributeGroup?.qualifiedName ?? "";
+      const nextTargetName = nextTarget?.qualifiedName ?? tableId;
+      const previousTargetKey = sqlIdentifierKey(previousTargetName);
+      const nextTargetKey = sqlIdentifierKey(nextTargetName);
+      // Selecting a destination is part of importing a SELECT-only upload, or
+      // qualifying the destination named by an upload. Keep its parsed outputs.
+      const bindingUpload = state.mappings.some(row => row.id.startsWith("upload:"))
+        && (!previousTargetName || (sqlIdentifierParts(previousTargetName).length < 3
+          && sqlIdentifierSuffixMatches(nextTargetName, previousTargetName)));
+      const retainUploadSql = bindingUpload && selectAuthoredSqlIsCurrent(state);
+      const targetChanged = Boolean(previousTargetName && previousTargetKey !== nextTargetKey);
       state.targets = state.targets.map((t) => ({
         ...t,
         isSelected: t.tableId === tableId,
       }));
+
+      if (nextTarget && !state.targets.some(table => table.tableId === tableId)) {
+        state.targets.push({ ...nextTarget, isSelected: true });
+      }
+      if (retainUploadSql) state.authoredSqlSemanticKey = authoredSqlKeyFromState(state);
 
       for (const db of state.targetDatabases) {
         for (const sch of db.schemas) {
@@ -4931,12 +5113,17 @@ export const sttmBuilderSlice = createSlice({
         // A mapping row is defined by its target column. Keeping rows from the
         // previous table creates invalid SQL and misleading autosuggestions.
         state.targetAttributeGroup = null;
-        state.mappings = [];
-        state.selectedMappingIds = [];
+        if (!bindingUpload) {
+          state.mappings = [];
+          state.unassignedSqlExpressions = [];
+          state.selectedMappingIds = [];
+        }
         state.mappingSuggestions = [];
-        state.mappingSql = "";
-        state.authoredSqlSemanticKey = null;
-        state.mappingPreviewSql = "";
+        if (!retainUploadSql) {
+          state.mappingSql = "";
+          state.authoredSqlSemanticKey = null;
+          state.mappingPreviewSql = "";
+        }
         state.mappingSqlVariant = null;
         state.compiledMappingSql = "";
         state.compiledMappingPreviewSql = "";
@@ -5034,6 +5221,7 @@ export const sttmBuilderSlice = createSlice({
       state.agentParentMessageId = null;
       state.targetAttributeGroup = null;
       state.mappings = [];
+        state.unassignedSqlExpressions = [];
       state.selectedMappingIds = [];
       state.mappingSuggestions = [];
       state.mappingSql = "";
@@ -5222,11 +5410,13 @@ export const sttmBuilderSlice = createSlice({
     },
     restoreChatSession: (
       state,
-      action: PayloadAction<{ messages: ChatMessage[] }>,
+      action: PayloadAction<{ messages: ChatMessage[]; logicalConversationId?: string | null }>,
     ) => {
       state.chatMessages = upgradeAssistantWelcome(action.payload.messages);
+      // Like reopening a mapping: keep the logical conversation so the agent
+      // continues it, and let the backend mint a fresh physical thread.
       state.agentThreadId = null;
-      state.agentLogicalConversationId = null;
+      state.agentLogicalConversationId = action.payload.logicalConversationId ?? null;
       state.agentPhysicalThreadSegment = null;
       state.agentParentMessageId = null;
     },
@@ -5290,7 +5480,10 @@ export const sttmBuilderSlice = createSlice({
       state.derivedSourceDraftRequested = action.payload.derivedSourceDraftRequested;
       state.drivingTableId = action.payload.drivingTableId;
       state.relationships = action.payload.relationships;
-      state.derivedSources = action.payload.derivedSources;
+      state.derivedSources = mergeDerivedSourceLists(
+        action.payload.derivedSources,
+        state.derivedSources.filter(source => !source.id.startsWith("sql-cte:")).map(source => ({...source, isSelected: false})),
+      );
       state.sourceFilterSql = action.payload.sourceFilterSql;
       state.sourceFilterGroups = cloneRuleGroups(action.payload.sourceFilterGroups);
       state.sourceQuerySql = action.payload.sourceQuerySql;
@@ -5298,6 +5491,7 @@ export const sttmBuilderSlice = createSlice({
       state.sourceOrderBySql = action.payload.sourceOrderBySql;
       state.sourceQueryModifiers = action.payload.sourceQueryModifiers ?? {};
       state.mappings = action.payload.mappings;
+      state.unassignedSqlExpressions = action.payload.unassignedSqlExpressions ?? [];
       state.selectedMappingIds = action.payload.selectedMappingIds;
       state.pendingManualEditSnapshots = {};
       state.autoMapBlockedByManualEdits = false;
@@ -5378,7 +5572,7 @@ export const sttmBuilderSlice = createSlice({
     },
 
     setSourceValidation: (state, action: PayloadAction<SourceValidation>) => {
-      if (action.payload.contextSignature === selectionValidationSignature(state)) state.sourceValidation = action.payload;
+      if (action.payload.contextSignature === sourcePreparationSignature(state)) state.sourceValidation = action.payload;
     },
     setValidationValuesSignature: (state, action: PayloadAction<{projectId:string;signature:string}>) => {
       if (state.activeProjectId === action.payload.projectId) state.validationValuesSignature = action.payload.signature;
@@ -5544,6 +5738,7 @@ export const sttmBuilderSlice = createSlice({
       state.sourceAttributeGroups = snapshot.sourceAttributeGroups;
       state.targetAttributeGroup = snapshot.targetAttributeGroup;
       state.mappings = snapshot.mappings;
+      state.unassignedSqlExpressions = [];
       state.relationships = snapshot.relationships ?? [];
       state.drivingTableId =
         snapshot.drivingTableId ??
@@ -5577,13 +5772,64 @@ export const sttmBuilderSlice = createSlice({
     },
     initializeMappings: (state, action: PayloadAction<MappingState[]>) => {
       state.mappings = action.payload;
+      state.unassignedSqlExpressions = [];
       state.selectedMappingIds = [];
       state.pendingAiMappingReviews = [];
       state.pendingManualEditSnapshots = {};
       state.autoMapBlockedByManualEdits = false;
     },
     ensureTargetMappings: (state, action: PayloadAction<MappingState[]>) => {
+      const selectedTarget = state.targetAttributeGroup && resolveSelectedTargetTable(state);
+      if (selectedTarget && state.targetAttributeGroup &&
+          sqlIdentifierKey(selectedTarget.qualifiedName) === sqlIdentifierKey(state.targetAttributeGroup.qualifiedName)) {
+        const imported = state.mappings.filter(row => row.id.startsWith('upload:'));
+        const unassigned: MappingState[] = [];
+        const reconciled = reconcileUploadedTargets(state.mappings, action.payload, hasMappingDefinition, unassigned);
+        const known = new Set(state.unassignedSqlExpressions?.map(row => row.id));
+        if (unassigned.length) state.unassignedSqlExpressions.push(...unassigned.filter(row => !known.has(row.id)));
+        if (reconciled !== state.mappings) {
+          const retainUploadSql = selectAuthoredSqlIsCurrent(state);
+          state.mappings = reconciled;
+          if (retainUploadSql) {
+            const sameProjection = imported.every(row => reconciled.some(next => next.id === row.id
+              && sqlIdentifierKey(next.targetSqlName || next.targetColumn) === sqlIdentifierKey(row.targetSqlName || row.targetColumn)));
+            state.authoredSqlSemanticKey = sameProjection ? authoredSqlKeyFromState(state) : null;
+          }
+          const retained = new Set(reconciled.map(row => row.id));
+          state.selectedMappingIds = state.selectedMappingIds.filter(id => retained.has(id));
+        }
+      }
       state.mappings.push(...missingTargetMappings(state.mappings, action.payload));
+    },
+    editUnassignedSqlExpression: (state, action: PayloadAction<{id: string; expression: string}>) => {
+      const row = state.unassignedSqlExpressions.find(item => item.id === action.payload.id);
+      if (!row) return;
+      row.expression = action.payload.expression;
+      row.mappingMode = 'source';
+      row.sourceColumn = null;
+      row.sourceColumns = [];
+      row.sourceDependencies = [];
+      row.nlRule = null;
+      row.selectedFirmValueNames = undefined;
+      row.rule = 'Custom';
+      row.constantValue = null;
+      row.attributeName = null;
+    },
+    omitUnassignedSqlExpression: (state, action: PayloadAction<string>) => {
+      state.unassignedSqlExpressions = state.unassignedSqlExpressions.filter(row => row.id !== action.payload);
+    },
+    assignUnassignedSqlExpression: (state, action: PayloadAction<{id: string; targetId: string}>) => {
+      const source = state.unassignedSqlExpressions.find(row => row.id === action.payload.id);
+      const index = state.mappings.findIndex(row => row.id === action.payload.targetId);
+      const target = state.mappings[index];
+      if (!source || !target || hasMappingDefinition(target) || !hasMappingDefinition(source)) return;
+      const contract = state.targetAttributeGroup;
+      if (!contract || sqlIdentifierKey(contract.qualifiedName) !== sqlIdentifierKey(resolveSelectedTargetTable(state)?.qualifiedName ?? '')
+          || !contract.columns.some(column => column.name === target.targetColumn)) return;
+      state.mappings[index] = {...bindImportedExpression(source, target), id: target.id, status: 'MAPPED'};
+      state.unassignedSqlExpressions = state.unassignedSqlExpressions.filter(row => row.id !== source.id);
+      state.authoredSqlSemanticKey = null;
+      state.sqlValidatedSignature = null;
     },
     updateMapping: (
       state,
@@ -5650,17 +5896,39 @@ export const sttmBuilderSlice = createSlice({
           (mapping) => mapping.manuallySaved || typeof mapping.confidenceScore === 'number',
         );
     },
+    stageDeepTransformationReview: (state, action: PayloadAction<{target: string; expression: string}>) => {
+      const {target, expression} = action.payload;
+      const allowed = state.mappings.filter(row => row.targetColumn === target
+        || sqlIdentifierKey(row.targetSqlName || row.targetColumn) === sqlIdentifierKey(target));
+      if (allowed.length !== 1 || !isStructuredSqlExpression(expression)) return;
+      const row = allowed[0];
+      if (state.pendingManualEditSnapshots[row.id]) return;
+      state.pendingAiMappingReviews = [{
+        mappingId: row.id,
+        targetColumn: row.targetColumn,
+        sourceAttributes: [],
+        candidateSourceAttributes: [],
+        confidenceScore: 0,
+        preprocessingRule: expression,
+        preprocessingRuleType: "Custom",
+        artifactType: "deep_transformation_rule",
+        autoMapInputSignature: autoMapRevisionHash(autoMapInputSignature(row)),
+      }, ...state.pendingAiMappingReviews.filter(review => review.mappingId !== row.id)];
+    },
     applyPendingAiMappingReview: (state, action: PayloadAction<AiReviewValueProof | undefined>) => {
       const review = state.pendingAiMappingReviews[0];
       if (!review) return;
       const mapping = state.mappings.find(item => item.id === review.mappingId);
-      if (!mapping || !autoMapReviewIsApplicable(mapping, review) || !autoMapReviewIsCurrent(state, mapping, review)
+      if (!mapping || state.pendingManualEditSnapshots[mapping.id] || !autoMapReviewIsApplicable(mapping, review) || !autoMapReviewIsCurrent(state, mapping, review)
           || !autoMapReviewValueProofIsCurrent(state, review, action.payload)) {
         state.errorState.autoMap = "Proposal held: it is unresolved, is not executable, or its original row/Value revision could not be verified. The existing mapping was preserved; rerun Auto-map with the current inputs.";
         return;
       }
       state.errorState.autoMap = undefined;
       applyMappingSuggestion(mapping, review);
+      mapping.validation = null;
+      state.sqlValidatedSignature = null;
+      state.compiledMappingReady = false;
       mapping.learningOrigin = {kind: "assistant_apply", requestId: review.generatedByRequestId ?? null,
         artifactType: review.artifactType ?? null};
       state.pendingAiMappingReviews = state.pendingAiMappingReviews.slice(1);
@@ -5815,6 +6083,7 @@ export const sttmBuilderSlice = createSlice({
       state.compiledMappingReady = action.payload.ready ?? false;
       state.compiledMappingPreviewSql = action.payload.previewSql;
       state.compiledMappingContextHash = action.payload.contextHash;
+      state.compiledMappingDisplayKey = compiledSqlDisplayKey(state);
       if (action.payload.explainValidated && action.payload.ready && action.payload.validationContext === selectionValidationSignature(state)) {
         for (const proof of action.payload.validatedRows ?? []) {
           const row = state.mappings.find(item => item.id === proof.id);
@@ -5834,6 +6103,9 @@ export const sttmBuilderSlice = createSlice({
       const sourceFqns = new Set(action.payload.sourceTableFqns.map(sqlIdentifierKey));
       const targetFqn = action.payload.targetTableFqn?.toUpperCase()
         ?? (action.payload.preserveMappingRows ? state.targets.find((table) => table.isSelected)?.qualifiedName.toUpperCase() : null);
+      if (sqlIdentifierKey(state.targetAttributeGroup?.qualifiedName ?? '') !== sqlIdentifierKey(targetFqn ?? '')) {
+        state.targetAttributeGroup = null;
+      }
       const sourcePlaceholders: TableNode[] = action.payload.sourceTableFqns
         .filter(
           (qualifiedName) =>
@@ -5912,9 +6184,8 @@ export const sttmBuilderSlice = createSlice({
       state.relationships = action.payload.relationships;
       if (!action.payload.preserveMappingRows) {
         state.mappings = action.payload.mappings;
-        state.selectedMappingIds = action.payload.mappings
-          .filter((mapping) => mapping.status === "MAPPED")
-          .map((mapping) => mapping.id);
+        state.unassignedSqlExpressions = [];
+        state.selectedMappingIds = [];
       }
       state.sourceFilterSql = action.payload.filterSql;
       state.sourceQueryModifiers = action.payload.queryModifiers ?? {};
@@ -6040,7 +6311,14 @@ export const sttmBuilderSlice = createSlice({
         state.targetDatabases = [];
       });
 
+    builder.addCase(fetchDerivedSources.pending, (state) => {
+      state.loadState.derivedSources = "loading";
+    });
+    builder.addCase(fetchDerivedSources.rejected, (state, action) => {
+      state.loadState.derivedSources = action.meta.condition ? "success" : "error";
+    });
     builder.addCase(fetchDerivedSources.fulfilled, (state, action) => {
+      state.loadState.derivedSources = "success";
       state.derivedSources = mergeDerivedSourceLists(
         state.derivedSources,
         action.payload.derivedSources.map((source: DerivedSource) => ({
@@ -6125,8 +6403,8 @@ export const sttmBuilderSlice = createSlice({
                     t.row_count !== null && t.row_count !== undefined
                       ? String(t.row_count)
                       : "--",
-                  columns: t.column_count ?? hydrated?.columns ?? 0,
-                  columnItems: existing?.columnItems ?? hydrated?.columnItems ?? [],
+                  columns: t.column_count && t.column_count > 0 ? t.column_count : Math.max(existing?.columns ?? 0, hydrated?.columns ?? 0),
+                  columnItems: existing?.columnItems?.length ? existing.columnItems : hydrated?.columnItems ?? [],
                 };
               },
             );
@@ -6171,7 +6449,11 @@ export const sttmBuilderSlice = createSlice({
               ? [...flatTables, selectedTarget]
               : flatTables;
           state.targetInfo = { dbName: databaseName, schemaName };
-          state.targetAttributeGroup = null;
+          // A catalog listing may finish after the selected target's column
+          // request. Keep that current contract instead of blanking it again.
+          if (!selectedTarget || state.targetAttributeGroup?.qualifiedName !== selectedTarget.qualifiedName) {
+            state.targetAttributeGroup = null;
+          }
           state.mappingSuggestions = [];
           state.agentThreadId = null;
           state.agentPhysicalThreadSegment = null;
@@ -6187,9 +6469,18 @@ export const sttmBuilderSlice = createSlice({
         state.errorState.tablesBySchema[key] = p.message;
       });
 
+    builder.addCase(fetchSelectedTableCounts.fulfilled, (state, action) => {
+      if (action.payload.sttmId !== state.activeSttmId) return;
+      for (const table of [...state.sources, ...state.targets]) {
+        const count = action.payload.counts.find(item => sqlIdentifierKey(item.name) === sqlIdentifierKey(table.qualifiedName));
+        if (count) { table.rows = count.rows; if (count.columns > 0) table.columns = count.columns; }
+      }
+    });
+
     // ── fetchAttributes ──
     builder
       .addCase(fetchAttributes.pending, (state, action) => {
+        state.attributePendingRequests[action.meta.requestId] = true;
         state.loadState.attributes = "loading";
         state.attributeRequestIds[action.meta.arg.side] = action.meta.requestId;
         if (action.meta.arg.side === "target") {
@@ -6197,9 +6488,13 @@ export const sttmBuilderSlice = createSlice({
         }
       })
       .addCase(fetchAttributes.fulfilled, (state, action) => {
+        delete state.attributePendingRequests[action.meta.requestId];
+        state.loadState.attributes = Object.keys(state.attributePendingRequests).length ? "loading" : "idle";
         if (!action.payload) return;
         const { side, groups, sttmId } = action.payload;
         if (sttmId !== state.activeSttmId) return;
+        groups.forEach(group => { delete state.attributeErrors[group.qualifiedName]; });
+        state.errorState.attributes = undefined;
         // Source metadata is hydrated incrementally. A later request can cover
         // newly selected tables while an earlier request is still running, so
         // both valid result sets must be merged. Target selection remains
@@ -6225,17 +6520,22 @@ export const sttmBuilderSlice = createSlice({
           mergeColumnsIntoBranch(state.targetDatabases, groups);
         }
         state.attributeRequestIds[side] = null;
-        state.loadState.attributes = "success";
+        state.loadState.attributes = Object.keys(state.attributePendingRequests).length ? "loading" : "success";
       })
       .addCase(fetchAttributes.rejected, (state, action) => {
+        delete state.attributePendingRequests[action.meta.requestId];
+        state.loadState.attributes = Object.keys(state.attributePendingRequests).length ? "loading" : "idle";
         const side = action.meta.arg.side;
         if (
           side === "target"
           && state.attributeRequestIds[side] !== action.meta.requestId
         ) return;
         state.attributeRequestIds[side] = null;
-        state.loadState.attributes = "error";
-        state.errorState.attributes = action.payload as string;
+        state.loadState.attributes = Object.keys(state.attributePendingRequests).length ? "loading" : "idle";
+        const failure = action.payload as {sttmId: string | null; message: string} | undefined;
+        if (failure?.sttmId !== state.activeSttmId) return;
+        action.meta.arg.qualifiedNames.forEach(name => { state.attributeErrors[name] = failure?.message ?? 'Columns unavailable'; });
+        state.errorState.attributes = undefined;
       });
 
     // ── fetchRelationships ──
@@ -6335,14 +6635,15 @@ export const sttmBuilderSlice = createSlice({
     // ── runAutoMap ──
     builder
       .addCase(autoMapBatchesInitialized, (state, action) => {
+        if(action.payload.requestId && !isCurrentAutoMapRun(state,action.payload.requestId))return;
         state.autoMapProcessingIds = [];
-        state.autoMapStatusMessage = `Auto-mapping 0/${action.payload.totalCount} target columns...`;
+        state.autoMapStatusMessage = `Preparing batches · 0/${state.autoMapRun?.targetNames?.length??action.payload.totalCount} targets processed`;
       })
       .addCase(autoMapBatchStarted, (state, action) => {
         if (action.payload.requestId && !isCurrentAutoMapRun(state, action.payload.requestId)) return;
         if (state.autoMapRun && action.payload.targetBindings) state.autoMapRun.targetBindings = action.payload.targetBindings;
         if (state.autoMapRun && action.payload.targetNames) {
-          state.autoMapRun.targetNames = action.payload.targetNames;
+          if(!state.autoMapRun.targetNames?.length)state.autoMapRun.targetNames = action.payload.targetNames;
           for (const mapping of state.mappings) if (!action.payload.targetNames.some(name => normalizeTargetKey(name) === normalizeTargetKey(mapping.targetColumn))) restoreAutoMapStatus(state, mapping);
         }
         if (action.payload.requestId && !isCurrentAutoMapRun(state, action.payload.requestId)) return;
@@ -6353,11 +6654,7 @@ export const sttmBuilderSlice = createSlice({
             mapping.status = "PROCESSING";
           }
         }
-        const nextCount = Math.min(
-          action.payload.processedCount + action.payload.processingIds.length,
-          action.payload.totalCount,
-        );
-        state.autoMapStatusMessage = `Auto-mapping ${action.payload.processedCount + 1}-${nextCount} of ${action.payload.totalCount} target columns...`;
+        state.autoMapStatusMessage = `Model running · ${state.autoMapRun?.processedTargetNames?.length??0}/${state.autoMapRun?.targetNames?.length??action.payload.totalCount} targets processed`;
       })
       .addCase(autoMapBatchApplied, (state, action) => {
         if (action.payload.requestId && !isCurrentAutoMapRun(state, action.payload.requestId)) return;
@@ -6374,12 +6671,20 @@ export const sttmBuilderSlice = createSlice({
         // Enable grouping as soon as auto-map results land, even if the thunk
         // later rejects during post-processing.
         state.autoMapGroupingEnabled = true;
-        state.autoMapStatusMessage =
-          action.payload.processedCount < action.payload.totalCount
-            ? `Processed ${action.payload.processedCount}/${action.payload.totalCount} target columns...`
-            : `Processed ${action.payload.totalCount}/${action.payload.totalCount} target columns; checking outcomes.`;
+        const run=state.autoMapRun;
+        if(run){
+          const done=new Set(run.processedTargetNames??[]);
+          for(const id of action.payload.completedMappingIds){
+            const row=state.mappings.find(item=>item.id===id);
+            const target=run.targetNames?.find(name=>normalizeTargetKey(name)===normalizeTargetKey(row?.targetColumn??''));
+            if(target)done.add(target);
+          }
+          run.processedTargetNames=[...done];
+          state.autoMapStatusMessage=`Processing mappings · ${done.size}/${run.targetNames?.length??0} targets processed`;
+        }
       })
       .addCase(autoMapBatchFailed, (state, action) => {
+        if(action.payload.requestId && !isCurrentAutoMapRun(state,action.payload.requestId))return;
         state.autoMapProcessingIds = state.autoMapProcessingIds.filter(
           (id) => !action.payload.completedMappingIds.includes(id),
         );
@@ -6389,12 +6694,16 @@ export const sttmBuilderSlice = createSlice({
           }
         }
         state.errorState.autoMap = action.payload.errorMessage;
-        state.autoMapStatusMessage =
-          action.payload.processedCount < action.payload.totalCount
-            ? `Processed ${action.payload.processedCount}/${action.payload.totalCount} target columns...`
-            : action.payload.errorMessage;
+        state.autoMapStatusMessage = `Some targets could not complete · ${state.autoMapRun?.processedTargetNames?.length??0}/${state.autoMapRun?.targetNames?.length??action.payload.totalCount} targets processed. Completed proposals are retained.`;
+      })
+      .addCase(acceptPendingAiMappingReviews.pending, (state, action) => {
+        state.aiMappingReviewApplying = action.meta.arg?.all ? "all" : "one";
+      })
+      .addCase(acceptPendingAiMappingReviews.fulfilled, (state) => {
+        state.aiMappingReviewApplying = null;
       })
       .addCase(acceptPendingAiMappingReviews.rejected, (state, action) => {
+        state.aiMappingReviewApplying = null;
         state.errorState.autoMap = typeof action.payload === "string" ? action.payload : "Could not verify project Values; proposals were retained.";
       })
       .addCase(runAutoMap.pending, (state, action) => {
@@ -6427,6 +6736,8 @@ export const sttmBuilderSlice = createSlice({
         for (const mapping of state.mappings) {
           restoreAutoMapStatus(state, mapping);
         }
+        const completedCounts = action.payload ? action.payload.completion ?? autoMapCompletionCounts(state,
+          state.autoMapRun?.targetNames ?? [], action.meta.requestId, 0) : null;
         const nativeDelivery = state.autoMapRun?.deliveryTrace;
         const reviewedTargetNames = state.autoMapRun?.targetNames ?? [];
         const reviewedBaseline = state.autoMapRun?.baseline ?? {};
@@ -6447,9 +6758,9 @@ export const sttmBuilderSlice = createSlice({
         const sheetRows = state.mappings.filter(row => reviewedTargetNames.some(name => normalizeTargetKey(name) === normalizeTargetKey(row.targetColumn)));
         const sheetReview = action.payload.sheetReviewV1 || sheetRows.some(row => row.aiCandidates?.length);
         if (sheetReview) {
-          if (!action.payload.failedTargets.length) state.autoMapStatusMessage = `${sheetRows.filter(hasMappingDefinition).length} mapped, ${sheetRows.filter(row => !hasMappingDefinition(row)).length} unmapped.`;
-          state.chatMessages.push({id: createChatMessageId(), role: "assistant",
-            content: mappingReviewSummary(sheetRows, reviewedBaseline, resolveSelectedSourceTables(state), state.derivedSources, state.activeSttmId),
+          if (completedCounts) state.autoMapStatusMessage = autoMapCompletionMessage(reviewedTargetNames.length, completedCounts);
+          state.chatMessages.push({id: createChatMessageId(), role: "assistant", createdAt: new Date().toISOString(),
+            content: mappingReviewSummary(sheetRows, reviewedBaseline, resolveSelectedSourceTables(state), state.derivedSources, state.activeSttmId, action.meta.requestId),
             status: "completed"});
           state.assistantUnreadCount += 1;
         } else if (action.payload.reviewSummary) {
@@ -6457,6 +6768,7 @@ export const sttmBuilderSlice = createSlice({
             id: createChatMessageId(),
             role: "assistant",
             content: action.payload.reviewSummary,
+            createdAt: new Date().toISOString(),
             status: (action.payload.autoMappingReview?.action_required_count
               ?? action.payload.autoMappingReview?.unresolved_count ?? 0) > 0
               || action.payload.failedTargets.length > 0 ? "needs_input" : "completed",
@@ -6501,12 +6813,14 @@ export const sttmBuilderSlice = createSlice({
         // only the matching mappingId entries (see sendChatMessage.fulfilled).
         const msg = action.meta.arg.trim();
         if (msg) {
-          state.chatMessages.push({ id: createChatMessageId(), role: "user", content: msg });
+          state.chatMessages.push({ id: createChatMessageId(), role: "user", content: msg, createdAt: new Date().toISOString() });
         }
       })
       .addCase(sendChatMessage.fulfilled, (state, action) => {
         state.chatLoading = false;
         if (!action.payload) return;
+        const reply = state.chatMessages.find(item => item.id === action.payload.messageId);
+        if (reply) reply.createdAt = new Date().toISOString();
         const restoredOutcome = action.payload.response.meta?.auto_map_outcome;
         if (restoredOutcome && typeof restoredOutcome === "object") {
           state.autoMapOutcome = restoredOutcome as Record<string, unknown>;
@@ -6840,6 +7154,7 @@ export const sttmBuilderSlice = createSlice({
         state.sourceAttributeGroups = [];
         state.targetAttributeGroup = null;
         state.mappings = [];
+        state.unassignedSqlExpressions = [];
         state.relationships = [];
         state.drivingTableId = null;
         state.sourceFilterSql = "";
@@ -6890,6 +7205,8 @@ export const sttmBuilderSlice = createSlice({
             for (const table of schema.tables) table.isSelected = false;
           }
         }
+        state.attributePendingRequests = {};
+        state.attributeErrors = {};
         state.attributeRequestIds = { source: null, target: null };
         state.relationshipRequestId = null;
         state.workspaceContextId = null;
@@ -7081,8 +7398,22 @@ export const sttmBuilderSlice = createSlice({
             ),
           );
         };
+        const libraryRuleNote = (row: Record<string, unknown>) => {
+          const libraryRuleId = String(row.library_rule_id ?? row.LIBRARY_RULE_ID ?? "").trim();
+          if (!libraryRuleId) return {};
+          const versionRaw = row.library_rule_version ?? row.LIBRARY_RULE_VERSION;
+          const version = versionRaw == null || versionRaw === "" ? null : Number(versionRaw);
+          return {
+            libraryRuleId,
+            libraryRuleName: String(row.library_rule_name ?? row.LIBRARY_RULE_NAME ?? "").trim() || null,
+            libraryRuleVersion: version != null && Number.isFinite(version) ? version : null,
+          };
+        };
         const downgradedTargetColumns: string[] = [];
-        state.mappings = rawMappingRows.map((row, targetOrdinal) => {
+        const unassignedSqlRows = Array.isArray(snapshot?.unassigned_sql_expressions)
+          ? snapshot.unassigned_sql_expressions as Array<Record<string, unknown>> : [];
+        const savedMappingRows = [...rawMappingRows, ...unassignedSqlRows];
+        const hydratedMappingRows = savedMappingRows.map((row, targetOrdinal) => {
           const rawSourceColumns = row.source_columns ?? row.SOURCE_COLUMNS;
           const sourceColumns = Array.isArray(rawSourceColumns)
             ? rawSourceColumns
@@ -7127,15 +7458,18 @@ export const sttmBuilderSlice = createSlice({
               : mappingModeRaw === "attribute"
                 ? "attribute"
                 : "source";
+          const rowId = String(row.id ?? row.mapping_row_id ?? row.MAPPING_ROW_ID ?? row.attribute_id ?? '');
+          const importedSql = wasMapped && rowId.startsWith('upload:');
           const origin = row.learning_origin && typeof row.learning_origin === 'object'
             ? row.learning_origin as Record<string, unknown> : null;
           return {
-            id: String(row.id ?? row.mapping_row_id ?? row.MAPPING_ROW_ID ?? row.attribute_id ?? ''),
+            id: rowId,
             ...savedMappingEvidence(row),
             ...(missingSourceDependencies.length && (row.validation as MappingState['validation'])?.result === 'valid'
               ? {validation: null} : {}),
             targetColumn: String(row.target_column ?? row.TARGET_COLUMN ?? row.ATTRIBUTE_NAME ?? ''),
             targetSqlName: typeof row.target_sql_name === 'string' ? row.target_sql_name : undefined,
+            importedProjectionSqlName: typeof row.imported_projection_sql_name === 'string' ? row.imported_projection_sql_name : undefined,
             targetType: String(row.target_type ?? row.TARGET_DATA_TYPE ?? row.DATA_TYPE ?? ''),
             sourceColumn: sourceColumns.length ? sourceColumns.join(", ") : null,
             sourceType: (row.source_type ?? null) as string | null,
@@ -7150,16 +7484,25 @@ export const sttmBuilderSlice = createSlice({
               String(row.expression ?? row.TRANSFORMATION_EXPR ?? row.TRANSFORMATION_LOGIC ?? ''),
               legacyAliasRewrites,
             ) || null,
+            ...(Array.isArray(row.selected_firm_value_names ?? row.SELECTED_FIRM_VALUE_NAMES)
+              ? {
+                  selectedFirmValueNames: (
+                    (row.selected_firm_value_names ?? row.SELECTED_FIRM_VALUE_NAMES) as unknown[]
+                  ).map((name) => String(name).trim()).filter(Boolean),
+                }
+              : {}),
             rule: ruleRaw as MappingRuleType,
             status: (wasMapped ? 'MAPPED' : statusRaw === 'VALIDATION_FAILED' ? 'VALIDATION_FAILED' : statusRaw === 'NEEDS_VALIDATION' ? 'NEEDS_VALIDATION' : 'UNMAPPED') as MappingStatus,
             nlRule: (row.natural_language_rule ?? row.NATURAL_LANGUAGE_RULE ?? null) as string | null,
+            ...libraryRuleNote(row),
             loadOrder: row.load_order != null ? String(row.load_order) : row.LOAD_ORDER != null ? String(row.LOAD_ORDER) : null,
             description: (row.description ?? row.DESCRIPTION ?? null) as string | null,
             targetOrdinal: Number(row.target_ordinal ?? row.TARGET_ORDINAL ?? targetOrdinal),
             confidenceScore: parsedConfidence != null && Number.isFinite(parsedConfidence)
               ? parsedConfidence
-              : null,
-            confidenceReason: (row.confidence_reason ?? row.CONFIDENCE_REASON ?? null) as string | null,
+              : importedSql ? 1 : null,
+            confidenceReason: (row.confidence_reason ?? row.CONFIDENCE_REASON
+              ?? (importedSql ? 'Imported from authored SQL.' : null)) as string | null,
             reconciliationWarnings: missingSourceDependencies.length
               ? [`Needs source reconciliation: ${missingSourceDependencies.join(', ')}`]
               : [],
@@ -7186,6 +7529,8 @@ export const sttmBuilderSlice = createSlice({
               : [],
           } satisfies MappingState;
         });
+        state.mappings = hydratedMappingRows.slice(0, rawMappingRows.length);
+        state.unassignedSqlExpressions = hydratedMappingRows.slice(rawMappingRows.length);
         state.pendingSourceReconciliation = downgradedTargetColumns.filter(Boolean);
 
         // Relationships and driving table from snapshot
@@ -7259,7 +7604,7 @@ export const sttmBuilderSlice = createSlice({
           : null;
 
         const existingDerivedById = new Map(state.derivedSources.map((source) => [source.id, source]));
-        state.derivedSources = hydrateDerivedColumns(snapshotDerivedSources.map((item, index) => {
+        const restoredDerivedSources = hydrateDerivedColumns(snapshotDerivedSources.map((item, index) => {
           const id = String(item.id ?? item.derived_source_id ?? `derived-${index}`);
           const existing = existingDerivedById.get(id);
           // The snapshot owns the mapping's derived SQL; the in-memory catalog
@@ -7270,14 +7615,16 @@ export const sttmBuilderSlice = createSlice({
           const snapshotSqlText = String(item.sql_text ?? item.sqlText ?? graphNode?.sql_text ?? '');
           return {
             id,
+            projectId: String(item.project_id ?? item.projectId ?? existing?.projectId
+              ?? (id.startsWith("sql-cte:") ? state.activeProjectId : "") ?? "") || null,
             sourceName: String(item.name ?? item.source_name ?? '') || existing?.sourceName || id,
             isSelected: item.is_selected !== false,
-            sqlText: snapshotSqlText || existing?.sqlText || '',
+            sqlText: snapshotSqlText || (item.definition_source_id || graphNode?.definition_relation_id ? '' : existing?.sqlText || ''),
             definitionSourceId: String(item.definition_source_id ?? graphNode?.definition_relation_id ?? '') || undefined,
-            definitionSql: String(item.definition_sql ?? '') || undefined,
-            queryScope: (item.query_scope ?? {}) as Record<string, unknown>,
-            parentDerivedSourceIds: Array.isArray(item.parent_derived_source_ids)
-              ? item.parent_derived_source_ids.map(String) : [],
+            definitionSql: String(item.definition_sql ?? graphNode?.definition_sql ?? '') || undefined,
+            queryScope: (item.query_scope ?? graphNode?.query_scope ?? {}) as Record<string, unknown>,
+            parentDerivedSourceIds: Array.isArray(item.parent_derived_source_ids ?? graphNode?.parent_relation_ids)
+              ? ((item.parent_derived_source_ids ?? graphNode?.parent_relation_ids) as unknown[]).map(String) : [],
             semanticBundleId: existing?.semanticBundleId
               ?? (String(item.semantic_bundle_id ?? item.semanticBundleId ?? '') || null),
             semanticBundleLabel: existing?.semanticBundleLabel
@@ -7289,7 +7636,8 @@ export const sttmBuilderSlice = createSlice({
             upstreamHash: existing?.upstreamHash
               ?? (String(item.upstream_hash ?? item.upstreamHash ?? '') || null),
             sourceDependencyHash: String(item.source_dependency_hash ?? item.sourceDependencyHash ?? existing?.sourceDependencyHash ?? '') || null,
-            physicalViewName: String(item.physical_view_name ?? item.physicalViewName ?? existing?.physicalViewName ?? '') || null,
+            physicalViewName: String(item.physical_view_name ?? item.physicalViewName
+              ?? (item.definition_source_id || graphNode?.definition_relation_id ? '' : existing?.physicalViewName) ?? '') || null,
             generatedByRequestId: String(item.generated_by_request_id ?? item.generatedByRequestId ?? existing?.generatedByRequestId ?? '') || null,
             purpose: String(item.purpose ?? existing?.purpose ?? '') || null,
             businessDescription: String(item.business_description ?? item.businessDescription ?? existing?.businessDescription ?? '') || null,
@@ -7322,6 +7670,11 @@ export const sttmBuilderSlice = createSlice({
             columns: Array.isArray(item.columns) ? item.columns as Column[] : (existing?.columns ?? []),
           } satisfies DerivedSource;
         }), state.sourceAttributeGroups);
+        state.derivedSources = mergeDerivedSourceLists(
+          restoredDerivedSources,
+          [...existingDerivedById.values()].filter(source => !source.id.startsWith("sql-cte:"))
+            .map(source => ({...source, isSelected: false})),
+        );
         const graphEdges = snapshotRelationGraph?.edges;
         if (Array.isArray(graphEdges)) {
           const relationLabels = new Map<string, string>();
@@ -7389,9 +7742,8 @@ export const sttmBuilderSlice = createSlice({
         const checkedIds = Array.isArray(snapshot?.checked_mapping_row_ids)
           ? snapshot.checked_mapping_row_ids.map(String)
           : null;
-        state.selectedMappingIds = checkedIds !== null
-          ? checkedIds
-          : state.mappings.filter((mapping) => mapping.status === "MAPPED").map((mapping) => mapping.id);
+        const activeIds = new Set(state.mappings.map(row => row.id));
+        state.selectedMappingIds = checkedIds?.filter(id => activeIds.has(id)) ?? [];
         state.activeMappingId = String(snapshot?.active_mapping_row_id ?? "") || null;
         state.pendingAiMappingReviews = [];
         state.mappingSuggestions = [];
@@ -7413,7 +7765,8 @@ export const sttmBuilderSlice = createSlice({
           state.chatMessages = history.flatMap((value) => {
             const turn = value as Record<string, unknown>;
             return (turn.role === "user" || turn.role === "assistant") && typeof turn.content === "string"
-              ? [{ id: createChatMessageId(), role: turn.role, content: turn.content } as ChatMessage] : [];
+              ? [{ id: createChatMessageId(), role: turn.role, content: turn.content,
+                  createdAt: typeof turn.createdAt === "string" ? turn.createdAt : undefined } as ChatMessage] : [];
           });
         }
         state.assistantSignals = [];
@@ -7449,6 +7802,7 @@ export const sttmBuilderSlice = createSlice({
             ? `${routeBase}/mapping`
             : routeBase;
 
+        state.compiledMappingDisplayKey = state.compiledMappingPreviewSql.trim() ? compiledSqlDisplayKey(state) : null;
         state.openSttmStatus = 'success';
         state.openSttmTargetPage = targetPage;
         state.openSttmErrorMessage = null;
@@ -7468,6 +7822,7 @@ export const sttmBuilderSlice = createSlice({
 });
 
 export const {
+  recordSqlAssistantSummary,
   setSourceValidation,
   setValidationValuesSignature,
   clearAssistantSignalsForContext,
@@ -7519,9 +7874,13 @@ export const {
   undoSheetSuggestion,
   initializeMappings,
   ensureTargetMappings,
+  editUnassignedSqlExpression,
+  omitUnassignedSqlExpression,
+  assignUnassignedSqlExpression,
   updateMapping,
   cancelPendingManualMappingEdits,
   commitPendingManualMappingEdits,
+  stageDeepTransformationReview,
   applyPendingAiMappingReview,
   skipPendingAiMappingReview,
   applyAllPendingAiMappingReviews,

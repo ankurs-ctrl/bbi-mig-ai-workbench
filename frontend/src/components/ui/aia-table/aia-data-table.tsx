@@ -40,7 +40,7 @@ import type {
   AiaDataTableSortDirection,
 } from './aia-data-table.types';
 
-const DEFAULT_ROWS_PER_PAGE = 25;
+const DEFAULT_ROWS_PER_PAGE = 50;
 const DEFAULT_ROWS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
 function ColumnFilterInput({

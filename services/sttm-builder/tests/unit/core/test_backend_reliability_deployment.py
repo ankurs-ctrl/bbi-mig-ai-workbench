@@ -150,6 +150,7 @@ def test_uat_powershell_renderer_exports_every_service_placeholder() -> None:
     exported = set(re.findall(r"\$env:([A-Z][A-Z0-9_]*)\s*=", script))
     from scripts.render_spcs_spec import _OPTIONAL_TEMPLATE_DEFAULTS
     exported.update(_OPTIONAL_TEMPLATE_DEFAULTS)
+    exported.add("DEEP_AGENT_RUNTIME_ENV")  # Computed by the renderer from non-secret allowlisted inputs.
     for relative in (
         "infra/snowflake/service-specs/webapp.yaml.tmpl",
         "infra/snowflake/service-specs/automap-worker.yaml.tmpl",

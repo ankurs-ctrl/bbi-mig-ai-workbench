@@ -18,7 +18,7 @@ import { dbService } from "@/services/dbService";
 import { AppError } from "@/api/errors/app-error";
 import api, { getApiErrorMessage } from "@/api/axiosInstance";
 import { DerivedSourceConflictDialog, type DerivedSourceNameConflict } from "./derived-source-conflict-dialog";
-import { bindScopeRelations, localScopeSourceTables, scopeHasIncompleteColumnCatalog, scopeProjection, scopeSelectedColumns, type QueryScope } from "./scoped-sql-editor";
+import { bindScopeRelations, localScopeSourceTables, scopeHasIncompleteColumnCatalog, scopedPhysicalTableId, scopeProjection, scopeSelectedColumns, type QueryScope } from "./scoped-sql-editor";
 import { useSttmBuilderContext } from "@/features/sttm/context/sttm-builder-context";
 import { resolveSelectedSourceTables } from "@/features/sttm/shared/sttm-selection-utils";
 import { useAiChatLayout } from "@/features/ai-agent/ai-chat-layout-context";
@@ -26,6 +26,11 @@ import { AiaButton } from "@/components/ui/aia-button";
 import { AiaChip } from "@/components/ui/aia-chip";
 import { AiaTable } from "@/components/ui/aia-table/aia-table";
 import { SqlEditor, SQL_EDITOR_DERIVED_HEIGHT } from "@/components/sql";
+import {
+  mergeSqlCompletionCandidates,
+  SQL_COMPLETION_KEYWORDS,
+  SQL_FUNCTION_COMPLETIONS,
+} from "@/components/sql/sql-completion";
 import { FilterConditions, type RuleGroup } from "./filter-conditions";
 import { JoinDefinitionsModal } from "./join-definitions-modal";
 import { JoinModal } from "./join-modal";
@@ -36,9 +41,13 @@ import {
   type ComputedColumn,
   type DetectedFunction,
   type QueryClauseSummary,
+  toRootGroups,
 } from "./sql-hydration";
 import type { TableNodeData } from "./table-node";
 import { RelationshipFlowView } from "./relationship-flow-view";
+import { WorkspaceRemoveConfirmDialog } from "./workspace-remove-confirm-dialog";
+import { getTableCardTheme, LINEAGE_SOURCE_ACCENTS } from "@/features/sttm/lineage/lineage-utils";
+import { sttmSelectTablesTitleSx } from "@/features/sttm/layout/sttm-sidebar-text-styles";
 import { formatDerivedSourceSummary } from "./derived-source-counts";
 import { useTour } from "@/features/tour/engine/tour-context";
 import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
@@ -89,6 +98,14 @@ function tagChipPalette(tag?: string) {
 function isDerivedTableMeta(table: TableMeta | undefined) {
   return table?.tag?.toLowerCase().includes("derived") ?? false;
 }
+
+/** All joins between one pair of tables, collapsed into a single canvas edge. */
+type JoinPairGroup = {
+  key: string;
+  leftTableId: string;
+  rightTableId: string;
+  joins: JoinConfig[];
+};
 
 const DERIVED_SIDEBAR_SECTION_LABEL_SX = {
   ...SECONDARY_TEXT_SX,
@@ -297,7 +314,7 @@ function normalizeColumns(columns: Column[] | undefined, table: TableMeta): Colu
 }
 
 function toTableRef(tableId: string) {
-  const [database, schema, table] = tableId.split(".", 3);
+  const [database, schema, table] = scopedPhysicalTableId(tableId).split(".", 3);
   return { database, schema, table };
 }
 
@@ -389,7 +406,7 @@ export function AddDerivedModal({
     return () => registerModalTour(null);
   }, [isOpen, registerModalTour]);
 
-  const availableTables = useMemo<TableMeta[]>(() => {
+  const catalogTables = useMemo<TableMeta[]>(() => {
     const groupsByQualifiedName = new Map(
       sourceAttributeGroups.map((group) => [group.qualifiedName, group.columns])
     );
@@ -400,18 +417,20 @@ export function AddDerivedModal({
       sources,
     })) {
       const qualifiedName = table.qualifiedName;
+      const id = table.tableId.startsWith("sql-instance:") ? qualifiedName : table.tableId;
+      if (selectedTables.some(candidate => candidate.id === id)) continue;
       const [database = "", schema = ""] = qualifiedName.split(".");
       const columns = normalizeColumns(
         table.columnItems?.length ? table.columnItems : groupsByQualifiedName.get(qualifiedName),
         {
-          id: table.tableId,
+          id,
           name: table.tableName,
           schema,
           database,
         }
       );
       selectedTables.push({
-        id: table.tableId,
+        id,
         name: table.tableName,
         schema,
         database,
@@ -470,7 +489,7 @@ export function AddDerivedModal({
 
       const derivedSource = derivedSourceMap.get(tableId);
       if (!derivedSource) {
-        resolved.add(tableId);
+        resolved.add(scopedPhysicalTableId(tableId));
         return;
       }
 
@@ -514,6 +533,17 @@ export function AddDerivedModal({
   const [hydratedAliases, setHydratedAliases] = useState<Record<string, string>>({});
   const [hydratedReferences, setHydratedReferences] = useState<Record<string, string>>({});
   const [activeScope, setActiveScope] = useState<QueryScope | null>(null);
+  const scopeBinding = useMemo(() => {
+    if (!activeScope) return null;
+    try {
+      return bindScopeRelations(activeScope, catalogTables);
+    } catch {
+      // Catalog refresh can temporarily remove metadata for a saved scope.
+      // The authored query remains visible during that refresh.
+      return null;
+    }
+  }, [activeScope, catalogTables]);
+  const availableTables = scopeBinding?.editorTables ?? catalogTables;
   const [rawFilterMode, setRawFilterMode] = useState(false);
   const [builderBaseline, setBuilderBaseline] = useState<string | null>(null);
   const [columnBaseline, setColumnBaseline] = useState<string | null>(null);
@@ -529,6 +559,9 @@ export function AddDerivedModal({
   const [isJoinDefinitionsOpen, setIsJoinDefinitionsOpen] = useState(false);
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
   const [editingJoin, setEditingJoin] = useState<JoinConfig | null>(null);
+  const [inspectedTableId, setInspectedTableId] = useState<string | null>(null);
+  const [joinFilterPair, setJoinFilterPair] = useState<JoinPairGroup | null>(null);
+  const [pendingPairDelete, setPendingPairDelete] = useState<JoinPairGroup | null>(null);
   const [isValidating, setIsValidating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [nameConflict, setNameConflict] = useState<DerivedSourceNameConflict | null>(null);
@@ -600,8 +633,8 @@ export function AddDerivedModal({
     const scopes = response.data.query_scopes as QueryScope[];
     const root = scopes.find((scope) => !scope.parent_scope_id);
     const rootRelations = root?.relations ?? [];
-    const owned = scopes.find((scope) => scope.kind === "cte" && scope.scope_id === rootRelations[0]?.source_scope_id
-      && scope.name === editingSource?.sourceName);
+    
+    const owned = scopes.find((scope) => scope.kind === "cte" && scope.scope_id === rootRelations[0]?.source_scope_id);
     const scope = owned && rootRelations.length === 1 && root?.projection_sql === "*"
       && !root.joins.length && !Object.entries(root.clauses).some(([key, value]) => key !== "with_" && value)
       && rootRelations[0].source_scope_id === owned.scope_id ? owned : root;
@@ -610,7 +643,7 @@ export function AddDerivedModal({
     if (scope.relations.some((relation) => relation.source_scope_id)) {
       // A local CTE is not a physical table. Preserve the complete WITH query;
       // mapping its alias onto a base table would lose filters/ranking/projections.
-      const sourceIds = localScopeSourceTables(scope, scopes, availableTables);
+      const sourceIds = localScopeSourceTables(scope, scopes, catalogTables);
       setSelectedTableIds(sourceIds);
       setDrivingTable(sourceIds[0] ?? null);
       setSelectedColumnsByTable({});
@@ -625,8 +658,8 @@ export function AddDerivedModal({
       setValidationState({ type: "success", message: "This query uses local CTEs. The full SQL and its physical sources are preserved in SQL mode. Validate SQL to inspect its outputs; visual controls remain locked." });
       return false;
     }
-    const binding = bindScopeRelations(scope, availableTables);
-    const hydrated = hydrateBuilderFromSql(definition, availableTables);
+    const binding = bindScopeRelations(scope, catalogTables);
+    const hydrated = hydrateBuilderFromSql(definition, catalogTables);
     if (!hydrated) {
       setValidationState({
         type: "error",
@@ -636,16 +669,22 @@ export function AddDerivedModal({
     }
 
     const hasUnrepresentedFilter = (groups: RuleGroup[]): boolean => groups.some((group) => group.children.some((child) =>
-      child.type === "group" ? hasUnrepresentedFilter([child]) : !child.field));
+      child.type === "group" ? hasUnrepresentedFilter([child])
+        : !child.field || (child.valueMode === "field" && !child.valueField)));
     const nextTableIds = Array.from(binding.relationIds.values());
     const nextDriving = nextTableIds[0] ?? null;
-    const selectedColumns = scopeSelectedColumns(scope, binding, availableTables);
+    const selectedColumns = scopeSelectedColumns(scope, binding, catalogTables);
     const rawWhere = scope.clauses.where?.replace(/^WHERE\s+/i, "") ?? "";
     // The structured parser (sql-hydration.ts) now represents literals, BETWEEN,
     // and bare CASE...END predicates as editable rows, so only fall back to raw
     // SQL mode when it genuinely could not represent part of the WHERE clause.
-    const useRawFilter = hasUnrepresentedFilter(hydrated.filterGroups);
-    const nextFilters = useRawFilter ? [] : hydrated.filterGroups;
+    const aliasBindings = new Map(scope.relations.map(relation => [
+      relation.alias.toLowerCase(), binding.relationIds.get(relation.relation_instance_id)!,
+    ]));
+    const filters = toRootGroups(rawWhere, aliasBindings, binding.editorTables);
+    const useRawFilter = Boolean(rawWhere) && (aliasBindings.size !== scope.relations.length
+      || !filters.length || hasUnrepresentedFilter(filters));
+    const nextFilters = useRawFilter ? [] : filters;
 
     setSelectedTableIds(nextTableIds);
     setDrivingTable(nextDriving);
@@ -679,7 +718,7 @@ export function AddDerivedModal({
     if (!options?.preserveManualName) {
       const suggestedName = suggestBusinessName(
         draftSource?.requestSummary ?? sourceName,
-        availableTables.filter((table) => nextTableIds.includes(table.id as string)),
+        binding.editorTables.filter((table) => nextTableIds.includes(table.id as string)),
       );
       setSourceName((prev) => {
         if (duplicateMode) return prev;
@@ -687,7 +726,7 @@ export function AddDerivedModal({
         if (draftSource?.sourceNameSuggestion && draftSource.sourceNameSuggestion.trim()) {
           return suggestBusinessName(
             draftSource.requestSummary ?? draftSource.sourceNameSuggestion,
-            availableTables.filter((table) => nextTableIds.includes(table.id as string)),
+            binding.editorTables.filter((table) => nextTableIds.includes(table.id as string)),
           );
         }
         return prev.trim() ? prev : suggestedName;
@@ -712,7 +751,7 @@ export function AddDerivedModal({
       return;
     }
     const editorKey = editingSource?.id ?? draftSource?.generatedByRequestId ?? "new";
-    if (editorInitialization.current === editorKey || !availableTables.length) return;
+    if (editorInitialization.current === editorKey || !catalogTables.length) return;
     editorInitialization.current = editorKey;
     editorGeneration.current += 1;
     validationSequence.current += 1;
@@ -731,8 +770,8 @@ export function AddDerivedModal({
     executableScope.current = null;
 
     const fallbackDriving =
-      (drivingTableId && availableTables.find((table) => table.id === drivingTableId)?.id) ||
-      availableTables[0]?.id ||
+      (drivingTableId && catalogTables.find((table) => table.id === scopedPhysicalTableId(drivingTableId))?.id) ||
+      catalogTables[0]?.id ||
       null;
     const initialTableIds = editingSource?.tableIds?.length
       ? editingSource.tableIds
@@ -743,7 +782,9 @@ export function AddDerivedModal({
           : [];
 
     const initialSelectedColumns =
-      editingSource?.columns?.length
+      editingSource?.selectedColumnsByTable && Object.keys(editingSource.selectedColumnsByTable).length
+        ? editingSource.selectedColumnsByTable
+        : editingSource?.columns?.length
         ? editingSource.columns.reduce<Record<string, string[]>>((acc, column) => {
             const tableId = column.tableId;
             const columnName = column.name;
@@ -758,7 +799,8 @@ export function AddDerivedModal({
     setSourceName(
       (duplicateMode && editingSource ? `${editingSource.sourceName}_copy` : editingSource?.sourceName) ??
         draftSource?.sourceNameSuggestion ??
-        suggestBusinessName(draftSource?.requestSummary, availableTables.filter((table) => initialTableIds.includes(table.id as string)))
+        suggestBusinessName(draftSource?.requestSummary, catalogTables.filter((table) =>
+          initialTableIds.some(id => scopedPhysicalTableId(id) === table.id)))
     );
     setSelectedTableIds(initialTableIds);
     setSelectedColumnsByTable(initialSelectedColumns);
@@ -775,6 +817,9 @@ export function AddDerivedModal({
     setEditingJoin(null);
     setIsJoinDefinitionsOpen(false);
     setIsJoinModalOpen(false);
+    setInspectedTableId(null);
+    setJoinFilterPair(null);
+    setPendingPairDelete(null);
     setPreviewColumnsState(
       editingSource?.previewColumns?.map((column) => ({
         name: column.name,
@@ -794,7 +839,7 @@ export function AddDerivedModal({
         });
       });
     }
-  }, [availableTables, drivingTableId, draftSource, editingSource, isOpen]);
+  }, [catalogTables, drivingTableId, draftSource, editingSource, isOpen]);
 
   const selectedTables = useMemo(() => {
     return availableTables.filter((table) => selectedTableIds.includes(table.id as string));
@@ -924,6 +969,25 @@ export function AddDerivedModal({
     ) as Record<string, string>;
   }, [selectedTables, hydratedAliases]);
 
+  // Offer every table the CTE can read (not only the selected ones) so typing a
+  // new FROM/JOIN target also completes; aliases come from the selected tables.
+  const sqlCompletionCandidates = useMemo(() => {
+    const identifiers = availableTables.flatMap((table) => {
+      const tableName = String(table.name ?? "").trim();
+      const qualifiedTable = table.database === "CTE"
+        ? tableName
+        : [table.database, table.schema, tableName].filter(Boolean).join(".");
+      const alias = tableAliasById[table.id as string] ?? "";
+      const columns = (table.columns ?? []).flatMap((column) => {
+        const name = String(column.name ?? "").trim();
+        if (!name) return [];
+        return [name, tableName ? `${tableName}.${name}` : "", alias ? `${alias}.${name}` : ""].filter(Boolean);
+      });
+      return [alias, tableName, qualifiedTable, ...columns].filter(Boolean);
+    });
+    return mergeSqlCompletionCandidates(identifiers, SQL_FUNCTION_COMPLETIONS, SQL_COMPLETION_KEYWORDS);
+  }, [availableTables, tableAliasById]);
+
   const layoutPositions = useMemo(
     () =>
       buildRelationshipLayout(
@@ -935,39 +999,130 @@ export function AddDerivedModal({
     [drivingTable, joins, selectedTables],
   );
 
+  // Derived rather than stored: if the inspected table is deselected, inspect
+  // mode falls away on its own instead of leaving every card dimmed.
+  const activeInspectedId = selectedTables.some((table) => table.id === inspectedTableId)
+    ? inspectedTableId
+    : null;
+
+  const inspectorJoinChips = useMemo(() => {
+    if (!activeInspectedId) return [];
+    const nameById = new Map(selectedTables.map((table) => [table.id as string, table.name ?? "—"]));
+    // Collapse a table pair's joins into one chip per counterpart + join type.
+    const grouped = new Map<string, { id: string; label: string; count: number }>();
+    for (const join of joins) {
+      const isLeft = join.leftTableId === activeInspectedId;
+      const isRight = join.rightTableId === activeInspectedId;
+      if (!isLeft && !isRight) continue;
+      const otherId = isLeft ? join.rightTableId : join.leftTableId;
+      const joinType = join.joinType ?? "INNER";
+      const key = `${joinType}:${otherId ?? ""}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.count += 1;
+        continue;
+      }
+      grouped.set(key, {
+        id: key,
+        label: `${joinType} → ${nameById.get(otherId as string) ?? otherId ?? "—"}`,
+        count: 1,
+      });
+    }
+    return [...grouped.values()];
+  }, [activeInspectedId, joins, selectedTables]);
+
+  const inspectorJoinConditionColumns = useMemo(() => {
+    if (!activeInspectedId) return [];
+    const columns = new Set<string>();
+    for (const join of joins) {
+      const isLeft = join.leftTableId === activeInspectedId;
+      const isRight = join.rightTableId === activeInspectedId;
+      if (!isLeft && !isRight) continue;
+      for (const condition of join.conditions ?? []) {
+        const column = isLeft ? condition.leftColumn : condition.rightColumn;
+        if (column) columns.add(column);
+      }
+    }
+    return [...columns];
+  }, [activeInspectedId, joins]);
+
   const relationshipNodes = useMemo(() => {
-    return selectedTables.map((table) => ({
-      id: table.id as string,
-      type: "tableNode",
-      position: layoutPositions[table.id as string] ?? { x: 48, y: 48 },
-      data: {
-        label: table.name ?? "—",
-        schema: table.schema ?? "—",
-        database: table.database ?? "—",
-        tag: table.id === drivingTable ? "Driving" : table.tag ?? "Source",
-        tagBg: tagChipPalette(table.tag ?? "Source").tagBg,
-        tagFg: tagChipPalette(table.tag ?? "Source").tagFg,
-        secondaryTag: isDerivedTableMeta(table) ? "CTE" : undefined,
-        secondaryTagBg: "#dcfce7",
-        secondaryTagFg: "#166534",
-        rowCount: table.rowCount ?? "—",
-        colCount: table.colCount ?? table.columns?.length ?? 0,
-        columns: table.columns ?? [],
-        selectableColumns: true,
-        selectedColumns: selectedColumnsByTable[table.id as string] ?? [],
-        showColumnSearch: true,
-        onToggleColumn: (columnName: string, checked: boolean) => {
-          if (!allowBuilderChange()) return;
-          setSelectedColumnsByTable((prev) => {
-            const current = new Set(prev[table.id as string] ?? []);
-            if (checked) current.add(columnName);
-            else current.delete(columnName);
-            return { ...prev, [table.id as string]: Array.from(current) };
-          });
-        },
-      } satisfies TableNodeData,
-    }));
-  }, [drivingTable, layoutPositions, selectedColumnsByTable, selectedTables, allowBuilderChange]);
+    return selectedTables.map((table, tableIndex) => {
+      const isDriving = table.id === drivingTable;
+      const isDerived = isDerivedTableMeta(table) || table.schema === "DERIVED";
+      const chip = tagChipPalette(table.tag ?? "Source");
+      const cardTheme = getTableCardTheme(
+        isDriving ? "target" : isDerived ? "derived" : "source",
+        LINEAGE_SOURCE_ACCENTS[tableIndex % LINEAGE_SOURCE_ACCENTS.length],
+      );
+      return {
+        id: table.id as string,
+        type: "tableNode",
+        position: layoutPositions[table.id as string] ?? { x: 48, y: 48 },
+        data: {
+          label: table.name ?? "—",
+          schema: table.schema ?? "—",
+          database: table.database ?? "—",
+          tag: isDriving ? "Driving" : table.tag ?? "Source",
+          tagBg: table.tagBg ?? chip.tagBg,
+          tagFg: table.tagFg ?? chip.tagFg,
+          secondaryTag: isDerived ? "CTE" : undefined,
+          secondaryTagBg: "#dcfce7",
+          secondaryTagFg: "#166534",
+          rowCount: table.rowCount ?? "—",
+          colCount: table.colCount ?? table.columns?.length ?? 0,
+          columns: table.columns ?? [],
+          selectableColumns: true,
+          selectedColumns: selectedColumnsByTable[table.id as string] ?? [],
+          showColumnSearch: true,
+          onToggleColumn: (columnName: string, checked: boolean) => {
+            if (!allowBuilderChange()) return;
+            setSelectedColumnsByTable((prev) => {
+              const current = new Set(prev[table.id as string] ?? []);
+              if (checked) current.add(columnName);
+              else current.delete(columnName);
+              return { ...prev, [table.id as string]: Array.from(current) };
+            });
+          },
+          variant: "lineage" as const,
+          metaLabel: `${table.schema ?? "—"} · ${table.database ?? "—"}`,
+          hideBadge: true,
+          showTagChip: true,
+          accentColor: cardTheme.accentColor,
+          surfaceTint: "#ffffff",
+          headerBg: cardTheme.headerBg,
+          iconBg: cardTheme.iconBg,
+          iconColor: cardTheme.iconColor,
+          badgeBg: cardTheme.badgeBg,
+          badgeFg: cardTheme.badgeFg,
+          pillBg: cardTheme.pillBg,
+          pillBorder: cardTheme.pillBorder,
+          pillFg: cardTheme.pillFg,
+          // Clicking the open card again collapses it back to the summary pill.
+          onInspect: () =>
+            setInspectedTableId((previous) =>
+              previous === (table.id as string) ? null : (table.id as string),
+            ),
+          inspected: activeInspectedId === table.id,
+          dimmed: activeInspectedId !== null && activeInspectedId !== table.id,
+          // The column browser (with search and checkboxes) opens inside the card.
+          inlineInspector: true,
+          joinChips: activeInspectedId === table.id ? inspectorJoinChips : undefined,
+          joinConditionColumns:
+            activeInspectedId === table.id ? inspectorJoinConditionColumns : undefined,
+        } satisfies TableNodeData,
+      };
+    });
+  }, [
+    activeInspectedId,
+    allowBuilderChange,
+    drivingTable,
+    inspectorJoinChips,
+    inspectorJoinConditionColumns,
+    layoutPositions,
+    selectedColumnsByTable,
+    selectedTables,
+  ]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(relationshipNodes);
 
@@ -986,51 +1141,86 @@ export function AddDerivedModal({
     );
   }, [drivingTable, joins, layoutPositions, relationshipNodes, setNodes]);
 
+
+  const joinPairGroups = useMemo(() => {
+    const groups = new Map<string, JoinPairGroup>();
+    for (const join of joins) {
+      const first = join.conditions?.[0];
+      if (!join.id || !join.leftTableId || !join.rightTableId) continue;
+      if ((!first?.leftColumn || !first?.rightColumn) && !join.sqlPredicate) continue;
+      const key = [join.leftTableId, join.rightTableId].sort().join("|");
+      const existing = groups.get(key);
+      if (existing) {
+        existing.joins.push(join);
+        continue;
+      }
+      groups.set(key, { key, leftTableId: join.leftTableId, rightTableId: join.rightTableId, joins: [join] });
+    }
+    return [...groups.values()];
+  }, [joins]);
+
+  const joinPairLabel = useCallback(
+    (group: JoinPairGroup) => {
+      const nameOf = (tableId: string) =>
+        selectedTables.find((table) => table.id === tableId)?.name ?? tableId;
+      return `${nameOf(group.leftTableId)} ↔ ${nameOf(group.rightTableId)}`;
+    },
+    [selectedTables],
+  );
+
   const relationshipEdges = useMemo(() => {
-    return joins
-      .map((join) => {
-        const first = join.conditions?.[0];
-        if (!join.id || !join.leftTableId || !join.rightTableId) return null;
-        if ((!first?.leftColumn || !first?.rightColumn) && !join.sqlPredicate) return null;
-        const leftTable = selectedTables.find((table) => table.id === join.leftTableId);
-        const rightTable = selectedTables.find((table) => table.id === join.rightTableId);
-        const sourceHandle = resolveTableHeaderHandleId(leftTable, "source");
-        const targetHandle = resolveTableHeaderHandleId(rightTable, "target");
+    const nodeXById = new Map(nodes.map((node) => [node.id, node.position.x]));
+    return joinPairGroups
+      .map((group) => {
+        const leftTable = selectedTables.find((table) => table.id === group.leftTableId);
+        const rightTable = selectedTables.find((table) => table.id === group.rightTableId);
+        // Attach on the near side so a right-to-left join does not loop around.
+        const forward =
+          (nodeXById.get(group.rightTableId) ?? 0) >= (nodeXById.get(group.leftTableId) ?? 0);
+        const sourceHandle = resolveTableHeaderHandleId(leftTable, "source", forward ? "right" : "left");
+        const targetHandle = resolveTableHeaderHandleId(rightTable, "target", forward ? "left" : "right");
         if (!sourceHandle || !targetHandle) return null;
+
+        const joinTypes = new Set(group.joins.map((join) => join.joinType ?? "INNER"));
+        const joinType = joinTypes.size === 1 ? [...joinTypes][0] : "MIXED";
+        const joinCount = group.joins.length;
+        const leftName = leftTable?.name ?? group.leftTableId;
+        const rightName = rightTable?.name ?? group.rightTableId;
         return {
-          id: join.id,
-          source: join.leftTableId,
-          target: join.rightTableId,
+          id: `pair:${group.key}`,
+          source: group.leftTableId,
+          target: group.rightTableId,
           sourceHandle,
           targetHandle,
           type: "tableEdge",
           data: {
-            joinType: join.joinType ?? "INNER",
-            conditionCount: join.sqlPredicate && !join.conditions?.length ? 1 : (join.conditions?.length ?? 0),
-            onDelete: (id: string) => setJoins((prev) => prev.filter((item) => item.id !== id)),
-            onEdit: (id: string) => {
-              const joinToEdit = joins.find((item) => item.id === id);
-              if (joinToEdit) {
-                setEditingJoin(joinToEdit);
+            joinType,
+            joinCount,
+            conditionCount: group.joins.reduce(
+              (total, join) => total + (join.sqlPredicate && !join.conditions?.length ? 1 : (join.conditions?.length ?? 0)),
+              0,
+            ),
+            muted:
+              activeInspectedId !== null &&
+              activeInspectedId !== group.leftTableId &&
+              activeInspectedId !== group.rightTableId,
+            label: `${leftName} → ${rightName} · ${joinCount} ${joinType} join${joinCount === 1 ? "" : "s"}`,
+            onDelete: () => setPendingPairDelete(group),
+            onEdit: () => {
+              if (joinCount === 1) {
+                setEditingJoin(group.joins[0]);
                 setIsJoinModalOpen(true);
+                return;
               }
+              setJoinFilterPair(group);
+              setIsJoinDefinitionsOpen(true);
             },
           },
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            color:
-              (join.joinType ?? "INNER") === "LEFT"
-                ? "#1d4ed8"
-                : (join.joinType ?? "INNER") === "RIGHT"
-                  ? "#0f766e"
-                  : (join.joinType ?? "INNER") === "FULL"
-                    ? "#7c3aed"
-                    : "#111827",
-          },
+          markerEnd: { type: MarkerType.ArrowClosed, color: "#cbd5e1" },
         } satisfies Edge;
       })
       .filter(Boolean) as Edge[];
-  }, [joins, selectedTables]);
+  }, [activeInspectedId, joinPairGroups, nodes, selectedTables]);
 
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
@@ -1187,12 +1377,12 @@ export function AddDerivedModal({
   const projectionResult = useMemo(() => {
     if (!activeScope || !columnBaseline) return { sql: hydratedProjection, error: null };
     try {
-      return { sql: scopeProjection(activeScope, bindScopeRelations(activeScope, availableTables), availableTables,
+      return { sql: scopeProjection(activeScope, bindScopeRelations(activeScope, catalogTables), catalogTables,
         selectedColumnsByTable, JSON.parse(columnBaseline), tableAliasById), error: null };
     } catch (error) {
       return { sql: hydratedProjection, error: getApiErrorMessage(error, "The output projection cannot be edited safely.") };
     }
-  }, [activeScope, availableTables, columnBaseline, hydratedProjection, selectedColumnsByTable, tableAliasById]);
+  }, [activeScope, catalogTables, columnBaseline, hydratedProjection, selectedColumnsByTable, tableAliasById]);
   const incompleteColumnCatalog = activeScope
     ? scopeHasIncompleteColumnCatalog(activeScope, selectedTableIds, availableTables) : false;
 
@@ -1625,6 +1815,9 @@ export function AddDerivedModal({
       onClose={onClose}
       maxWidth="xl"
       fullWidth
+      // The dialog's focus trap pulls focus back from the docked chat panel, so the
+      // chat could not be typed in. Let focus leave the dialog while the chat is open.
+      disableEnforceFocus={isAssistantOpen}
       sx={{
         right: `${assistantDockWidth}px`,
         transition: "right 220ms ease",
@@ -1868,9 +2061,11 @@ export function AddDerivedModal({
                         setIsApplying(false);
                         setSqlSynchronized(false);
                         setCustomSql(text);
+                        setValidationState(null);
                         setSqlExplicitlyCleared(text.length === 0);
                       }}
                       title="SQL View"
+                      completionCandidates={sqlCompletionCandidates}
                       placeholder="-- Paste, upload, or build SQL here"
                       showCopy
                       showUpload
@@ -2095,13 +2290,7 @@ export function AddDerivedModal({
                     }}
                     aria-hidden
                   />
-                  <AiaText
-                    sx={{
-                      ...textStyleCssVars("cardTitle"),
-                      textTransform: "capitalize",
-                      letterSpacing: "-0.01em",
-                    }}
-                  >
+                  <AiaText sx={{ ...sttmSelectTablesTitleSx, textTransform: "capitalize" }}>
                     Table relationships
                   </AiaText>
                   <AiaChip
@@ -2116,6 +2305,7 @@ export function AddDerivedModal({
                   startIcon={<AllInclusiveIcon sx={{ fontSize: 18 }} />}
                   onClick={() => {
                     setEditingJoin(null);
+                    setJoinFilterPair(null);
                     setIsJoinDefinitionsOpen(true);
                   }}
                   disabled={selectedTables.length === 0 || isApplying || Boolean(customSql && !sqlSynchronized)}
@@ -2275,8 +2465,17 @@ export function AddDerivedModal({
 
       <JoinDefinitionsModal
         isOpen={isJoinDefinitionsOpen}
-        onClose={() => setIsJoinDefinitionsOpen(false)}
-        joins={joins}
+        onClose={() => {
+          setIsJoinDefinitionsOpen(false);
+          setJoinFilterPair(null);
+        }}
+        joins={
+          joinFilterPair
+            ? joins.filter((join) => joinFilterPair.joins.some((item) => item.id === join.id))
+            : joins
+        }
+        filterLabel={joinFilterPair ? joinPairLabel(joinFilterPair) : undefined}
+        onClearFilter={joinFilterPair ? () => setJoinFilterPair(null) : undefined}
         tables={selectedTables}
         drivingTableId={drivingTable}
         recommendations={relationshipCandidates}
@@ -2334,6 +2533,20 @@ export function AddDerivedModal({
             if (prev.some((item) => item.id === join.id)) return prev.map((item) => item.id === join.id ? normalizedJoin : item);
             return [...prev, normalizedJoin];
           });
+        }}
+      />
+
+      <WorkspaceRemoveConfirmDialog
+        open={pendingPairDelete !== null}
+        kind="join"
+        mode="selected"
+        count={pendingPairDelete?.joins.length ?? 0}
+        onClose={() => setPendingPairDelete(null)}
+        onConfirm={() => {
+          const removedIds = new Set((pendingPairDelete?.joins ?? []).map((join) => join.id));
+          setPendingPairDelete(null);
+          if (!allowBuilderChange()) return;
+          setJoins((prev) => prev.filter((item) => !removedIds.has(item.id)));
         }}
       />
 

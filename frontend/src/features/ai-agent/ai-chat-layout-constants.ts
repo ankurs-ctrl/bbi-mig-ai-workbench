@@ -1,3 +1,4 @@
+export const GENERAL_PROJECT_VALUE = "general";
 export const AI_CHAT_RAIL_WIDTH = 44;
 export const AI_CHAT_RAIL_COLLAPSED_WIDTH = 32;
 export const AI_CHAT_RAIL_EXPANDED_WIDTH = 52;

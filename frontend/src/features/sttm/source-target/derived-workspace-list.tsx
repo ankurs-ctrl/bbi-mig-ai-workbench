@@ -15,7 +15,6 @@ import {
 import { getDerivedSourceCounts } from '@/features/sttm/source-target/derived-source-counts';
 
 type DerivedWorkspaceListProps = {
-  orderedIds: string[];
   isSelected: (id: string) => boolean;
   onSelect: (id: string, event: React.MouseEvent, orderedIds: string[]) => void;
 };
@@ -71,13 +70,20 @@ function DerivedWorkspaceCardMenu({ sourceId }: { sourceId: string }) {
 }
 
 export default function DerivedWorkspaceList({
-  orderedIds,
   isSelected,
   onSelect,
 }: DerivedWorkspaceListProps) {
   const { derivedSources, drivingTableId } = useSttmBuilderContext();
 
-  const workspaceItems = derivedSources.filter((source) => source.isSelected);
+  // The driving CTE always comes first; the rest keep their order.
+  const workspaceItems = derivedSources
+    .filter((source) => source.isSelected)
+    .sort(
+      (left, right) =>
+        Number(right.id === drivingTableId) - Number(left.id === drivingTableId),
+    );
+  // Shift-click picks a range in the order shown.
+  const orderedIds = workspaceItems.map((source) => source.id);
 
   if (workspaceItems.length === 0) {
     return (

@@ -276,6 +276,7 @@ export type StreamingStatusPhase =
 
 export type ChatMessage = {
   id?: string;
+  createdAt?: string;
   role: "user" | "assistant";
   content: string;
   streamingSql?: string;
@@ -323,6 +324,7 @@ export type BuilderLoadState = {
   relationships: LoadStatus;
   autoMap: LoadStatus;
   chat: LoadStatus;
+  derivedSources?: LoadStatus;
 };
 
 export type BuilderErrorState = {
@@ -374,6 +376,7 @@ export type SttmBuilderContextValue = {
 
   // Chat
   chatMessages: ChatMessage[];
+  agentLogicalConversationId: string | null;
   chatLoading: boolean;
   assistantSignals: AssistantSignal[];
   assistantInferences: AssistantInferenceRecord[];
@@ -444,7 +447,6 @@ export type SttmBuilderContextValue = {
   clearDerivedSources: () => void;
 
   // Actions — AI
-  autoMapAdvancedEnabled?: boolean;
   runAutoMap: (options?: { action?: "complete" | "retry_unresolved" | "reeval_all"; mappingIds?: string[] }) => void;
   dismissAutoMapCompletionNotice: () => void;
   sendChatMessage: (message: string) => void;
@@ -453,7 +455,10 @@ export type SttmBuilderContextValue = {
     projectName?: string | null;
   }) => void;
   resetChatSession: () => void;
-  restoreChatSession: (payload: { messages: ChatMessage[] }) => void;
+  restoreChatSession: (payload: {
+    messages: ChatMessage[];
+    logicalConversationId?: string | null;
+  }) => void;
   submitChatFeedback: (payload: {
     messageId: string;
     rating: number;
@@ -541,6 +546,7 @@ export type SttmBuilderContextValue = {
   isPreProcessModalOpen: boolean;
   activeMappingId: string | null;
   pendingAiMappingReviews: PendingAiMappingReview[];
+  aiMappingReviewApplying: "one" | "all" | null;
   pendingSourceReconciliation: string[];
   
   // Mapping actions
@@ -630,7 +636,10 @@ export interface MappingState {
   selectedAiCandidateId?: string | null;
   aiReviewStatus?: "unreviewed" | "confirmed" | "edited" | null;
   aiUndoSnapshot?: Partial<MappingState> | null;
+  aiGeneration?: {generationId: string; supportedProposal: boolean;
+    outcome: "applied" | "replaced" | "unchanged" | "held" | "unsupported"} | null;
   targetSqlName?: string;
+  importedProjectionSqlName?: string;
   learningOrigin?: { kind: "assistant_apply"; requestId: string | null; artifactType: string | null } | null;
   id: string;
   targetColumn: string;
@@ -642,9 +651,18 @@ export interface MappingState {
   constantValue?: string | null;
   attributeName?: string | null;
   expression: string | null;
+  /**
+   * Firm value names the user checked in pre-processing.
+   * Absent means an older rule that only stored the value.
+   */
+  selectedFirmValueNames?: string[] | null;
   rule: MappingRuleType;
   status: MappingStatus;
   nlRule?: string | null;
+  /** Which project library rule this row copied. The SQL itself stays on expression. */
+  libraryRuleId?: string | null;
+  libraryRuleName?: string | null;
+  libraryRuleVersion?: number | null;
   loadOrder?: string | null;
   description?: string | null;
   descriptionEdited?: boolean;

@@ -56,7 +56,7 @@ def test_operational_alert_view_covers_required_failure_modes() -> None:
 
 def test_agent_and_promotion_stages_emit_run_telemetry() -> None:
     agent = _read(
-        "infra/snowflake/fir_system/procedures/sp-fir-invoke-agent.sql"
+        "infra/snowflake/fir_system/procedures/sp-fir-run-agent-native.sql"
     )
     queue = _read(
         "infra/snowflake/fir_system/procedures/"
@@ -64,8 +64,7 @@ def test_agent_and_promotion_stages_emit_run_telemetry() -> None:
     )
     grants = _read("infra/snowflake/fir_system/grants/fir_grants.sql")
 
-    assert "MERGE INTO {NAMESPACE}.TBL_FIR_RUN_OBSERVABILITY" in agent
-    assert "ALTER SESSION SET QUERY_TAG" in agent
+    assert "INSERT INTO __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_OBSERVABILITY" in agent
     assert "INPUT_TOKENS" in agent and "OUTPUT_TOKENS" in agent
     assert "PATTERNS_PROMOTED" in queue
     assert "PATTERNS_PROMOTED = NULL" in queue
@@ -79,15 +78,14 @@ def test_agent_and_promotion_stages_emit_run_telemetry() -> None:
 
 def test_agent_reconciles_stale_budget_reservations_before_invocation() -> None:
     agent = _read(
-        "infra/snowflake/fir_system/procedures/sp-fir-invoke-agent.sql"
+        "infra/snowflake/fir_system/procedures/sp-fir-run-agent-native.sql"
     )
 
-    assert "DEF _RECONCILE_STALE_RESERVATIONS" in agent
+    bridge = _read('infra/snowflake/fir_system/procedures/sp-fir-invoke-agent.sql')
+    assert 'SP_FIR_RUN_AGENT_NATIVE(:TASK_PAYLOAD)' in bridge
     assert "SET STATUS = 'ABANDONED'" in agent
-    assert "DATEADD('MINUTE', -20" in agent
-    assert agent.index("LEDGER_RECONCILED = _RECONCILE_STALE_RESERVATIONS") < agent.index(
-        "REQUESTS_USED, TOKENS_USED = _DAILY_USAGE"
-    )
+    assert 'EXPIRES_AT <= CURRENT_TIMESTAMP()' in agent
+    assert agent.index("SET STATUS = 'ABANDONED'") < agent.index('INTO :V_COUNT_REQUESTS')
 
 
 def test_upload_learning_escalates_only_non_routine_patterns() -> None:
@@ -135,7 +133,9 @@ def test_both_fir_workers_and_scheduled_batch_use_the_native_runner() -> None:
     queue = _read("infra/snowflake/fir_system/procedures/sp-fir-process-learning-queue.sql")
     deploy = _read("infra/snowflake/scripts/deploy-fir-system.sh")
     assert "LANGUAGE SQL" in sql and "DATA_AGENT_RUN" in sql and "PACKAGES" not in sql
-    for runtime in (app, tasks, queue, deploy):
+    assert 'SP-FIR-RUN-AGENT-NATIVE.SQL' in deploy
+    assert 'SP-FIR-INVOKE-AGENT.SQL' in deploy  # upgrades installed legacy callers
+    for runtime in (app, tasks, queue):
         assert "SP_FIR_RUN_AGENT_NATIVE" in runtime
         assert "SP_FIR_INVOKE_AGENT" not in runtime
     assert '"LEARNING_JOB_ID": JOB_ID' in app and '"LEARNING_JOB_ID": JOB_ID' in queue

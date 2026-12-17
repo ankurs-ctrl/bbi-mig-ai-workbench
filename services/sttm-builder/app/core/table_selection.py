@@ -93,10 +93,12 @@ def invalidate_relationship_cache() -> None:
 
 
 class TableSelectionService:
-    def __init__(self, client: SnowflakeClient, settings: Settings, access_scope: str = "default") -> None:
+    def __init__(self, client: SnowflakeClient, settings: Settings, access_scope: str = "default",
+                 allow_legacy_relationship_procedure: bool = True) -> None:
         self._session = client.session
         self._settings = settings
         self._semantic_knowledge = SemanticKnowledgeResolver(settings)
+        self._allow_legacy_relationship_procedure = allow_legacy_relationship_procedure
         self._cache_ttl_seconds = max(1.0, float(settings.table_selection_cache_seconds))
         self._stale_if_error_seconds = max(
             0.0,
@@ -193,15 +195,27 @@ class TableSelectionService:
         )
 
     def _list_tables_uncached(self, db_name: str, schema_name: str) -> list[TableItem]:
-        try:
-            table_rows = self._session.sql(
-                "SHOW TABLES IN SCHEMA "
-                f"{self._quote_identifier(db_name)}.{self._quote_identifier(schema_name)}"
-            ).collect()
-        except Exception as e:
-            raise SnowflakeQueryError(
-                f"Failed to list tables in {db_name!r}.{schema_name!r}: {e}"
-            ) from e
+        # Independent catalog reads run together. Neither scans source data.
+        table_query = self._session.sql(
+            f"SHOW TABLES IN SCHEMA {self._quote_identifier(db_name)}.{self._quote_identifier(schema_name)}"
+        )
+        count_query = self._session.sql(
+            f"SELECT TABLE_NAME, COUNT(*) AS COLUMN_COUNT FROM {self._quote_identifier(db_name)}.INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? GROUP BY TABLE_NAME",
+            params=[schema_name],
+        )
+        column_counts = {}
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sttm-catalog-counts") as executor:
+            tables_future = executor.submit(table_query.collect)
+            counts_future = executor.submit(count_query.collect)
+            try:
+                table_rows = tables_future.result()
+            except Exception as exc:
+                raise SnowflakeQueryError(f"Failed to list tables in {db_name!r}.{schema_name!r}: {exc}") from exc
+            try:
+                rows = counts_future.result()
+                column_counts = {str(self._row_value(row, 'TABLE_NAME')): int(self._row_value(row, 'COLUMN_COUNT') or 0) for row in rows}
+            except Exception:
+                logger.warning('Catalog column counts unavailable for %s.%s; selected-table hydration will retry', db_name, schema_name, exc_info=True)
 
         result: list[TableItem] = []
         for row in table_rows:
@@ -210,17 +224,9 @@ class TableSelectionService:
                 continue
             name = str(table_name)
             row_count = self._row_value(row, "rows", "row_count")
-            result.append(
-                TableItem(
-                    table_name=name,
-                    row_count=int(row_count) if row_count is not None else None,
-                    # Schema browsing must stay cheap. Column metadata is
-                    # hydrated only after a table is selected, where it can be
-                    # requested in one set-based call for the active selection.
-                    column_count=0,
-                )
-            )
-
+            result.append(TableItem(table_name=name,
+                row_count=int(row_count) if row_count is not None else None,
+                column_count=column_counts.get(name, 0)))
         return sorted(result, key=lambda item: item.table_name)
 
     def list_attributes_for_tables(self, qualified_names: list[str]) -> list[TableAttributes]:
@@ -299,12 +305,15 @@ class TableSelectionService:
             WHERE {pair_predicate.replace('TABLE_SCHEMA', 'k.TABLE_SCHEMA').replace('TABLE_NAME', 'k.TABLE_NAME')}
             """
         )
+        import time
+        started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sttm-metadata") as executor:
             column_future = executor.submit(column_query.collect)
             key_future = executor.submit(key_query.collect)
             try:
                 column_rows = column_future.result()
             except Exception as exc:
+                logger.warning('Column metadata failed: database=%s tables=%d elapsed_ms=%.1f query_id=%s', database, len(tables), (time.perf_counter()-started)*1000, getattr(exc, 'sfqid', None) or getattr(exc, 'query_id', None))
                 raise SnowflakeQueryError(
                     f"Failed to list columns for {len(tables)} tables in {database!r}: {exc}"
                 ) from exc
@@ -316,6 +325,7 @@ class TableSelectionService:
                 # Columns remain authoritative and usable without key decorations.
                 logger.info("Bulk key metadata unavailable for %s", database, exc_info=True)
 
+        logger.info("Column metadata loaded: database=%s tables=%d elapsed_ms=%.1f", database, len(tables), (time.perf_counter()-started)*1000)
         key_types: dict[tuple[str, str], set[str]] = {}
         if key_rows:
             for row in key_rows:
@@ -467,7 +477,8 @@ class TableSelectionService:
             # The legacy relationship procedure is table-at-a-time. Keep it for
             # compact selections, but never fan it out across a large workspace.
             if (
-                not payload
+                self._allow_legacy_relationship_procedure
+                and not payload
                 and len(tables) <= 3
                 and self._schema_may_have_foreign_keys(table)
             ):

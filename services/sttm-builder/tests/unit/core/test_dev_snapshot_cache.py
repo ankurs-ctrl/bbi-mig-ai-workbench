@@ -96,6 +96,46 @@ def test_fresh_workspace_reads_never_replay_or_record_old_pointer(tmp_path):
     assert len(list(tmp_path.glob("*.json"))) == 1
 
 
+def test_successful_mapping_save_drops_cached_project_reads(tmp_path):
+    app = FastAPI()
+    calls = {"summary": 0, "databases": 0}
+
+    @app.get("/api/v1/projects/summary")
+    def summary():
+        calls["summary"] += 1
+        return {"call": calls["summary"]}
+
+    @app.post("/api/v1/table-selection/databases")
+    def databases():
+        calls["databases"] += 1
+        return {"call": calls["databases"]}
+
+    @app.post("/api/v1/sttms/42/autosave")
+    def autosave():
+        return {"ok": True}
+
+    @app.post("/api/v1/sttms/43/autosave")
+    def failed_autosave():
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail="boom")
+
+    app.add_middleware(DevSnapshotCacheMiddleware, mode="auto", directory=str(tmp_path), ttl_seconds=3600)
+    client = TestClient(app)
+    client.get("/api/v1/projects/summary")
+    client.post("/api/v1/table-selection/databases", json={})
+    assert client.get("/api/v1/projects/summary").headers["x-workbench-dev-snapshot"] == "hit"
+
+    client.post("/api/v1/sttms/43/autosave")
+    assert client.get("/api/v1/projects/summary").headers["x-workbench-dev-snapshot"] == "hit"
+
+    client.post("/api/v1/sttms/42/autosave")
+    fresh = client.get("/api/v1/projects/summary")
+    assert fresh.json()["call"] == 2
+    assert "x-workbench-dev-snapshot" not in fresh.headers
+    # Unrelated metadata reads stay cached.
+    assert client.post("/api/v1/table-selection/databases", json={}).headers["x-workbench-dev-snapshot"] == "hit"
+
+
 def test_replay_only_fresh_read_fails_explicitly_without_network(tmp_path):
     app = FastAPI()
 

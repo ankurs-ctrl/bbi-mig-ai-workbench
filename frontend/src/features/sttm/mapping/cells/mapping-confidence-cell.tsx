@@ -9,7 +9,12 @@ import type { SxProps, Theme } from '@mui/material/styles';
 import type { ReactNode } from 'react';
 
 import { businessReviewText } from '../mapping-review-model';
-import { getConfidenceGroup, normalizeConfidencePercent } from '../mapping-confidence-groups';
+import {
+  getConfidenceGroup,
+  isSavedManualMapping,
+  MANUAL_CONFIDENCE_PERCENT,
+  normalizeConfidencePercent,
+} from '../mapping-confidence-groups';
 
 type MappingConfidenceCellProps = {
   confidenceScore?: number | null;
@@ -17,8 +22,10 @@ type MappingConfidenceCellProps = {
   reason?: string | null;
   businessMeaning?: string | null;
   manuallyEditedAfterAutoMap?: boolean;
-  /** Saved manual mapping — show Manual label (no %) in high confidence. */
+  /** Saved manual mapping — shown as 100% with the Manual label. */
   manuallySaved?: boolean;
+  /** Edited by the user but not saved yet — shown as 100% with the Edited label. */
+  pendingManualEdit?: boolean;
   width?: number | string;
   minWidth?: number | string;
   sx?: SxProps<Theme>;
@@ -28,6 +35,7 @@ const BAND_COLORS = {
   high: { text: '#166534', bar: '#22c55e', track: '#dcfce7' },
   medium: { text: '#92400e', bar: '#f59e0b', track: '#fef3c7' },
   low: { text: '#b91c1c', bar: '#ef4444', track: '#fee2e2' },
+  unmapped: { text: '#475569', bar: '#94a3b8', track: '#e2e8f0' },
 } as const;
 
 function buildTooltipContent({
@@ -35,36 +43,41 @@ function buildTooltipContent({
   reason,
   businessMeaning,
   manuallyEditedAfterAutoMap,
-  manuallySaved,
+  manualSaved,
+  manualEditing,
 }: {
   confidenceScore: number | null | undefined;
   reason?: string | null;
   businessMeaning?: string | null;
   manuallyEditedAfterAutoMap?: boolean;
-  manuallySaved?: boolean;
+  manualSaved: boolean;
+  manualEditing: boolean;
 }): ReactNode {
   if (
     confidenceScore == null
     && !reason
     && !businessMeaning
     && !manuallyEditedAfterAutoMap
-    && !manuallySaved
+    && !manualSaved
+    && !manualEditing
   ) {
     return null;
   }
 
   const band =
-    manuallySaved
+    manualSaved
       ? 'Manual mapping (high confidence)'
-      : confidenceScore == null
-        ? null
-        : (() => {
-            const percent = normalizeConfidencePercent(confidenceScore);
-            if (percent == null) return null;
-            if (percent >= 80) return 'High confidence';
-            if (percent >= 60) return 'Medium confidence';
-            return 'Low confidence';
-          })();
+      : manualEditing
+        ? 'Manual edit (100%)'
+        : confidenceScore == null
+          ? null
+          : (() => {
+              const percent = normalizeConfidencePercent(confidenceScore);
+              if (percent == null) return null;
+              if (percent >= 80) return 'High confidence';
+              if (percent >= 60) return 'Medium confidence';
+              return 'Low confidence';
+            })();
 
   return (
     <AiaBox sx={{ display: 'grid', gap: 0.7, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
@@ -73,12 +86,17 @@ function buildTooltipContent({
           {band}
         </AiaText>
       ) : null}
-      {manuallySaved ? (
+      {manualSaved ? (
         <AiaText sx={{ fontSize: 'inherit', lineHeight: 'inherit' }}>
-          <strong>Manual:</strong> Saved by the user. Treated as high confidence.
+          <strong>Manual:</strong> Saved by the user, so confidence is 100%.
         </AiaText>
       ) : null}
-      {manuallyEditedAfterAutoMap && !manuallySaved ? (
+      {manualEditing ? (
+        <AiaText sx={{ fontSize: 'inherit', lineHeight: 'inherit' }}>
+          <strong>Manual:</strong> Edited by the user. The row stays in its current group until you Save, then moves to High confidence.
+        </AiaText>
+      ) : null}
+      {manuallyEditedAfterAutoMap && !manualSaved && !manualEditing ? (
         <AiaText sx={{ fontSize: 'inherit', lineHeight: 'inherit' }}>
           <strong>Manual:</strong> Edited locally. Original confidence is kept until Save.
         </AiaText>
@@ -88,7 +106,8 @@ function buildTooltipContent({
           <strong>Business fit:</strong> {businessMeaning}
         </AiaText>
       ) : null}
-      {reason ? (
+      {/* The AI's reasoning doesn't describe a mapping the user made by hand. */}
+      {reason && !manualSaved && !manualEditing ? (
         <AiaText sx={{ fontSize: 'inherit', lineHeight: 'inherit' }}>
           <strong>Why:</strong> {reason}
         </AiaText>
@@ -104,78 +123,28 @@ export function MappingConfidenceCell({
   businessMeaning,
   manuallyEditedAfterAutoMap = false,
   manuallySaved = false,
+  pendingManualEdit = false,
   width,
   minWidth,
   sx,
 }: MappingConfidenceCellProps) {
-  const group = getConfidenceGroup({
-    confidenceScore,
-    status,
-    manuallySaved,
-  });
+  const hasMapping = status != null && status !== 'UNMAPPED';
+  const manualEditing = pendingManualEdit && hasMapping;
+  const manualSaved = !pendingManualEdit && isSavedManualMapping({ manuallySaved, status });
+  const percent = manualSaved || manualEditing
+    ? MANUAL_CONFIDENCE_PERCENT
+    : normalizeConfidencePercent(confidenceScore);
+  const group = getConfidenceGroup(percent);
   const colors = BAND_COLORS[group];
-  const percent = normalizeConfidencePercent(confidenceScore);
   const tooltipContent = buildTooltipContent({
     confidenceScore,
     reason: businessReviewText(reason),
     businessMeaning: businessReviewText(businessMeaning),
     manuallyEditedAfterAutoMap,
-    manuallySaved,
+    manualSaved,
+    manualEditing,
   });
-
-  if (manuallySaved && status === 'MAPPED' && confidenceScore == null) {
-    return (
-      <AiaTableCellPrimitive sx={aiaTableCellSx({ width, minWidth, sx })}>
-        <AiaBox
-          data-tour={TOUR_TARGETS.sttmConfidenceScore}
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 0.5,
-            minWidth: 0,
-            width: '100%',
-          }}
-        >
-          <AiaText
-            component="span"
-            sx={{
-              fontSize: '0.72rem',
-              fontWeight: 800,
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              color: colors.text,
-              bgcolor: colors.track,
-              borderRadius: '4px',
-              px: 0.7,
-              py: 0.25,
-              lineHeight: 1.3,
-            }}
-          >
-            Manual
-          </AiaText>
-          {tooltipContent ? (
-            <AiaTooltip
-              title={tooltipContent}
-              placement="top"
-              arrow
-              enterDelay={200}
-              slotProps={{
-                tooltip: {
-                  sx: {
-                    fontSize: '0.72rem',
-                    maxWidth: 360,
-                    lineHeight: 1.5,
-                  },
-                },
-              }}
-            >
-              <InfoOutlinedIcon sx={{ fontSize: 15, color: '#64748b', cursor: 'help' }} />
-            </AiaTooltip>
-          ) : null}
-        </AiaBox>
-      </AiaTableCellPrimitive>
-    );
-  }
+  const showEditedTag = manualEditing || (manuallyEditedAfterAutoMap && !manualSaved);
 
   return (
     <AiaTableCellPrimitive sx={aiaTableCellSx({ width, minWidth, sx })}>
@@ -203,7 +172,26 @@ export function MappingConfidenceCell({
             >
               {`${Math.round(percent)}%`}
             </AiaText>
-            {manuallyEditedAfterAutoMap ? (
+            {manualSaved ? (
+              <AiaText
+                component="span"
+                sx={{
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  letterSpacing: '0.04em',
+                  textTransform: 'uppercase',
+                  color: colors.text,
+                  bgcolor: colors.track,
+                  borderRadius: '4px',
+                  px: 0.7,
+                  py: 0.25,
+                  lineHeight: 1.3,
+                }}
+              >
+                Manual
+              </AiaText>
+            ) : null}
+            {showEditedTag ? (
               <AiaText
                 component="span"
                 sx={{

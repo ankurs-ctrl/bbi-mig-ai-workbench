@@ -82,6 +82,36 @@ jobs:
             }
           }
 
+      - name: Preserve approved UAT Deep Agent configuration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Only non-secret Deep settings are replaced; retain client credentials and destinations.
+          $deepSettings = [ordered]@{
+            MIGRATION_AGENT_ENABLED = 'true'
+            MIGRATION_AGENT_TRUE_RESUME_V1 = 'true'
+            MIGRATION_AGENT_HOST_TERMINALIZATION_V1 = 'true'
+            MIGRATION_AGENT_TOOL_GOVERNANCE_V1 = 'true'
+            ASSISTANT_UNIFIED_HISTORY_V1 = 'true'
+            ASSISTANT_INTENT_ROUTING_V1 = 'true'
+            MIGRATION_AGENT_MODEL_LIGHT = 'claude-haiku-4-5'
+            MIGRATION_AGENT_MODEL_MEDIUM = 'claude-sonnet-4-5'
+            MIGRATION_AGENT_MODEL_HIGH = 'claude-sonnet-4-5'
+            MIGRATION_AGENT_MAX_COMPLETION_TOKENS = '16384'
+            MIGRATION_AGENT_MAX_CONCURRENCY = '1'
+            MIGRATION_AGENT_WAKE_PORT = '0'
+            MIGRATION_AGENT_CAPACITY_SCOPES = '["account:{account}","tenant:{account}:{tenant}","role:{account}:{role}","project:{account}:{tenant}:{project}"]'
+            MIGRATION_AGENT_CAPACITY_LIMITS = '{"account:{account}":1,"tenant:{account}:{tenant}":1,"role:{account}:{role}":1,"project:{account}:{tenant}:{project}":1}'
+          }
+          $retained = @(Get-Content -LiteralPath $env:ENV_FILE | Where-Object {
+            if ($_ -match '^\s*(?:export\s+)?([A-Z0-9_]+)\s*=') {
+              -not $deepSettings.Contains($matches[1])
+            } else { $true }
+          })
+          $overrides = @($deepSettings.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
+          [System.IO.File]::WriteAllLines((Resolve-Path $env:ENV_FILE).Path, ($retained + $overrides), [System.Text.UTF8Encoding]::new($false))
+          Write-Host 'Approved non-secret Deep settings applied; client credentials preserved.'
+
       - name: 'Guardrail: Confirm required secrets are present'
         shell: pwsh
         env:

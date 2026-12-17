@@ -51,7 +51,7 @@ function load(context) {
   for (const action of ['preview','apply','undo']) assert.doesNotMatch(methods[action],/skipGlobalError/);
   const projectPath = path.resolve(__dirname, '../src/services/projectService.ts');
   const projectAst = ts.createSourceFile(projectPath, fs.readFileSync(projectPath, 'utf8'), ts.ScriptTarget.Latest, true);
-  const names = ['listProjectAttributes', 'invalidateProjectAttributeRequests'];
+  const names = ['listProjectAttributes', 'invalidateProjectAttributeRequests', 'readCachedProjectAttributes'];
   const source = projectAst.statements.filter(node => ts.isFunctionDeclaration(node)
     && names.includes(node.name?.text)).map(node => node.getText(projectAst)).join('\n');
   const projectModule = new Module(projectPath, module);
@@ -61,9 +61,11 @@ function load(context) {
     const API_ROUTES = {projects:{attributes:id=>id}};
     const normalizeProjectAttributeRecords = value => value;
     const projectAttributeRequests = new Map();
+    const projectAttributeCache = new Map();
+    const PROJECT_ATTRIBUTE_CACHE_MS = 60000;
     let projectAttributeRevision = 0;
     ${source.replace(/export /g, '')}
-    return {listProjectAttributes, invalidateProjectAttributeRequests};
+    return {listProjectAttributes, invalidateProjectAttributeRequests, readCachedProjectAttributes};
   };`, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText, projectPath);
   let scope = 'alice:reader', requests = [];
   const projects = projectModule.exports({getAuthenticatedReadScope:()=>scope,
@@ -71,15 +73,24 @@ function load(context) {
   const one = projects.listProjectAttributes('P');
   const two = projects.listProjectAttributes('P');
   assert.equal(requests.length,1);
+  const freshConcurrent = projects.listProjectAttributes('P', undefined, {bypassCache:true});
+  assert.equal(requests.length,1,'Fresh readers must coalesce the same in-flight request');
   requests[0].resolve([{attribute_name:'VALUE'}]);
-  const [first,second] = await Promise.all([one,two]);
+  const [first,second] = await Promise.all([one,two,freshConcurrent]);
   first[0].attribute_name = 'modified';
   assert.equal(second[0].attribute_name,'VALUE');
+  assert.equal((await projects.listProjectAttributes('P', undefined, {useCached:true}))[0].attribute_name,'VALUE');
+  assert.equal(requests.length,1,'Selection and Mapping can reuse a completed read');
+  scope='bob:reader';
+  assert.equal(projects.readCachedProjectAttributes('P'),undefined);
+  scope='alice:reader';
+  assert.equal(projects.readCachedProjectAttributes('OTHER'),undefined);
   const refreshed = projects.listProjectAttributes('P');
   assert.equal(requests.length,2);
   requests[1].resolve([{attribute_name:'VALUE', attribute_value:'changed elsewhere'}]);
   assert.equal((await refreshed)[0].attribute_value,'changed elsewhere');
   projects.invalidateProjectAttributeRequests();
+  assert.equal(projects.readCachedProjectAttributes('P'),undefined);
   const old = projects.listProjectAttributes('P');
   scope = 'bob:reader';
   const newer = projects.listProjectAttributes('P');

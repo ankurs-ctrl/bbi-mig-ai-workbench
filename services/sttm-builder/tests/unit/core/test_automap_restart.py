@@ -50,7 +50,8 @@ def test_discovery_is_bounded_and_auth_failure_does_not_block_other_callers_or_r
         assert 'LIMIT 4' in sql and "execution_protocol::VARCHAR='background_v2'" in sql
         assert 'LEASE_EXPIRES_AT<CURRENT_TIMESTAMP()' in sql
         return [{'JOB_ID':'job'}]
-    def register(*args):
+    def register(*args, **kwargs):
+        assert kwargs.get("tracking") == "legacy"
         registered.append(args[3])
         if args[3]=='0':raise PermissionError('expired')
     monkeypatch.setattr(restart,'_rows',rows)

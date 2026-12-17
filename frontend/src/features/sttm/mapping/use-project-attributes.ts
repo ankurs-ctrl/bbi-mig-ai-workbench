@@ -5,7 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useAppDispatch } from '@/store/hooks';
 import { setValidationValuesSignature } from '../store/sttm-builder-slice';
 import { firmValuesSignature } from '../shared/validation-context';
-import { listProjectAttributes } from '@/services/projectService';
+import { listProjectAttributes, readCachedProjectAttributes } from '@/services/projectService';
+import { cacheScope, onCacheIdentityChange } from '@/services/session-cache-scope';
 import type { ProjectAttributeRecord } from '@/services/projectService';
 
 import {
@@ -16,16 +17,23 @@ import {
 
 export function useProjectAttributes(projectId: string | null | undefined) {
   const dispatch = useAppDispatch();
-  const [attributes, setAttributes] = useState<ProjectAttributeRecord[]>([]);
+  const [attributes, setAttributes] = useState<ProjectAttributeRecord[]>(
+    () => readCachedProjectAttributes(projectId?.trim() ?? '') ?? [],
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastSuccessfulRead = useRef(0);
-  const [loadedProject, setLoadedProject] = useState<string | null>(null);
+  const [loadedProject, setLoadedProject] = useState<string | null>(
+    () => {
+      const id = projectId?.trim();
+      return id && readCachedProjectAttributes(id) ? id : null;
+    },
+  );
   const currentProject = useRef(projectId);
   useLayoutEffect(() => { currentProject.current = projectId; }, [projectId]);
   const requestSequence = useRef(0);
 
-  const reloadProjectAttributes = useCallback(async () => {
+  const loadProjectAttributes = useCallback(async (refresh: boolean) => {
     const sequence = ++requestSequence.current;
     const normalizedProjectId = projectId?.trim();
     if (!normalizedProjectId) {
@@ -35,10 +43,14 @@ export function useProjectAttributes(projectId: string | null | undefined) {
       return;
     }
 
-    setIsLoading(true);
+    const cached = refresh ? undefined : readCachedProjectAttributes(normalizedProjectId);
+    setIsLoading(!cached);
     setError(null);
     try {
-      const records = await listProjectAttributes(normalizedProjectId);
+      const records = cached ?? await listProjectAttributes(normalizedProjectId, undefined, {
+        bypassCache: refresh,
+        useCached: !refresh,
+      });
       if (currentProject.current?.trim() !== normalizedProjectId || sequence !== requestSequence.current) return;
       lastSuccessfulRead.current = Date.now();
       dispatch(setValidationValuesSignature({projectId:normalizedProjectId,signature:firmValuesSignature(records)}));
@@ -60,12 +72,25 @@ export function useProjectAttributes(projectId: string | null | undefined) {
     }
   }, [projectId,dispatch]);
 
+  const reloadProjectAttributes = useCallback(() => loadProjectAttributes(true), [loadProjectAttributes]);
   useEffect(() => {
-    setAttributes([]);
+    const normalizedProjectId = projectId?.trim() ?? '';
+    const cached = readCachedProjectAttributes(normalizedProjectId);
+    setAttributes(cached ?? []);
+    setLoadedProject(cached ? normalizedProjectId : null);
     setError(null);
     lastSuccessfulRead.current = 0;
-    void reloadProjectAttributes();
-  }, [reloadProjectAttributes]);
+    void loadProjectAttributes(false);
+    return onCacheIdentityChange(() => {
+      requestSequence.current += 1;
+      setAttributes([]);
+      setLoadedProject(null);
+      lastSuccessfulRead.current = 0;
+      queueMicrotask(() => {
+        if (cacheScope() && currentProject.current?.trim() === normalizedProjectId) void loadProjectAttributes(false);
+      });
+    });
+  }, [loadProjectAttributes, projectId]);
 
   useEffect(() => {
     const normalizedProjectId = projectId?.trim();

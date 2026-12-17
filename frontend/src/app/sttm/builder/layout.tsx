@@ -1,5 +1,6 @@
 'use client';
-import { AiaBox, AiaButton, AiaCircularProgress, AiaDialog, AiaIconButton, AiaLinearProgress, AiaStack } from '@/components/ui';
+import { AiaBox, AiaButton, AiaCircularProgress, AiaDialog, AiaIconButton, AiaLinearProgress, AiaStack, AiaTooltip } from '@/components/ui';
+import { EastRoundedIcon } from '@/utils/icons';
 import { AiaText } from '@/components/ui/aia-text';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SidebarHost } from '@/features/sttm/layout/sidebar-host';
@@ -312,11 +313,25 @@ function BuilderLayoutShell({ children }: { children: ReactNode }) {
             gap: 1,
           }}
         >
-          <AiaText sx={{ fontSize: '0.76rem', color: '#166534', fontWeight: 600 }}>
-            Project: {activeProjectName || `${activeProjectId.slice(0, 8)}...`}
+          {/* Back to this mapping's project screen. */}
+          <AiaTooltip title="Back to project">
+            <AiaIconButton
+              size="small"
+              aria-label="Back"
+              onClick={() => router.push(`/projects/${encodeURIComponent(activeProjectId)}`)}
+              sx={{ ml: -0.75, p: 0.25, color: '#166534', '&:hover': { bgcolor: '#dcfce7' } }}
+            >
+              <EastRoundedIcon sx={{ fontSize: 18, transform: 'rotate(180deg)' }} />
+            </AiaIconButton>
+          </AiaTooltip>
+          {/* Mapping beside the Back arrow; Project on the right. */}
+          <AiaText sx={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 400 }}>
+            <AiaText component="span" sx={{ fontSize: 'inherit', fontWeight: 700 }}>Mapping:</AiaText>{' '}
+            {activeSttmName || `${activeSttmId.slice(0, 8)}...`}
           </AiaText>
-          <AiaText sx={{ fontSize: '0.72rem', color: '#15803d' }}>
-            Mapping: {activeSttmName || `${activeSttmId.slice(0, 8)}...`}
+          <AiaText sx={{ ml: 'auto', fontSize: '0.76rem', color: '#166534', fontWeight: 400 }}>
+            <AiaText component="span" sx={{ fontSize: 'inherit', fontWeight: 700 }}>Project:</AiaText>{' '}
+            {activeProjectName || `${activeProjectId.slice(0, 8)}...`}
           </AiaText>
         </AiaBox>
       )}
@@ -379,6 +394,7 @@ function BuilderLayoutShell({ children }: { children: ReactNode }) {
       </div>
       <AiaDialog
         open={semanticPrepState.open}
+        disableEnforceFocus={false}
         onClose={() => {
           // While loading, swallow backdrop clicks and Escape so the transition
           // stays blocking until navigation completes.

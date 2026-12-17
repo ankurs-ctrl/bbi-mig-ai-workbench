@@ -1,7 +1,7 @@
 "use client";
 import { useStore } from "react-redux";
 import type { RootState } from "@/store/store";
-import { selectionValidationSignature } from "../shared/validation-context";
+import { sourcePreparationSignature, sourcePreparationJoinPlan } from "../shared/validation-context";
 import { sttmSelectTablesTitleSx } from '@/features/sttm/layout/sttm-sidebar-text-styles';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { JOIN_REVIEW_KEY, joinReviewDraft, readJoinReview, rowReviewUrl, type JoinReviewIntent } from '../mapping/review-navigation';
@@ -13,7 +13,7 @@ import {
   KeyIcon,
   LinkIcon,
 } from '@/utils/icons';
-import { AiaIconButton, AiaResizeHandle } from '@/components/ui';
+import { AiaBox, AiaIconButton, AiaResizeHandle } from '@/components/ui';
 import { AIA_RESIZE_HANDLE_THICKNESS } from '@/components/ui/aia-resize-handle';
 import { AiaButton } from '@/components/ui/aia-button';
 import { AiaChip } from '@/components/ui/aia-chip';
@@ -39,6 +39,7 @@ import { resolveSelectedSourceTables } from "@/features/sttm/shared/sttm-selecti
 import type { Column, DerivedSource, JoinConfig, RuleCondition, RuleGroup, TableMeta } from "@/features/sttm/types/sttm.types";
 import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
 import { relationAliasFor } from "@/features/sttm/mapping/relation-alias";
+import { derivedParseDescriptors, selectedDerivedClosure } from "../shared/derived-source-closure";
 import { derivedDefinitionSql, derivedSqlAlias } from "@/features/sttm/mapping/mapping-utils";
 import api from "@/api/axiosInstance";
 import { buildSqlUploadWorkspace } from "@/features/sttm/mapping/sql-upload-workspace";
@@ -46,7 +47,7 @@ import { renderSqlIdentifier, sqlIdentifierSuffixMatches } from "@/features/sttm
 import { hydrateBuilderFromSql } from "./sql-hydration";
 import { appendPreviewClauses } from "./query-preview-clauses";
 
-import { FilterConditions } from "./filter-conditions";
+import { FilterConditions, type FilterConditionsSection } from "./filter-conditions";
 import { JoinDefinitionsModal } from "./join-definitions-modal";
 import { JoinModal } from "./join-modal";
 import type { TableNodeData } from "./table-node";
@@ -86,10 +87,8 @@ function buildRelationshipQuery(
 ) {
   if (!tables.length) return "";
   const tableById = new Map(tables.map((table) => [table.id as string, table]));
-  const seedTable =
-    (drivingTableId ? tableById.get(drivingTableId) : undefined) ??
-    (joins[0]?.leftTableId ? tableById.get(joins[0].leftTableId) : undefined) ??
-    tables[0];
+  const plan = sourcePreparationJoinPlan([...tableById.keys()], joins, drivingTableId);
+  const seedTable = plan.seed ? tableById.get(plan.seed) : undefined;
   if (!seedTable) return "";
   const renderFrom = (table: TableMeta) => {
     const { source, alias } = relationReference(table);
@@ -98,20 +97,10 @@ function buildRelationshipQuery(
   const columnReference = (table: TableMeta, column: string) =>
     `${relationReference(table).alias}.${column}`;
   const lines = [distinct ? "SELECT DISTINCT" : "SELECT", "  *", `FROM ${renderFrom(seedTable)}`];
-  const visited = new Set<string>([seedTable.id as string]);
-  const remaining = [...joins];
-  while (remaining.length > 0) {
-    const nextIndex = remaining.findIndex((join) => {
-      const leftVisited = !!join.leftTableId && visited.has(join.leftTableId);
-      const rightVisited = !!join.rightTableId && visited.has(join.rightTableId);
-      return leftVisited !== rightVisited;
-    });
-    if (nextIndex === -1) break;
-    const [join] = remaining.splice(nextIndex, 1);
+  for (const {join, attachRight} of plan.attached) {
     const leftTable = join.leftTableId ? tableById.get(join.leftTableId) : undefined;
     const rightTable = join.rightTableId ? tableById.get(join.rightTableId) : undefined;
     if (!leftTable || !rightTable) continue;
-    const attachRight = visited.has(join.leftTableId as string) && !visited.has(join.rightTableId as string);
     const attachingTable = attachRight ? rightTable : leftTable;
     const validConditions = (join.conditions ?? []).filter(
       (condition) => condition.leftColumn && condition.rightColumn,
@@ -126,7 +115,6 @@ function buildRelationshipQuery(
         connector: condition.connector,
       })), "\n  ")}`,
     );
-    visited.add(attachingTable.id as string);
   }
   return lines.join("\n");
 }
@@ -233,6 +221,16 @@ type TableRelationshipFlowProps = {
   drivingTableId?: string | null;
   allowDerivedEditing?: boolean;
   emptyStateText?: string;
+  /**
+   * Select Tables tab being shown. The join definitions sit on the builder tab
+   * and the relationships canvas on the Table Relationships tab; "all" keeps the older
+   * single page with the join definitions in a popup.
+   */
+  section?: FilterConditionsSection;
+  onPreviewRun?: () => void;
+  onOpenQueryPreview?: () => void;
+  /** Opens the tab holding the join definitions, e.g. after clicking a canvas line. */
+  onOpenJoinDefinitions?: () => void;
 };
 
 export default function SttmTableRelationshipFlow({
@@ -246,7 +244,27 @@ export default function SttmTableRelationshipFlow({
   drivingTableId: controlledDrivingTableId,
   allowDerivedEditing = true,
   emptyStateText = "Select one or more tables from Source selection. They will appear here so you can define joins and relationships.",
+  section = "all",
+  onPreviewRun,
+  onOpenQueryPreview,
+  onOpenJoinDefinitions,
 }: TableRelationshipFlowProps) {
+  const isLineageTab = section === "lineage";
+  const showRelationships = section === "all" || isLineageTab;
+  // On the tabbed page the join definitions are a section of the Select Tables
+  // tab, between the source tables and the filter conditions, instead of a popup.
+  const inlineJoinDefinitions = section !== "all";
+  const showInlineJoinDefinitions = section === "builder";
+  const joinDefinitionsRef = useRef<HTMLDivElement>(null);
+  const scrollToJoinDefinitionsRef = useRef(false);
+  useEffect(() => {
+    if (!showInlineJoinDefinitions || !scrollToJoinDefinitionsRef.current) return;
+    scrollToJoinDefinitionsRef.current = false;
+    const frame = window.requestAnimationFrame(() =>
+      joinDefinitionsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [showInlineJoinDefinitions]);
   const reviewRouter = useRouter();
   const reviewSearch = useSearchParams();
   const isRowJoinReview = !tables && !onJoinsChange && reviewSearch.get('joinReview') === '1';
@@ -482,17 +500,15 @@ export default function SttmTableRelationshipFlow({
 
   const sourceStore = useStore<RootState>();
   const handleApplyPreviewSql = useCallback(async (sqlText: string) => {
-    const inputSignature = selectionValidationSignature(sourceStore.getState().sttmBuilder);
+    const inputSignature = sourcePreparationSignature(sourceStore.getState().sttmBuilder);
     if (tables || onJoinsChange) {
       throw new Error("SQL-to-UI sync is only available in the main source-selection workspace.");
     }
     const sequence = ++sourceApplySequence.current;
     const response = await api.post("/v1/derived-sources/parse", { sql: sqlText,
-      existing_derived_sources: derivedSources.filter(source => source.isSelected).map(source => ({
-        relation_id: source.id, alias: relationAliasFor(source.id, source.sourceName), sql_text: source.sqlText,
-      })),
+      existing_derived_sources: derivedParseDescriptors(derivedSources),
     });
-    if (sequence !== sourceApplySequence.current || activeSttmId !== sourceApplyMapping.current || selectionValidationSignature(sourceStore.getState().sttmBuilder) !== inputSignature) {
+    if (sequence !== sourceApplySequence.current || activeSttmId !== sourceApplyMapping.current || sourcePreparationSignature(sourceStore.getState().sttmBuilder) !== inputSignature) {
       throw new Error("The workspace changed while SQL was being parsed. No changes were applied.");
     }
     const parsed = response.data;
@@ -509,7 +525,7 @@ export default function SttmTableRelationshipFlow({
       import_preview: {sql: sqlText, table_references: references}}, {existingDerivedSources: derivedSources});
     applyParsedSqlWorkspace({...workspace, preserveMappingRows: true, sourceQuerySql: sqlText});
     return {
-      validationContext: selectionValidationSignature(sourceStore.getState().sttmBuilder),
+      validationContext: sourcePreparationSignature(sourceStore.getState().sttmBuilder),
       message: `Applied ${workspace.sourceTableFqns.length} sources, ${workspace.derivedSources.length} CTEs and ${workspace.relationships.length} outer joins. CTE-internal predicates remain in their own scopes.`,
     };
   }, [
@@ -855,6 +871,11 @@ export default function SttmTableRelationshipFlow({
                 return;
               }
               setJoinFilterPair(group);
+              if (inlineJoinDefinitions) {
+                scrollToJoinDefinitionsRef.current = true;
+                onOpenJoinDefinitions?.();
+                return;
+              }
               setIsJoinDefinitionsOpen(true);
             },
           },
@@ -887,7 +908,7 @@ export default function SttmTableRelationshipFlow({
 
     // Lineage first so real joins paint on top of the dashed hints.
     return [...lineageEdges, ...joinEdges];
-  }, [activeInspectedId, activeTables, derivedSources, joinPairGroups, nodes]);
+  }, [activeInspectedId, activeTables, derivedSources, inlineJoinDefinitions, joinPairGroups, nodes, onOpenJoinDefinitions]);
 
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
@@ -953,7 +974,11 @@ export default function SttmTableRelationshipFlow({
     const definition = occurrence.definitionSourceId ? definitionById.get(occurrence.definitionSourceId) : occurrence;
     return !definition?.sqlText?.trim() && !definition?.physicalViewName?.trim();
   });
-  const previewRelations = activeTables.map((table) => {
+  const usedPreviewRelations = sourcePreparationJoinPlan(activeTables.map(table => String(table.id)),
+    currentJoins, effectiveDrivingTableId).connected;
+  const previewRelations = activeTables.filter(table =>
+    usedPreviewRelations.has(String(table.id)) || selectedDerivedById.has(String(table.id)),
+  ).map((table) => {
     const derived = selectedDerivedById.get(table.id as string);
     const identity = derived?.id ?? (String(table.id).startsWith('sql-instance:') ? String(table.id) : renderSqlTableReference(table));
     return { identity, alias: derived ? derivedSqlAlias(derived) : relationAliasFor(identity), displaySeed: derived?.sourceName };
@@ -968,8 +993,9 @@ export default function SttmTableRelationshipFlow({
 
   const expandedPreview = useMemo(() => {
     const occurrences = [...selectedDerivedById.values()].filter(source => activeTables.some(table => table.id === source.id));
-    const ids = new Set(occurrences.map(source => source.definitionSourceId ?? source.id));
-    const selectedDerived = derivedSources.filter(source => ids.has(source.id) && source.sqlText?.trim());
+    const ids = new Set(occurrences.map(source => source.id));
+    const selectedDerived = selectedDerivedClosure(derivedSources.map(source => ({...source, isSelected: ids.has(source.id)})))
+      .filter(source => !source.definitionSourceId && source.sqlText?.trim());
     if (!selectedDerived.length) return null;
     const aliases = new Map<string, string>();
     for (const source of selectedDerived) {
@@ -1008,10 +1034,9 @@ export default function SttmTableRelationshipFlow({
     ? `-- Derived source ${unresolvedDerived.sourceName} needs SQL or a physical view before validation.`
     : expandedPreview?.sql ?? relationshipQueryPreviewSql;
 
-  const projectionRevision = JSON.stringify([activeTables.map(table=>table.id), currentJoins.map(join=>({left:join.leftTableId,right:join.rightTableId,type:join.joinType,conditions:join.conditions,predicate:join.sqlPredicate})), effectiveDrivingTableId,
-    derivedSources.filter(source=>source.isSelected).map(source=>({id:source.id,sql:source.sqlText,view:source.physicalViewName})),sourceQueryModifiers]);
+  const projectionRevision = queryPreviewSql;
   const lastProjectionRevision = useRef(projectionRevision);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const changed = lastProjectionRevision.current !== projectionRevision;
     lastProjectionRevision.current = projectionRevision;
     // Mounting, inspecting, and returning from Mapping do not author new SQL.
@@ -1065,13 +1090,11 @@ export default function SttmTableRelationshipFlow({
     setSourceFilterConditions({
       sql: sourceFilterSql,
       groups: hydrated.filterGroups,
-      baseSql: sourceQuerySql || queryPreviewSql,
       groupBySql: sourceGroupBySql,
       orderBySql: sourceOrderBySql,
     });
   }, [
     isRowJoinReview,
-    sourceQuerySql,
     allPhysicalTables,
     queryPreviewSql,
     setSourceFilterConditions,
@@ -1081,195 +1104,10 @@ export default function SttmTableRelationshipFlow({
     sourceOrderBySql,
   ]);
 
-  return (
-    <div className="flex w-full flex-col gap-3">
-      {!tables && pendingQualification.length ? (
-        <div
-          role="status"
-          style={{
-            border: "1px solid #fcd34d",
-            background: "#fffbeb",
-            borderRadius: 8,
-            padding: "8px 12px",
-          }}
-        >
-          <AiaText sx={{ fontSize: 12, color: "#92400e" }}>
-            {`Needs qualification: ${pendingQualification.join(", ")}. `}
-            These uploaded tables could not be matched to a DATABASE.SCHEMA. Add them from the
-            source catalog to include them in the workspace.
-          </AiaText>
-        </div>
-      ) : null}
-      <div
-        className="canvas-area"
-        style={isRelationshipsExpanded ? undefined : { minHeight: 0 }}
-      >
-        <div ref={headerRef} className="canvas-area__header">
-          <div className="canvas-area__title">
-            <AllInclusiveIcon
-              sx={{
-                fontSize: "calc(var(--aia-card-title-font-size) + 2px)",
-                color: "var(--aia-card-title-color)",
-                flexShrink: 0,
-              }}
-              aria-hidden
-            />
-            <AiaText
-              sx={{
-                ...sttmSelectTablesTitleSx,
-                textTransform: "capitalize",
-                ...sttmSelectTablesTitleSx,
-              }}
-            >
-              Table relationships
-            </AiaText>
-            <AiaChip size="small" color="primary" label={joinBadgeLabel} />
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <AiaButton
-              data-tour={TOUR_TARGETS.sttmAddJoin}
-              size="small"
-              variant="outlined"
-              startIcon={<AllInclusiveIcon sx={{ fontSize: 18 }} />}
-            onClick={() => {
-              setEditingJoin(null);
-                setIsJoinDefinitionsOpen(true);
-              }}
-              disabled={activeTables.length === 0}
-              sx={{ minWidth: 0, boxShadow: "none" }}
-              customBorderColor="var(--aia-state-success-color)"
-              customColor="var(--aia-state-success-color)"
-              customHoverBackgroundColor="var(--aia-state-success-hover-bg)"
-            >
-              Join Definition
-            </AiaButton>
-            <AiaIconButton
-              size="small"
-              onClick={() => setIsRelationshipsExpanded((expanded) => !expanded)}
-              aria-expanded={isRelationshipsExpanded}
-              aria-label={
-                isRelationshipsExpanded
-                  ? "Collapse table relationships"
-                  : "Expand table relationships"
-              }
-            >
-              {isRelationshipsExpanded ? (
-                <KeyboardArrowDownRoundedIcon sx={{ fontSize: 20, color: "#6b7280" }} />
-              ) : (
-                <KeyboardArrowRightRoundedIcon sx={{ fontSize: 20, color: "#6b7280" }} />
-              )}
-            </AiaIconButton>
-          </div>
-        </div>
-
-        {isRelationshipsExpanded ? (
-          <>
-            <div className="canvas-area__flow-host" style={{ height: flowHostHeight }}>
-          {nodes.length === 0 ? (
-            <div className="canvas-area__empty" aria-hidden>
-                  <div className="canvas-area__empty-inner">{emptyStateText}</div>
-            </div>
-          ) : null}
-              <RelationshipFlowView
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-              />
-        </div>
-
-            <AiaResizeHandle
-              className="canvas-area__resize-handle"
-              direction="vertical"
-              onMouseDown={handleCanvasResizeMouseDown}
-            />
-
-            <div ref={legendRef} className="canvas-legend">
-          <div className="canvas-legend__row">
-            <span className="canvas-legend__label">LEGEND:</span>
-                {joinLegend.map((item) => (
-                  <AiaChip
-                    key={item.label}
-                    label={item.label}
-                    size="small"
-                    customColor={item.bg}
-                    customBackgroundColor={`color-mix(in srgb, ${item.bg} 12%, #ffffff)`}
-                    customBorderColor={`color-mix(in srgb, ${item.bg} 30%, #ffffff)`}
-                  />
-            ))}
-            <span className="canvas-legend__hint">
-              <span className="canvas-legend__dash" />
-                  No join — click Join Definition or connect column handles
-            </span>
-            <span className="canvas-legend__key">
-              <KeyIcon sx={{ fontSize: 18, color: "#ca8a04" }} />
-              Primary Key
-            </span>
-            <span className="canvas-legend__key">
-              <LinkIcon sx={{ fontSize: 18, color: "#9ca3af" }} />
-              Foreign Key
-            </span>
-          </div>
-        </div>
-          </>
-        ) : null}
-      </div>
-
-      {showFilters ? (
-        <FilterConditions
-          tables={activeTables}
-          sqlCatalogTables={sqlCatalogTables}
-          titleSx={sttmSelectTablesTitleSx}
-          initialGroups={sourceFilterGroups}
-          previewSql={queryPreviewSql}
-          previewRelations={previewRelations}
-          preservedClauses={{whereSql: sourceFilterSql, groupBySql: sourceGroupBySql,
-            orderBySql: sourceOrderBySql, modifiers: sourceQueryModifiers}}
-          previewTourTarget={TOUR_TARGETS.sttmQueryPreview}
-          expandedPreviewSql={
-            expandedPreview?.sql !== queryPreviewSql ? expandedPreview?.sql : undefined
-          }
-          expandedReferenceReplacements={expandedPreview?.replacements}
-          relationships={currentJoins}
-          drivingTableId={effectiveDrivingTableId}
-          onApplySql={!tables && !onJoinsChange ? handleApplyPreviewSql : undefined}
-          requireSyncForNext={!tables && !onJoinsChange}
-          previewRevision={JSON.stringify([activeSttmId, activeTables.map((table) => table.id), currentJoins, effectiveDrivingTableId])}
-          onChange={(groups, sql) =>
-            setSourceFilterConditions({
-              groups,
-              // The builder only knows structured conditions. Keep a WHERE
-              // clause authored in SQL (for example from an upload) until the
-              // user builds structured conditions.
-              sql: hasStructuredConditions(groups) || hasStructuredConditions(sourceFilterGroups)
-                ? sql
-                : sourceFilterSql,
-              baseSql: queryPreviewSql,
-              groupBySql: sourceGroupBySql,
-              orderBySql: sourceOrderBySql,
-            })
-          }
-          onQueryChange={(payload) => {
-            if (payload.groupBy.some((item) => item.field)) builderOwnsGroupByRef.current = true;
-            if (payload.orderBy.some((item) => item.field)) builderOwnsOrderByRef.current = true;
-            setSourceFilterConditions({
-              groups: payload.groups,
-              sql: hasStructuredConditions(payload.groups) || hasStructuredConditions(sourceFilterGroups)
-                ? payload.whereSql
-                : sourceFilterSql,
-              baseSql: queryPreviewSql,
-              // GROUP BY / ORDER BY written in SQL are not represented as
-              // builder items; keep them until the user edits these clauses.
-              groupBySql: builderOwnsGroupByRef.current ? payload.groupBySql : sourceGroupBySql,
-              orderBySql: builderOwnsOrderByRef.current ? payload.orderBySql : sourceOrderBySql,
-            });
-          }}
-        />
-      ) : null}
-
+  const joinDefinitions = (
       <JoinDefinitionsModal
-        showRecommendations={Boolean(tables || onJoinsChange)}
+        showRecommendations={true}
+        inline={inlineJoinDefinitions}
         isOpen={isJoinDefinitionsOpen}
         onClose={() => {
           setIsJoinDefinitionsOpen(false);
@@ -1312,6 +1150,259 @@ export default function SttmTableRelationshipFlow({
           window.setTimeout(() => refreshAssistantSignals("join_completed"), 0);
         }}
       />
+  );
+
+  return (
+    <div
+      className={
+        section === "all" || section === "builder"
+          ? "flex w-full flex-col gap-3"
+          : "flex min-h-0 w-full flex-1 flex-col gap-3"
+      }
+    >
+      {showRelationships && !tables && pendingQualification.length ? (
+        <div
+          role="status"
+          style={{
+            border: "1px solid #fcd34d",
+            background: "#fffbeb",
+            borderRadius: 8,
+            padding: "8px 12px",
+          }}
+        >
+          <AiaText sx={{ fontSize: 12, color: "#92400e" }}>
+            {`Needs qualification: ${pendingQualification.join(", ")}. `}
+            These uploaded tables could not be matched to a DATABASE.SCHEMA. Add them from the
+            source catalog to include them in the workspace.
+          </AiaText>
+        </div>
+      ) : null}
+      {/* Join definitions, shown on the Select Tables tab under the source tables. */}
+      {inlineJoinDefinitions ? (
+        <div
+          ref={joinDefinitionsRef}
+          style={showInlineJoinDefinitions ? { height: 600, flexShrink: 0, scrollMarginTop: 12 } : { display: "none" }}
+        >
+          {joinDefinitions}
+        </div>
+      ) : null}
+
+      {/* Table Relationships tab: the relationships canvas fills the screen, laid out
+          like the Mapping screen's Data Lineage tab. */}
+      <AiaBox
+        style={showRelationships ? undefined : { display: "none" }}
+        sx={
+          inlineJoinDefinitions
+            ? {
+                flex: 1,
+                minHeight: 0,
+                minWidth: 0,
+                display: "flex",
+                flexDirection: "column",
+                p: 2,
+                overflow: "hidden",
+                backgroundColor: "#ffffff",
+              }
+            : { display: "contents" }
+        }
+      >
+      <div
+        className="canvas-area"
+        data-testid="relationship-canvas"
+        data-tour={isLineageTab ? TOUR_TARGETS.sttmTableRelationshipsPanel : undefined}
+        style={
+          inlineJoinDefinitions
+            ? { height: "100%", minHeight: 0, borderRadius: 22, borderColor: "#e2e8f0" }
+            : isRelationshipsExpanded ? undefined : { minHeight: 0 }
+        }
+      >
+        <div ref={headerRef} className="canvas-area__header">
+          <div className="canvas-area__title">
+            <AllInclusiveIcon
+              sx={{
+                fontSize: "calc(var(--aia-card-title-font-size) + 2px)",
+                color: "var(--aia-card-title-color)",
+                flexShrink: 0,
+              }}
+              aria-hidden
+            />
+            <AiaText
+              sx={{
+                ...sttmSelectTablesTitleSx,
+                textTransform: "capitalize",
+                ...sttmSelectTablesTitleSx,
+              }}
+            >
+              Table relationships
+            </AiaText>
+            <AiaChip size="small" color="primary" label={joinBadgeLabel} />
+          </div>
+          <div style={{ display: inlineJoinDefinitions ? "none" : "flex", alignItems: "center", gap: 8 }}>
+            <AiaButton
+              data-tour={inlineJoinDefinitions ? undefined : TOUR_TARGETS.sttmAddJoin}
+              size="small"
+              variant="outlined"
+              startIcon={<AllInclusiveIcon sx={{ fontSize: 18 }} />}
+            onClick={() => {
+              setEditingJoin(null);
+                setIsJoinDefinitionsOpen(true);
+              }}
+              disabled={activeTables.length === 0}
+              sx={{ minWidth: 0, boxShadow: "none" }}
+              customBorderColor="var(--aia-state-success-color)"
+              customColor="var(--aia-state-success-color)"
+              customHoverBackgroundColor="var(--aia-state-success-hover-bg)"
+            >
+              Join Definition
+            </AiaButton>
+            <AiaIconButton
+              size="small"
+              onClick={() => setIsRelationshipsExpanded((expanded) => !expanded)}
+              aria-expanded={isRelationshipsExpanded}
+              aria-label={
+                isRelationshipsExpanded
+                  ? "Collapse table relationships"
+                  : "Expand table relationships"
+              }
+            >
+              {isRelationshipsExpanded ? (
+                <KeyboardArrowDownRoundedIcon sx={{ fontSize: 20, color: "#6b7280" }} />
+              ) : (
+                <KeyboardArrowRightRoundedIcon sx={{ fontSize: 20, color: "#6b7280" }} />
+              )}
+            </AiaIconButton>
+          </div>
+        </div>
+
+        {isRelationshipsExpanded || inlineJoinDefinitions ? (
+          <>
+            <div
+              className="canvas-area__flow-host"
+              style={inlineJoinDefinitions ? { flex: "1 1 auto", minHeight: 0 } : { height: flowHostHeight }}
+            >
+          {nodes.length === 0 ? (
+            <div className="canvas-area__empty" aria-hidden>
+                  <div className="canvas-area__empty-inner">{emptyStateText}</div>
+            </div>
+          ) : null}
+              {/* React Flow measures its box, so it only mounts while the canvas is
+                  visible; card positions live here and survive tab switches. */}
+              {showRelationships ? (
+                <RelationshipFlowView
+                  nodes={nodes}
+                  edges={edges}
+                  onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  onConnect={onConnect}
+                />
+              ) : null}
+        </div>
+
+            {inlineJoinDefinitions ? null : (
+              <AiaResizeHandle
+                className="canvas-area__resize-handle"
+                direction="vertical"
+                onMouseDown={handleCanvasResizeMouseDown}
+              />
+            )}
+
+            <div
+              ref={legendRef}
+              className="canvas-legend"
+              data-tour={isLineageTab ? TOUR_TARGETS.sttmRelationshipsLegend : undefined}
+            >
+          <div
+            className="canvas-legend__row"
+            style={inlineJoinDefinitions ? { flexWrap: "wrap", whiteSpace: "normal", rowGap: 8 } : undefined}
+          >
+            <span className="canvas-legend__label">LEGEND:</span>
+                {joinLegend.map((item) => (
+                  <AiaChip
+                    key={item.label}
+                    label={item.label}
+                    size="small"
+                    customColor={item.bg}
+                    customBackgroundColor={`color-mix(in srgb, ${item.bg} 12%, #ffffff)`}
+                    customBorderColor={`color-mix(in srgb, ${item.bg} 30%, #ffffff)`}
+                  />
+            ))}
+            <span className="canvas-legend__hint">
+              <span className="canvas-legend__dash" />
+                  {inlineJoinDefinitions
+                    ? "No join — add one in Join Definitions on the Select Tables tab, or connect column handles"
+                    : "No join — click Join Definition or connect column handles"}
+            </span>
+            <span className="canvas-legend__key">
+              <KeyIcon sx={{ fontSize: 18, color: "#ca8a04" }} />
+              Primary Key
+            </span>
+            <span className="canvas-legend__key">
+              <LinkIcon sx={{ fontSize: 18, color: "#9ca3af" }} />
+              Foreign Key
+            </span>
+          </div>
+        </div>
+          </>
+        ) : null}
+      </div>
+      </AiaBox>
+
+      {showFilters ? (
+        <FilterConditions
+          tables={activeTables}
+          sqlCatalogTables={sqlCatalogTables}
+          titleSx={sttmSelectTablesTitleSx}
+          initialGroups={sourceFilterGroups}
+          previewSql={queryPreviewSql}
+          previewRelations={previewRelations}
+          preservedClauses={{whereSql: sourceFilterSql, groupBySql: sourceGroupBySql,
+            orderBySql: sourceOrderBySql, modifiers: sourceQueryModifiers}}
+          previewTourTarget={TOUR_TARGETS.sttmQueryPreview}
+          expandedPreviewSql={
+            expandedPreview?.sql !== queryPreviewSql ? expandedPreview?.sql : undefined
+          }
+          expandedReferenceReplacements={expandedPreview?.replacements}
+          relationships={currentJoins}
+          drivingTableId={effectiveDrivingTableId}
+          onApplySql={!tables && !onJoinsChange ? handleApplyPreviewSql : undefined}
+          requireSyncForNext={!tables && !onJoinsChange}
+          visibleSection={section}
+          onPreviewRun={onPreviewRun}
+          onOpenQueryPreview={onOpenQueryPreview}
+          previewRevision={JSON.stringify([activeSttmId, queryPreviewSql])}
+          onChange={(groups, sql) =>
+            setSourceFilterConditions({
+              groups,
+              // The builder only knows structured conditions. Keep a WHERE
+              // clause authored in SQL (for example from an upload) until the
+              // user builds structured conditions.
+              sql: hasStructuredConditions(groups) || hasStructuredConditions(sourceFilterGroups)
+                ? sql
+                : sourceFilterSql,
+              baseSql: queryPreviewSql,
+              groupBySql: sourceGroupBySql,
+              orderBySql: sourceOrderBySql,
+            })
+          }
+          onQueryChange={(payload) => {
+            if (payload.groupBy.some((item) => item.field)) builderOwnsGroupByRef.current = true;
+            if (payload.orderBy.some((item) => item.field)) builderOwnsOrderByRef.current = true;
+            setSourceFilterConditions({
+              groups: payload.groups,
+              sql: hasStructuredConditions(payload.groups) || hasStructuredConditions(sourceFilterGroups)
+                ? payload.whereSql
+                : sourceFilterSql,
+              baseSql: queryPreviewSql,
+              // GROUP BY / ORDER BY written in SQL are not represented as
+              // builder items; keep them until the user edits these clauses.
+              groupBySql: builderOwnsGroupByRef.current ? payload.groupBySql : sourceGroupBySql,
+              orderBySql: builderOwnsOrderByRef.current ? payload.orderBySql : sourceOrderBySql,
+            });
+          }}
+        />
+      ) : null}
+
+      {inlineJoinDefinitions ? null : joinDefinitions}
 
       <JoinModal
         requireJoinTypeSelection={Boolean(rowJoinIntent)}

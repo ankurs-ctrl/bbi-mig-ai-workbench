@@ -304,6 +304,11 @@ class _AuthoredQuery:
 
 
 def _authored_query(sql: str, bindings: _Bindings, target_table: str | None, *, definition: bool = False) -> _AuthoredQuery:
+    from app.core.sql_parser import prepare_authored_mapping_sql
+    original_sql = sql
+    value_names = {binding.value[1:].upper() for binding in bindings.graph.value_bindings
+                   if binding.value and binding.value.startswith("$")}
+    sql, _ = prepare_authored_mapping_sql(sql, project_value_names=value_names)
     statement = _one(sql)
     query = statement
     if isinstance(statement, exp.Insert):
@@ -380,7 +385,7 @@ def _authored_query(sql: str, bindings: _Bindings, target_table: str | None, *, 
                             and _key(_identifier(candidate.original_cte_name)) == source_key
                             and candidate.dependency_hash == digest({
                                 "sql": candidate.sql_text, "parents": candidate.parent_relation_ids,
-                                "authored_sql": digest(sql)})]
+                                "authored_sql": digest(original_sql)})]
                     if len(candidates) > 1:
                         candidates = [candidate for candidate in candidates if _key(_identifier(candidate.alias)) == alias_key]
                     if len(candidates) != 1:
@@ -518,6 +523,12 @@ def _row_expression(row: WorkspaceMappingRow) -> str | None:
 
 def _target_projection(query: _AuthoredQuery, attribute: TargetAttributeItem, key: str,
                        row: WorkspaceMappingRow | None) -> tuple[str, exp.Expression]:
+    if row and row.imported_projection_sql_name:
+        alias = _key(_identifier(row.imported_projection_sql_name))
+        if alias in query.projections and (alias == key or key not in query.projections):
+            if _row_expression(row) is None:
+                raise _Unproven("unbound_target", "An imported alias requires an executable row binding.")
+            return query.projections[alias]
     raw = row.target_column if row else None
     # Upload strips identifier quotes in its row label; Auto-map requests the
     # catalog name. Only that existing row's exact display alias can bridge the
@@ -591,6 +602,42 @@ def _mapping(text: str, tree: exp.Expression, references: list[str], ids: list[s
         mapping_mode=mode, constant_value=value,
         transformation_classification="direct" if direct else "complex" if references else "value",
     )
+
+
+def regeneration_targets(req: STTMBuilderEnvelopeRequest) -> AuthoredTargetsResolution:
+    """Capture exact old rows for Undo without certifying definitions being replaced.
+
+    Requested identity/ownership is checked independently of old SQL. Authored
+    query population stays in the workspace and is validated with new proposals.
+    This projection cannot certify an old definition as preserved or executable.
+    """
+    workspace = req.context.workspace_context
+    baseline = tuple(row.model_copy(deep=True) for row in workspace.mapping_rows) if workspace else ()
+    table = workspace.target_table if workspace and workspace.target_table else req.context.target_table
+    row_index = {}
+    for row in baseline:
+        try:
+            row_index.setdefault(_key(_identifier(row.target_sql_name or row.target_column)), []).append(row)
+        except _Unproven:
+            # Keep every original row in the immutable baseline; malformed old
+            # identifiers never become a current selectable binding.
+            continue
+    identities, results = set(), []
+    for attribute in req.data.attributes or []:
+        identity = (_parts(attribute.target_table.qualified_name), _key(_identifier(attribute.target_attribute)))
+        if identity in identities or table is None or identity[0] != _parts(table.qualified_name):
+            raise ValueError('Regeneration requires unique targets owned by the current workspace')
+        identities.add(identity)
+        rows = tuple(row_index.get(identity[1], []))
+        results.append(AuthoredTargetResolution(attribute=attribute.model_copy(deep=True), status='pending',
+            origin='current_rule' if rows else 'none', mapping=None, baseline_rows=rows, definition_sql=None,
+            requires_authored_query=bool(workspace and (workspace.mapping_sql or workspace.raw_mapping_sql)),
+            compiler_valid=False, execution_status='not_validated', required_relation_ids=(),
+            unresolved_values=(), diagnostics=()))
+    return AuthoredTargetsResolution(targets=tuple(results),
+        pending_attributes=tuple(item.attribute for item in results), baseline_rows=baseline,
+        mapping_sql=workspace.mapping_sql if workspace else None,
+        raw_mapping_sql=workspace.raw_mapping_sql if workspace else None, diagnostics=())
 
 
 def resolve_authored_targets(

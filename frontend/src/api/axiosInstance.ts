@@ -128,6 +128,15 @@ export async function postEnvelopeData<TResponse>(
   return unwrapApiResponse(response.data);
 }
 
+export async function patchEnvelopeData<TResponse>(
+  url: string,
+  body: ApiEnvelope<unknown, unknown>,
+  config?: AxiosRequestConfig,
+): Promise<TResponse> {
+  const response = await api.patch<TResponse | ApiEnvelope<unknown, TResponse>>(url, body, config);
+  return unwrapApiResponse(response.data);
+}
+
 export async function putEnvelopeData<TResponse>(
   url: string,
   body: ApiEnvelope<unknown, unknown>,

@@ -44,6 +44,7 @@ import {
   writeDerivedWorkspaceDragPayload,
   writeWorkspaceDragPayload,
 } from "@/features/sttm/source-target/source-workspace-dnd";
+import { useDirectTableSelection } from "@/features/sttm/source-target/use-direct-table-selection";
 
 /**
  * Full database / schema / table name on hover (Source and Target Selection). Names stay
@@ -140,6 +141,8 @@ export default function DataSelectionPanel() {
   const [expandedSchemas, setExpandedSchemas] = useState<Record<string, boolean>>({});
   const [editingDerivedSource, setEditingDerivedSource] = useState<DerivedSource | null>(null);
   const [duplicatingDerivedSource, setDuplicatingDerivedSource] = useState<DerivedSource | null>(null);
+  const directSelection = useDirectTableSelection();
+  const [addingSchemaKey, setAddingSchemaKey] = useState<string | null>(null);
 
   if (loadState.initial === "loading") {
     return (
@@ -284,6 +287,9 @@ export default function DataSelectionPanel() {
     // Auto-reveal tables that matched the search, without changing the manual expand state.
     const isSchemaExpanded =
       Boolean(expandedSchemas[tablesLoadKey]) || (filterTables && visibleTables.length > 0);
+    // The target holds a single table, so only source schemas offer "add all tables".
+    const schemaCheck = type === "source" ? directSelection.schemaCheckState(type, schema) : "none";
+    const isAddingSchema = addingSchemaKey === tablesLoadKey;
 
     return (
       <AiaBox key={schema.schemaId}>
@@ -329,6 +335,35 @@ export default function DataSelectionPanel() {
             },
           }}
         >
+          {type === "source" ? (
+            <AiaTooltip
+              title={schemaCheck === "all"
+                ? `Remove all ${schema.schemaName} tables from Source Tables`
+                : `Add all ${schema.schemaName} tables to Source Tables`}
+              placement="top"
+              enterDelay={400}
+            >
+              <span>
+                <AiaCheckbox
+                  checked={schemaCheck === "all"}
+                  indeterminate={schemaCheck === "some"}
+                  disabled={isTablesLoading || isAddingSchema}
+                  ariaLabel={schemaCheck === "all"
+                    ? `Remove all tables in ${schema.schemaName} from source tables`
+                    : `Add all tables in ${schema.schemaName} to source tables`}
+                  checkHandler={() => {
+                    setAddingSchemaKey(tablesLoadKey);
+                    void directSelection.toggleSchema(dbId, schema)
+                      .then(() => setExpandedSchemas((prev) => ({ ...prev, [tablesLoadKey]: true })))
+                      .finally(() => setAddingSchemaKey(null));
+                  }}
+                  uncheckedColor="var(--color-muted)"
+                  checkedColor="var(--color-primary-save)"
+                  sx={{ p: 0.25, "& .MuiSvgIcon-root": { fontSize: 18 } }}
+                />
+              </span>
+            </AiaTooltip>
+          ) : null}
           <HierarchyIcon
             level="schema"
             sx={{
@@ -357,7 +392,7 @@ export default function DataSelectionPanel() {
           </AiaText>
           </SidebarNameTooltip>
 
-          {isTablesLoading ? (
+          {isTablesLoading || isAddingSchema ? (
             <AiaCircularProgress size={18} />
           ) : isSchemaExpanded ? (
             <KeyboardArrowDownRoundedIcon sx={sttmSidebarChevronSx} />
@@ -398,7 +433,12 @@ export default function DataSelectionPanel() {
                 </AiaText>
               </AiaBox>
             ) : visibleTables.length ? (
-              visibleTables.map((table) => (
+              visibleTables.map((table) => {
+                const inWorkspace = directSelection.isSelected(type, table);
+                const actionLabel = type === "source"
+                  ? inWorkspace ? `Remove ${table.tableName} from source tables` : `Add ${table.tableName} to source tables`
+                  : inWorkspace ? `Clear ${table.tableName} as the target table` : `Set ${table.tableName} as the target table`;
+                return (
                 <AiaBox
                   key={table.tableId}
                   draggable
@@ -408,19 +448,31 @@ export default function DataSelectionPanel() {
                       items: [{ kind: "table", tableId: table.tableId }],
                     });
                   }}
+                  // Clicking the row is the same as ticking its checkbox; dragging still works.
+                  onClick={() => directSelection.toggleTable(type, table)}
                   sx={{
                     display: "flex",
                     alignItems: "center",
-                    gap: 1,
-                    pl: 5,
+                    gap: 0.75,
+                    pl: 4,
                     pr: 1,
-                    py: 0.45,
+                    py: 0.2,
                     borderRadius: "6px",
                     color: "var(--color-text)",
-                    cursor: "grab",
+                    cursor: "pointer",
+                    backgroundColor: inWorkspace ? "var(--color-surface-muted)" : "transparent",
+                    "&:hover": { backgroundColor: "var(--color-surface-muted)" },
                     "&:active": { cursor: "grabbing" },
                   }}
                 >
+                  <AiaCheckbox
+                    checked={inWorkspace}
+                    ariaLabel={actionLabel}
+                    checkHandler={() => directSelection.toggleTable(type, table)}
+                    uncheckedColor="var(--color-muted)"
+                    checkedColor="var(--color-primary-save)"
+                    sx={{ p: 0.25, "& .MuiSvgIcon-root": { fontSize: 18 } }}
+                  />
                   <HierarchyIcon level="table" sx={sttmSidebarHierarchyIconSx} />
                   <SidebarNameTooltip title={table.tableName}>
                   <AiaText
@@ -435,7 +487,8 @@ export default function DataSelectionPanel() {
                   </AiaText>
                   </SidebarNameTooltip>
                 </AiaBox>
-              ))
+                );
+              })
             ) : (
               <AiaText
                 sx={{
@@ -608,16 +661,19 @@ export default function DataSelectionPanel() {
     );
   };
 
-  const visibleDerivedSources = derivedSources.filter((source) => {
-    if (cteProject !== "all" && (source.projectId || "shared") !== cteProject) return false;
-    if (!derivedSearchText.trim()) {
-      return true;
-    }
-    return (
-      matchesSearch(source.sourceName, derivedSearchText) ||
-      matchesSearch(source.purpose ?? "", derivedSearchText)
-    );
-  });
+  // CTEs already in CTE Sources come first; the rest keep their order.
+  const visibleDerivedSources = derivedSources
+    .filter((source) => {
+      if (cteProject !== "all" && (source.projectId || "shared") !== cteProject) return false;
+      if (!derivedSearchText.trim()) {
+        return true;
+      }
+      return (
+        matchesSearch(source.sourceName, derivedSearchText) ||
+        matchesSearch(source.purpose ?? "", derivedSearchText)
+      );
+    })
+    .sort((left, right) => Number(!!right.isSelected) - Number(!!left.isSelected));
 
   const renderDerivedSourcesContent = () => (
     <AiaBox sx={{ py: 0.5, px: 0.5, width: "100%", minWidth: 0, boxSizing: "border-box" }}>
@@ -801,6 +857,21 @@ export default function DataSelectionPanel() {
             );
           })}
         </>
+      ) : loadState.derivedSources === "loading" || loadState.derivedSources === "idle" ? (
+        <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1, px: 1, py: 0.75 }}>
+          <AiaCircularProgress size={18} />
+          <AiaText sx={sttmSidebarBodyTextMutedSx}>Loading CTEs...</AiaText>
+        </AiaBox>
+      ) : loadState.derivedSources === "error" ? (
+        <AiaText
+          sx={{
+            ...sttmSidebarBodyTextMutedSx,
+            px: 1,
+            py: 0.5,
+          }}
+        >
+          Unable to load CTEs. Please try again.
+        </AiaText>
       ) : (
         <AiaText
           sx={{

@@ -4,7 +4,13 @@ import { dashboardTour } from "./content/dashboard.tour";
 import { projectsTour } from "./content/projects.tour";
 import { mappingsTour } from "./content/mappings.tour";
 import { administrationUserManagementTour } from "./content/administration-user-management.tour";
-import { newMappingTour } from "./content/new-mapping.tour";
+import {
+  newMappingExcelPickerTour,
+  newMappingSqlEditTour,
+  newMappingSqlPickerTour,
+  newMappingTour,
+  newMappingUploadReviewTour,
+} from "./content/new-mapping.tour";
 import { newProjectTour } from "./content/new-project.tour";
 import { sttmTableSelectionTour } from "./content/sttm-table-selection.tour";
 import { sttmTablesSelectedTour } from "./content/sttm-tables-selected.tour";
@@ -20,6 +26,9 @@ import { sttmSqlPreviewTour } from "./content/sttm-sql-preview.tour";
 import { sttmSummaryTour } from "./content/sttm-summary.tour";
 import { sttmDbtConversionTour } from "./content/sttm-dbt-conversion.tour";
 import { sttmTestCasesTour } from "./content/sttm-test-cases.tour";
+import { sttmSelectTablesSqlTour } from "./content/sttm-select-tables-sql.tour";
+import { sttmSelectTablesDataPreviewTour } from "./content/sttm-select-tables-data-preview.tour";
+import { sttmTableRelationshipsTour } from "./content/sttm-table-relationships.tour";
 
 /** All tour definitions keyed by id. */
 export const TOUR_REGISTRY: Record<TourId, TourDefinition> = {
@@ -29,6 +38,10 @@ export const TOUR_REGISTRY: Record<TourId, TourDefinition> = {
   mappings: mappingsTour,
   "administration-user-management": administrationUserManagementTour,
   "new-mapping": newMappingTour,
+  "new-mapping-sql-picker": newMappingSqlPickerTour,
+  "new-mapping-excel-picker": newMappingExcelPickerTour,
+  "new-mapping-upload-review": newMappingUploadReviewTour,
+  "new-mapping-sql-edit": newMappingSqlEditTour,
   "new-project": newProjectTour,
   "sttm-table-selection": sttmTableSelectionTour,
   "sttm-tables-selected": sttmTablesSelectedTour,
@@ -44,6 +57,9 @@ export const TOUR_REGISTRY: Record<TourId, TourDefinition> = {
   "sttm-summary": sttmSummaryTour,
   "sttm-dbt-conversion": sttmDbtConversionTour,
   "sttm-test-cases": sttmTestCasesTour,
+  "sttm-select-tables-sql": sttmSelectTablesSqlTour,
+  "sttm-select-tables-data-preview": sttmSelectTablesDataPreviewTour,
+  "sttm-table-relationships": sttmTableRelationshipsTour,
 };
 
 /** Ordered segments for the full STTM Builder end-to-end tour. */
@@ -80,6 +96,10 @@ export function getAllTours(): TourDefinition[] {
  */
 export const CONTEXTUAL_TOUR_IDS = new Set<TourId>([
   "new-mapping",
+  "new-mapping-sql-picker",
+  "new-mapping-excel-picker",
+  "new-mapping-upload-review",
+  "new-mapping-sql-edit",
   "new-project",
   "sttm-tables-selected",
   "sttm-derived-table",
@@ -92,6 +112,9 @@ export const CONTEXTUAL_TOUR_IDS = new Set<TourId>([
   "sttm-test-cases",
   "sttm-preprocess",
   "sttm-publish",
+  "sttm-select-tables-sql",
+  "sttm-select-tables-data-preview",
+  "sttm-table-relationships",
 ]);
 
 const SAVED_STTM_PATH = /^\/sttm\/builder\/(?!new(?:\/|$))([^/]+)(\/.*)?$/;

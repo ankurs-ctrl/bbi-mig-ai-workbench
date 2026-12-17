@@ -1,0 +1,3 @@
+infra/snowflake/agents/agent_spec_sttm_builder.yaml text eol=lf
+infra/snowflake/agents/agent_spec_source_mapping.yaml text eol=lf
+infra/snowflake/agents/agent_spec_transformation_rule.yaml text eol=lf

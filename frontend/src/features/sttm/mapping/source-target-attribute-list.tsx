@@ -82,7 +82,6 @@ const SourceTargetAttributeList = ({ embedded = false }: SourceTargetAttributeLi
     runAutoMap,
     mappingLoading,
     autoMapBlockedByManualEdits,
-    autoMapAdvancedEnabled,
     selectedMappingIds,
     mappings,
   } = useSttmBuilderContext();
@@ -180,7 +179,7 @@ const SourceTargetAttributeList = ({ embedded = false }: SourceTargetAttributeLi
       data-tour={TOUR_TARGETS.sttmAutoMapButton}
       size="small"
       fullWidth
-      disabled={mappingLoading || autoMapBlockedByManualEdits || !hasAvailableSourceColumns || (checkedRows.length > 0 && !autoMapAdvancedEnabled)}
+      disabled={mappingLoading || autoMapBlockedByManualEdits || !hasAvailableSourceColumns || !hasTargetColumns}
       startIcon={<AutoAwesomeRoundedIcon sx={{ fontSize: 14 }} />}
       onClick={() => {
         void runAutoMap();
@@ -204,8 +203,8 @@ const SourceTargetAttributeList = ({ embedded = false }: SourceTargetAttributeLi
         <AiaBox sx={{ mb: 1 }}>
           {autoMapButton}
           <AiaText sx={{ fontSize: '0.7rem', color: 'text.secondary', mt: .5 }}>
-            {checkedRows.length ? `Only ${checkedRows.length} checked targets. Existing definitions stay until replacements are accepted.`
-              : 'All targets reevaluated. Existing definitions stay until replacements are accepted.'}
+            {checkedRows.length ? `Only ${checkedRows.length} checked target${checkedRows.length === 1 ? "" : "s"}. Supported drafts replace current definitions. Undo restores the previous definition.`
+              : `All ${targetAttributeGroup?.columns.length ?? 0} target columns. Supported drafts replace current definitions. Undo restores the previous definition.`}
           </AiaText>
         </AiaBox>
         <AiaSearchbox

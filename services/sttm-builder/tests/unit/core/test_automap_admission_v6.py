@@ -72,7 +72,7 @@ def test_existing_but_unadmitted_reference_is_admitted_then_reevaluated(lookup):
         def run_detailed(self, messages, **kwargs):
             packet = unpack(messages)
             if not self.calls:
-                first = refs(messages)
+                first = {ref.replace('"','') for ref in refs(messages)}
                 inventory = [item['name'] for item in value['context']['semantic_context'][0]['semantic_model']['attributes']]
                 self.unadmitted = next(f'a.{column}' for column in inventory if f'a.{column}' not in first)
                 self.selected = ['lookup.CODE'] if lookup else [self.unadmitted]
@@ -87,7 +87,7 @@ def test_existing_but_unadmitted_reference_is_admitted_then_reevaluated(lookup):
     rows = json.loads(raw)['data']['result']['mappings']
     assert rows['NAME0']['source_attributes'] == agent.selected
     assert len(agent.calls) == 2
-    assert agent.unadmitted not in refs(agent.calls[0][0])
+    assert agent.unadmitted not in {ref.replace('"','') for ref in refs(agent.calls[0][0])}
     assert agent.unadmitted in {ref.replace('"', '') for ref in refs(agent.calls[1][0])}
     assert [item['target_attribute'] for item in unpack(agent.calls[1][0])['data']['attributes']] == ['NAME0']
 

@@ -398,7 +398,31 @@ def _parse_mapping_response(
         if isinstance(raw_mappings, dict):
             for target, value in raw_mappings.items():
                 if isinstance(value, dict):
-                    mappings[target] = AttributeMapping.model_validate(value)
+                    from pydantic import ValidationError
+                    from app.schema.sttm_builder import MappingSuggestion
+                    # Optional model commentary must not discard a usable
+                    # source/Value definition. Keep valid model suggestions;
+                    # report malformed entries separately from target bindings.
+                    value = dict(value)
+                    suggestions = value.get("suggestions")
+                    if suggestions is not None:
+                        valid_suggestions = []
+                        for suggestion in suggestions if isinstance(suggestions, list) else [suggestions]:
+                            try:
+                                valid_suggestions.append(MappingSuggestion.model_validate(suggestion))
+                            except ValidationError:
+                                warnings.append(ApiWarning(code="AGENT_SUGGESTION_FORMAT_INVALID",
+                                    message="One optional model suggestion has an invalid format; its mapping definition was retained.",
+                                    field=str(target)[:128]))
+                        value["suggestions"] = valid_suggestions
+                    elif "suggestions" in value:
+                        value["suggestions"] = []
+                    try:
+                        mappings[target] = AttributeMapping.model_validate(value)
+                    except ValidationError:
+                        warnings.append(ApiWarning(code='AGENT_TARGET_FORMAT_INVALID',
+                            message='One returned target definition has an invalid response format; valid sibling definitions were retained.',
+                            field=str(target)[:128]))
 
         return mappings, message, warnings, error
 

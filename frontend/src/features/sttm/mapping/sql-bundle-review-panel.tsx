@@ -7,6 +7,8 @@ import { AiaText } from "@/components/ui/aia-text";
 import { API_ROUTES } from "@/api/routes";
 import { resolveApiBaseUrl } from "@/api/axiosInstance";
 import { formatSqlForDisplay } from "@/components/sql/format-sql";
+import { mergeUploadReceipt, uploadWhereBindingState } from './sql-upload-recovery';
+import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
 
 export type SqlUploadResult = {
   asset_id: string;
@@ -26,9 +28,9 @@ export type SqlUploadResult = {
     driving_relation?: string | null;
     driving_physical_table?: string | null;
     outer_relation_aliases?: Record<string, string>;
-    outer_where_sql?: string | null;
+    source_clause_diagnostics?: Array<string | {clause: string; identifier: string; reason: string}>;
     bound_where_sql?: string | null;
-    source_clause_diagnostics?: Array<{clause: string; identifier: string; reason: string}>;
+    outer_where_sql?: string | null;
     outer_group_by_sql?: string | null;
     outer_order_by_sql?: string | null;
     target_tables?: string[];
@@ -124,6 +126,15 @@ const SECTIONS: ReviewSection[] = [
   "Derived Sources",
   "Knowledge Graph",
 ];
+
+const SECTION_TOUR_TARGETS: Record<ReviewSection, string> = {
+  Tables: TOUR_TARGETS.newMappingReviewTables,
+  Columns: TOUR_TARGETS.newMappingReviewColumns,
+  "Firm Values": TOUR_TARGETS.newMappingReviewFirmValues,
+  Relationships: TOUR_TARGETS.newMappingReviewRelationships,
+  "Derived Sources": TOUR_TARGETS.newMappingReviewDerivedSources,
+  "Knowledge Graph": TOUR_TARGETS.newMappingReviewKnowledgeGraph,
+};
 
 function label(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
@@ -278,7 +289,6 @@ function GraphNode({
 
 export function SqlBundleReviewPanel({
   result,
-  onApplyDraft,
   selectedProjectValueNames = [],
   onProjectValueSelectionChange,
   onReferencesChange,
@@ -286,14 +296,13 @@ export function SqlBundleReviewPanel({
   onUploadStatusChange,
 }: {
   result: SqlUploadResult;
-  onApplyDraft?: () => void;
   selectedProjectValueNames?: string[];
   onProjectValueSelectionChange?: (names: string[]) => void;
   onUploadStatusChange?: (result: SqlUploadResult) => void;
-  onReferenceChecksUnavailable?: (assetId: string, requestId?: string) => void;
+  onReferenceChecksUnavailable?: (assetId: string, requestId?: string, generation?: string) => void;
   onReferencesChange?: (
     assetId: string, requestId: string | undefined, references: Array<Record<string, unknown>>,
-    binding?: Partial<NonNullable<SqlUploadResult["parsed_summary"]>>, generation?: string,
+    binding?: Partial<NonNullable<SqlUploadResult["parsed_summary"]>>, generation?: string, status?: string,
   ) => void;
 }) {
   const [section, setSection] = useState<ReviewSection>("Tables");
@@ -319,19 +328,21 @@ export function SqlBundleReviewPanel({
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
-    let referencesReady = false;
+    let observedResult = result;
+    let referencesReady = result.reference_enrichment?.status === 'ready';
+    let bindingComplete = uploadWhereBindingState(result.parsed_summary) !== 'incomplete';
+    let observedGeneration = result.processing_generation;
     const deadline = Date.now() + 60000;
     const markUnavailable = (message: string) => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || referencesReady) return;
       setReferenceWarning(message);
-      onReferenceChecksUnavailableRef.current?.(result.asset_id, result.upload_request_id);
+      onReferenceChecksUnavailableRef.current?.(result.asset_id, result.upload_request_id, observedGeneration);
     };
     const delayed = "Source checks are taking longer than expected. Reopen this saved upload to continue checking.";
     const deadlineTimer = setTimeout(() => {
       markUnavailable(delayed);
       controller.abort();
     }, 60000);
-    let observedGeneration = result.processing_generation;
     const matchesIdentity = (candidate: Record<string, unknown>) =>
       candidate.asset_id === result.asset_id
       && String(candidate.project_id ?? "") === String(projectId)
@@ -353,9 +364,12 @@ export function SqlBundleReviewPanel({
               if (receipt.result && matchesIdentity(receipt.result) && receipt.request_id === result.upload_request_id) {
                 observedGeneration = receipt.result.processing_generation ?? observedGeneration;
                 receiptTerminal = ["completed","failed","needs_reupload"].includes(receipt.status);
-                const enrichment = receipt.result.reference_enrichment;
-                onUploadStatusChangeRef.current?.({ ...receipt.result, reference_enrichment:
-                  receiptTerminal && enrichment?.status === "queued" ? { status: "incomplete" } : enrichment });
+                observedResult = mergeUploadReceipt(observedResult, receipt.result) ?? observedResult;
+                bindingComplete = uploadWhereBindingState(observedResult.parsed_summary) !== 'incomplete';
+                const enrichment = observedResult.reference_enrichment;
+                onUploadStatusChangeRef.current?.({ ...observedResult, reference_enrichment:
+                  referencesReady ? {status: 'ready'}
+                    : receiptTerminal && enrichment?.status === "queued" ? { status: "incomplete" } : enrichment });
               }
             }
             if ([401,403,404,409].includes(statusResponse.status)) {
@@ -367,8 +381,8 @@ export function SqlBundleReviewPanel({
             if (controller.signal.aborted) return;
           }
         }
-        if (referencesReady && receiptTerminal) { clearTimeout(deadlineTimer); return; }
-        if (!referencesReady) {
+        if (referencesReady && bindingComplete && receiptTerminal) { clearTimeout(deadlineTimer); return; }
+        if (!referencesReady || !bindingComplete) {
           const response = await fetch(
             `${resolveApiBaseUrl()}${API_ROUTES.upload.sqlReferences(result.asset_id)}?project_id=${encodeURIComponent(projectId)}${result.upload_request_id ? `&upload_request_id=${encodeURIComponent(result.upload_request_id)}` : ''}`,
             { cache:'no-store', signal: AbortSignal.any([controller.signal,AbortSignal.timeout(Math.max(1,Math.min(8000,deadline-Date.now())))]), credentials: "include" },
@@ -384,14 +398,21 @@ export function SqlBundleReviewPanel({
           if (controller.signal.aborted) return;
           if (matchesIdentity(body) && Array.isArray(body.table_references)) {
             observedGeneration = body.processing_generation ?? observedGeneration;
-            if (body.table_references.length) {
+            observedResult = mergeUploadReceipt(observedResult, {...observedResult,
+              processing_generation: observedGeneration, verified_reference_binding: true,
+              reference_enrichment: {status: body.status},
+              parsed_summary: {...observedResult.parsed_summary, ...body.source_where_binding},
+              import_preview: {...observedResult.import_preview, table_references: body.table_references},
+            }) ?? observedResult;
+            bindingComplete = uploadWhereBindingState(observedResult.parsed_summary) !== 'incomplete';
+            if (body.table_references.length || body.status === 'ready') {
               setReferenceWarning(null);
               setTableReferences(body.table_references);
-              onReferencesChangeRef.current?.(result.asset_id, result.upload_request_id, body.table_references, body.source_where_binding, body.processing_generation);
+              onReferencesChangeRef.current?.(result.asset_id, result.upload_request_id, body.table_references, observedResult.parsed_summary, body.processing_generation, body.status);
             }
             if (body.status === "ready") {
               referencesReady = true;
-              if (receiptTerminal) { clearTimeout(deadlineTimer); return; }
+              if (bindingComplete && receiptTerminal) { clearTimeout(deadlineTimer); return; }
             }
           }
         }
@@ -426,6 +447,12 @@ export function SqlBundleReviewPanel({
       project_value_candidate: true,
       approval_status: "draft",
     }));
+  const unresolvedRows = result.learning_coverage?.unresolved_rows ?? [];
+  const unresolvedByTarget = new Map(unresolvedRows.map(row => [
+    String(row.target_column ?? ""), row,
+  ]));
+  const parserWarnings = result.parsed_summary?.parse_warnings ?? [];
+  const clauseDiagnostics = result.parsed_summary?.source_clause_diagnostics ?? [];
   const selectedProjectValueKeys = new Set(
     selectedProjectValueNames.map((name) => name.toUpperCase()),
   );
@@ -458,10 +485,17 @@ export function SqlBundleReviewPanel({
 
   return (
     <AiaStack spacing={1.5} sx={{ width: "100%", minWidth: 0, maxWidth: "100%" }}>
+      {clauseDiagnostics.length > 0 && (
+        <AiaText role="status" sx={{ color: "#92400e", fontSize: 13 }}>
+          Review {clauseDiagnostics.map(item => typeof item === "string" ? item : `${item.clause}: ${item.identifier}`).join("; ")} in View SQL before continuing. Qualify input columns or use the
+          original expression for a computed alias. The uploaded SQL is preserved.
+        </AiaText>
+      )}
       <AiaBox
+        data-tour={TOUR_TARGETS.newMappingReviewCoverage}
         sx={{
           display: "grid",
-          gridTemplateColumns: { xs: "1fr 1fr", sm: "repeat(5, 1fr)" },
+          gridTemplateColumns: { xs: "1fr 1fr", sm: "repeat(4, 1fr)" },
           gap: 1,
         }}
       >
@@ -470,7 +504,6 @@ export function SqlBundleReviewPanel({
           ["Physical lineage", coverage.physical_lineage_resolved ?? 0],
           ["CTEs", coverage.ctes ?? result.parsed_summary?.ctes?.length ?? 0],
           ["Firm values", coverage.project_value_candidates ?? variableBindings.filter((item) => item.project_value_candidate).length],
-          ["Warnings", result.import_preview?.diagnostics?.length ?? 0],
         ].map(([name, value]) => (
           <AiaBox key={String(name)} sx={{ p: 1.1, bgcolor: "#f8fafc", borderRadius: 2 }}>
             <AiaText sx={{ fontSize: 11, color: "#64748b" }}>{name}</AiaText>
@@ -479,7 +512,7 @@ export function SqlBundleReviewPanel({
         ))}
       </AiaBox>
 
-      <AiaBox sx={{ p: 1, bgcolor: "#f8fafc", borderRadius: 2 }}>
+      <AiaBox data-tour={TOUR_TARGETS.newMappingReviewExplanation} sx={{ p: 1, bgcolor: "#f8fafc", borderRadius: 2 }}>
         <AiaText sx={{ fontSize: 11.5, color: "#475569", lineHeight: 1.45 }}>
           {explanations?.overview ??
             "Deterministic SQL structure is ready. FIR semantic learning continues separately."}
@@ -495,6 +528,7 @@ export function SqlBundleReviewPanel({
         {SECTIONS.map((item) => (
           <AiaButton
             key={item}
+            data-tour={SECTION_TOUR_TARGETS[item]}
             size="small"
             variant={section === item ? "contained" : "outlined"}
             onClick={() => setSection(item)}
@@ -505,8 +539,8 @@ export function SqlBundleReviewPanel({
         ))}
       </AiaBox>
 
-      <AiaBox sx={{ width: "100%", minWidth: 0, maxHeight: "min(360px, 42vh)", overflow: "auto", border: "1px solid #e2e8f0", borderRadius: 2, p: 1.5 }}>
-        {referenceWarning ? <AiaText role="status" sx={{ color: "warning.main", fontSize: 12 }}>{referenceWarning}</AiaText> : null}
+      <AiaBox data-tour={TOUR_TARGETS.newMappingReviewBody} sx={{ width: "100%", minWidth: 0, maxHeight: "min(360px, 42vh)", overflow: "auto", border: "1px solid #e2e8f0", borderRadius: 2, p: 1.5 }}>
+        {section === "Tables" && referenceWarning ? <AiaText role="status" sx={{ color: "#475569", fontSize: 12 }}>{referenceWarning}</AiaText> : null}
         {section === "Tables" &&
           tableReferences.map((item, index) => (
             <AiaBox key={index} sx={{ py: 0.55, borderBottom: "1px solid #f1f5f9" }}>
@@ -523,37 +557,65 @@ export function SqlBundleReviewPanel({
             </AiaBox>
           ))}
 
-        {section === "Columns" &&
-          mappings.map((item, index) => (
-            <AiaBox key={index} sx={{ py: 0.65, borderBottom: "1px solid #f1f5f9" }}>
-              <AiaText sx={{ fontSize: 12.5, fontWeight: 700 }}>
-                {label(item.target_alias ?? item.target_column)}
+        {section === "Columns" && (
+          <>
+            {unresolvedRows.length > 0 && (
+              <AiaText sx={{ fontSize: 12, color: "#475569", mb: 1 }}>
+                Source lineage needs checking for {unresolvedRows.length} of {result.learning_coverage?.parsed_mapping_rows} parsed columns.
+                The SQL expressions remain available to edit.
               </AiaText>
-              <AiaText sx={{ fontSize: 11.5, color: "#64748b", overflowWrap: "anywhere" }}>
-                {list(item.physical_source_columns).join(", ") || "Constant / unresolved"}
-              </AiaText>
-              {item.transformation ? (
-                <AiaText sx={{ fontSize: 11, color: "#475569", overflowWrap: "anywhere" }}>
-                  Rule: {String(item.transformation)}
-                </AiaText>
-              ) : null}
-            </AiaBox>
-          ))}
+            )}
+            {mappings.map((item, index) => {
+              const name = label(item.target_alias ?? item.target_column);
+              const unresolved = unresolvedByTarget.get(name);
+              const references = list(item.unresolved_references ?? unresolved?.references).map(reference => {
+                if (reference.startsWith("unresolved_cte_output:")) return `${reference.split(":")[1]} (CTE output could not be traced)`;
+                if (reference.startsWith("unresolved_column:")) return `${reference.split(":")[1]} (source could not be identified)`;
+                if (reference.startsWith("ambiguous_wildcard:")) return "Wildcard spans multiple sources";
+                if (reference.startsWith("cyclic_lineage:")) return `${reference.split(":")[1]} (recursive lineage)`;
+                return reference;
+              });
+              const physical = list(item.physical_source_columns);
+              return (
+                <AiaBox key={index} sx={{ py: 0.65, borderBottom: "1px solid #f1f5f9", overflowWrap: "anywhere" }}>
+                  <AiaText sx={{ fontSize: 12.5, fontWeight: 700 }}>{name}</AiaText>
+                  {physical.length > 0 && (
+                    <AiaText sx={{ fontSize: 11.5, color: "#64748b" }}>{physical.join(", ")}</AiaText>
+                  )}
+                  {references.length > 0 || unresolved ? (
+                    <AiaText sx={{ fontSize: 11.5, color: "#475569" }}>
+                      {references.length ? `Check source lineage for ${references.join(", ")}.` : "The parser could not identify a complete target and source expression."}
+                    </AiaText>
+                  ) : null}
+                  {item.transformation ? (
+                    <AiaText sx={{ fontSize: 11, color: "#475569" }}>Rule: {String(item.transformation)}</AiaText>
+                  ) : null}
+                </AiaBox>
+              );
+            })}
+            {parserWarnings.length > 0 && (
+              <AiaBox component="details" sx={{ fontSize: 12, mt: 1 }}>
+                <summary>SQL parser details ({parserWarnings.length})</summary>
+                <ul>{parserWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
+              </AiaBox>
+            )}
+          </>
+        )}
 
         {section === "Firm Values" && (
           <AiaStack spacing={1}>
             <AiaBox sx={{ p: 1, bgcolor: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: 2 }}>
               <AiaText sx={{ fontSize: 11.5, color: "#1e3a8a", lineHeight: 1.45 }}>
-                SET variables are parsed deterministically. Selected mapping values become project-scoped
-                Firm Values when you continue; environment identifiers remain SQL evidence only.
+                Select the declared values you want to add to the project, including values that this SQL does not use.
               </AiaText>
             </AiaBox>
             {variableBindings.length ? variableBindings.map((item) => {
               const eligible = Boolean(item.project_value_candidate);
               const selected = eligible && selectedProjectValueKeys.has(item.name.toUpperCase());
-              const disposition = eligible
-                ? selected ? "Selected for project" : "Draft"
-                : item.classification === "declared_unused" ? "Declared, not used" : "Environment only";
+              const disposition = selected ? "Selected for project"
+                : item.classification === "declared_unused" ? "Declared, not used"
+                : eligible ? "Available to add"
+                : item.classification === "environment_identifier" ? "Environment identifier" : "Value could not be evaluated";
               return (
                 <AiaBox
                   key={item.evidence_id ?? item.name}
@@ -773,15 +835,6 @@ export function SqlBundleReviewPanel({
         )}
       </AiaBox>
 
-      {onApplyDraft && (
-        <AiaBox sx={{ display: "flex", justifyContent: "flex-end" }}>
-          <AiaButton variant="outlined" onClick={onApplyDraft} sx={{ textTransform: "none" }}>
-            {result.parsed_summary?.target_table
-              ? "Apply preview to mapping"
-              : "Apply preview and select target"}
-          </AiaButton>
-        </AiaBox>
-      )}
     </AiaStack>
   );
 }

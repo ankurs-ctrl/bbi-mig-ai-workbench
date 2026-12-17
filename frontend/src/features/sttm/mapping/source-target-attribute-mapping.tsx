@@ -1,5 +1,5 @@
 'use client';
-import { AiaBox, AiaButton, AiaIconButton, AiaChip, AiaPaper, AiaTableBody, AiaTableCellPrimitive, AiaTableContainer, AiaTableHead, AiaTablePagination, AiaTablePrimitive, AiaTableRowPrimitive } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaChip, AiaLoadingOverlay, AiaPaper, AiaTableBody, AiaTableCellPrimitive, AiaTableContainer, AiaTableHead, AiaTablePagination, AiaTablePrimitive, AiaTableRowPrimitive } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckRoundedIcon, CloseRoundedIcon, DeleteOutlinedIcon, FileUploadOutlinedIcon, UndoRoundedIcon } from '@/utils/icons';
@@ -8,7 +8,7 @@ import { useAiChatLayout } from '@/features/ai-agent/ai-chat-layout-context';
 import { useTour } from '@/features/tour/engine/tour-context';
 
 import { useSttmBuilderContext } from '@/features/sttm/context/sttm-builder-context';
-import type { MappingMode } from '@/features/sttm/types/sttm.types';
+import type { MappingMode, MappingState } from '@/features/sttm/types/sttm.types';
 import {
   buildSourceColumnOptions,
   manualSourceScopeWarning,
@@ -16,7 +16,10 @@ import {
   generateMappingDescription,
   parseSourceColumns,
 } from './mapping-utils';
-import { toProjectAttributeSelectOptions, filterAttributesForProject } from './project-attribute-utils';
+import { firmValueConflictMessage, type HardcodedAttribute, type NewAttributeFormValues } from '@/features/attributes/attributes-data';
+import NewAttributeModal from '@/features/attributes/new-attribute-modal';
+import { createProjectAttribute, updateProjectAttribute, type ProjectAttributeRecord } from '@/services/projectService';
+import { toProjectAttributeSelectOptions, belongsToProject, filterAttributesForProject, liveFirmValueEditNotes, notifyProjectAttributesChanged, projectValuePlaceholder, readFirmValueEdits, rememberFirmValueEdit, resolveMappedFirmValue } from './project-attribute-utils';
 import { useProjectAttributes } from './use-project-attributes';
 import { AiaCheckbox } from '@/components/ui/aia-checkbox';
 import { AiaInput } from '@/components/ui/aia-input';
@@ -36,7 +39,9 @@ import {
   type ApplicableRecommendation,
 } from '@/services/recommendationService';
 import { MappingDataPreviewCell } from './data-preview';
-import { firmValueNamesInExpression } from './firm-value-literal';
+import { authService } from '@/services/authService';
+import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from '@/features/ai-agent/ai-chat-layout-constants';
+import { followFirmValueInSql, followFirmValueNames, firmValueNamesForMapping } from './firm-value-literal';
 import {
   MAPPING_TABLE_CHECKBOX_SX,
   MAPPING_TABLE_CONTAINER_SX,
@@ -61,6 +66,7 @@ import {
   countMappingsByConfidenceGroup,
   getConfidenceGroup,
   hasConfidenceScore,
+  isSavedManualMapping,
   sortMappingsByConfidenceGroups,
   withPreservedAutoMapConfidence,
   type ConfidenceGroupId,
@@ -76,6 +82,7 @@ import { MappingRowCandidates } from "./mapping-row-candidates";
 import { reviewCatalog, mappingDisplayStatus } from './mapping-review-model';
 import { useSearchParams } from 'next/navigation';
 import DirectSourcePickerModal from './direct-source-picker-modal';
+import { SqlImportRecovery, UnassignedSqlExpressions } from './unassigned-sql-expressions';
 
 const MAPPING_ACTION_OUTLINED_BUTTON_SX = {
   color: '#0f172a',
@@ -96,6 +103,7 @@ const DEFAULT_EXPANDED_CONFIDENCE_GROUPS: Record<ConfidenceGroupId, boolean> = {
   high: true,
   medium: true,
   low: true,
+  unmapped: true,
 };
 
 const MAPPING_TYPE_DIRECT = 'direct';
@@ -112,7 +120,6 @@ const DIRECT_LIKE_MAPPING_TYPES = new Set([
   MAPPING_TYPE_TRIM,
 ]);
 
-const AUTO_MAP_NOTICE_HIDE_MS = 8000;
 const AUTO_MAP_NOTICE_DOT_COLOR: Record<string, string> = {
   success: '#4ade80',
   warning: '#fbbf24',
@@ -196,7 +203,7 @@ function resolveMappingDescription(
   return row.descriptionEdited ? (row.description ?? '') : autoDescription;
 }
 
-const DEFAULT_ROWS_PER_PAGE = 25;
+const DEFAULT_ROWS_PER_PAGE = 50;
 const ROWS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
 type MappingColumnFilters = {
@@ -363,6 +370,8 @@ const SourceTargetAttributeMapping = () => {
     activeProjectId,
     activeProjectName,
     activeSttmId,
+    activeSttmName,
+    mappingSql,
     flushWorkspace,
     getWorkspaceSnapshot,
   } = useSttmBuilderContext();
@@ -377,19 +386,13 @@ const SourceTargetAttributeMapping = () => {
       const mappingId = detail?.mappingId ?? reviewSearch.get('reviewRow');
       if (!mappingId || !mappings.some(row => row.id === mappingId)) return;
       setReviewFocus({mappingId, section: detail?.section ?? reviewSearch.get('reviewSection') ?? 'candidates', nonce: Date.now()});
-      setExpandedConfidenceGroups({high:true,medium:true,low:true});
+      setExpandedConfidenceGroups(DEFAULT_EXPANDED_CONFIDENCE_GROUPS);
     };
     focus(); window.addEventListener('sttm:review-row',focus);
     return () => window.removeEventListener('sttm:review-row',focus);
   }, [reviewSearch, mappings.length]);
 
-  // The completion result stays in the Auto-map status block; only a clean
-  // success hides itself, results needing review wait to be dismissed.
-  useEffect(() => {
-    if (autoMapCompletionNotice?.severity !== 'success') return undefined;
-    const timer = window.setTimeout(dismissAutoMapCompletionNotice, AUTO_MAP_NOTICE_HIDE_MS);
-    return () => window.clearTimeout(timer);
-  }, [autoMapCompletionNotice, dismissAutoMapCompletionNotice]);
+  // Keep completion counts available until explicitly dismissed or the next run.
 
   const [columnFilters, setColumnFilters] = useState<MappingColumnFilters>(EMPTY_COLUMN_FILTERS);
   const [page, setPage] = useState(0);
@@ -415,6 +418,7 @@ const SourceTargetAttributeMapping = () => {
   const [savingMappingCount, setSavingMappingCount] = useState(0);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [isSavingManualEdits, setIsSavingManualEdits] = useState(false);
+  const [firmValueBusyLabel, setFirmValueBusyLabel] = useState<string | null>(null);
   const {
     projectAttributes,
     isLoadingProjectAttributes,
@@ -444,16 +448,25 @@ const SourceTargetAttributeMapping = () => {
   const hasUnsavedManualEdits = dirtyMappingIds.length > 0;
   const manualSaveMappingCount = isSavingManualEdits || !dirtyMappingIds.length
     ? savingMappingCount : dirtyMappingIds.length;
+  // Pre-edit rows that decide group and position. Kept through a Save until it
+  // succeeds, so edited rows only move to High once they are saved.
+  const [savingRankSnapshots, setSavingRankSnapshots] = useState<Record<string, MappingState>>({});
+  const confidenceRankSource = useCallback(
+    (row: MappingState) => pendingManualEditSnapshots?.[row.id] ?? savingRankSnapshots[row.id] ?? row,
+    [pendingManualEditSnapshots, savingRankSnapshots],
+  );
 
   const showConfidenceColumn = useMemo(
     () =>
       autoMapGroupingEnabled
+      || hasUnsavedManualEdits
       || mappings.some(
         (row) => hasConfidenceScore(row.confidenceScore) || Boolean(row.manuallySaved),
       ),
-    [autoMapGroupingEnabled, mappings],
+    [autoMapGroupingEnabled, hasUnsavedManualEdits, mappings],
   );
-  const confidenceGroupingActive = showConfidenceColumn;
+  // Rows are always grouped, so a new mapping starts with everything under Unmapped.
+  const confidenceGroupingActive = true;
   const visibleColumnKeys = useMemo(
     () => getVisibleMappingColumnKeys(showConfidenceColumn),
     [showConfidenceColumn],
@@ -468,10 +481,39 @@ const SourceTargetAttributeMapping = () => {
   const sortedMappings = mappings;
   const { sources: sourceRelations } = useSttmBuilderContext();
   const sourceColumnOptions = buildSourceColumnOptions(sourceAttributeGroups, derivedSources, sourceRelations);
-  const projectAttributesForActiveProject = useMemo(
-    () => filterAttributesForProject(projectAttributes, activeProjectId),
-    [projectAttributes, activeProjectId],
-  );
+  const [firmValueCreateRowId, setFirmValueCreateRowId] = useState<string | null>(null);
+  const [firmValueEdit, setFirmValueEdit] = useState<ProjectAttributeRecord | null>(null);
+  const [canEditFirmValues, setCanEditFirmValues] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void authService.getSession().then((session) => {
+      if (live) setCanEditFirmValues(Boolean(session.ui_permissions?.can_edit));
+    }).catch(() => {
+      if (live) setCanEditFirmValues(false);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const [createdFirmValues, setCreatedFirmValues] = useState<ProjectAttributeRecord[]>([]);
+  // Firm values saved here, shown until the next reload of the list brings the saved
+  // value back, so the old value never reappears in between.
+  const [savedFirmValues, setSavedFirmValues] = useState<Record<string, ProjectAttributeRecord>>({});
+  const [savedFirmValuesFor, setSavedFirmValuesFor] = useState(projectAttributes);
+  if (savedFirmValuesFor !== projectAttributes) {
+    setSavedFirmValuesFor(projectAttributes);
+    setSavedFirmValues({});
+  }
+  const projectAttributesForActiveProject = useMemo(() => {
+    const loaded = filterAttributesForProject(projectAttributes, activeProjectId)
+      .map((item) => savedFirmValues[item.attribute_id] ?? item);
+    const seen = new Set(loaded.map((item) => item.attribute_name.trim().toUpperCase()));
+    const extras = createdFirmValues.filter(
+      (item) => belongsToProject(item, activeProjectId) && !seen.has(item.attribute_name.trim().toUpperCase()),
+    );
+    return [...loaded, ...extras].sort((left, right) => left.attribute_name.localeCompare(right.attribute_name));
+  }, [activeProjectId, createdFirmValues, projectAttributes, savedFirmValues]);
   const attributeOptions = useMemo(
     () => toProjectAttributeSelectOptions(projectAttributesForActiveProject),
     [projectAttributesForActiveProject],
@@ -495,6 +537,67 @@ const SourceTargetAttributeMapping = () => {
   const mappingsRef = useRef(mappings);
   mappingsRef.current = mappings;
 
+  useEffect(() => {
+    if (isLoadingProjectAttributes || !activeProjectId) {
+      return;
+    }
+    const notes = liveFirmValueEditNotes(
+      readFirmValueEdits(activeProjectId),
+      projectAttributesForActiveProject,
+    );
+    for (const row of mappingsRef.current) {
+      const updates: Partial<typeof row> = {};
+      if (row.mappingMode === 'attribute') {
+        const name = row.attributeName?.trim();
+        const attribute = name
+          ? resolveMappedFirmValue(name, projectAttributesForActiveProject, notes)
+          : null;
+        if (attribute) {
+          const nextName = attribute.attribute_name;
+          const nextPlaceholder = projectValuePlaceholder(nextName);
+          const nextType = attribute.attribute_type || null;
+          if (row.attributeName !== nextName) {
+            updates.attributeName = nextName;
+          }
+          if (nextPlaceholder && (row.constantValue ?? '') !== nextPlaceholder) {
+            updates.constantValue = nextPlaceholder;
+          }
+          if ((row.sourceType ?? null) !== nextType) {
+            updates.sourceType = nextType;
+          }
+          if (updates.attributeName && !row.descriptionEdited) {
+            updates.description = `Assign the firm value ${nextName} to ${row.targetColumn}.`;
+          }
+        }
+      }
+      let nextExpression: string | null | undefined = row.expression;
+      let nextNlRule = row.nlRule;
+      let nextSelected = row.selectedFirmValueNames;
+      for (const note of notes) {
+        nextSelected = followFirmValueNames(nextSelected, note.previousName, note.nextName);
+        nextExpression = followFirmValueInSql(nextExpression, note, nextSelected ?? row.selectedFirmValueNames);
+        nextNlRule = followFirmValueInSql(nextNlRule, note, nextSelected ?? row.selectedFirmValueNames);
+      }
+      if ((nextExpression ?? null) !== (row.expression ?? null)) {
+        updates.expression = nextExpression ?? null;
+      }
+      if ((nextNlRule ?? null) !== (row.nlRule ?? null)) {
+        updates.nlRule = nextNlRule ?? null;
+      }
+      if (JSON.stringify(nextSelected ?? null) !== JSON.stringify(row.selectedFirmValueNames ?? null)) {
+        updates.selectedFirmValueNames = nextSelected ?? null;
+      }
+      if (Object.keys(updates).length > 0) {
+        updateMapping(row.id, updates, { skipDirtyTracking: true });
+      }
+    }
+  }, [
+    activeProjectId,
+    isLoadingProjectAttributes,
+    projectAttributesForActiveProject,
+    updateMapping,
+  ]);
+
   const handleMappingTypeChange = useCallback((id: string, mappingType: string) => {
     const row = mappingsRef.current.find((mapping) => mapping.id === id);
     if (!row) return;
@@ -509,6 +612,7 @@ const SourceTargetAttributeMapping = () => {
           expression: null,
           constantValue: null,
           attributeName: null,
+          selectedFirmValueNames: null,
           mappingMode: 'source',
         }
       : {
@@ -519,6 +623,7 @@ const SourceTargetAttributeMapping = () => {
           expression: null,
           constantValue: null,
           attributeName: null,
+          selectedFirmValueNames: null,
           candidateSourceColumns: [],
           usedInferenceIds: [],
           usedRecommendationIds: [],
@@ -563,10 +668,19 @@ const SourceTargetAttributeMapping = () => {
     }
 
     updateMappingWithUndo(id, withPreservedAutoMapConfidence(row, updates));
-  }, [updateMappingWithUndo]);
+    if (
+      previousType === MAPPING_TYPE_ATTRIBUTE
+      || previousType === MAPPING_TYPE_CUSTOM
+      || Boolean(row.attributeName)
+      || Boolean(row.selectedFirmValueNames?.length)
+    ) {
+      void flushWorkspace().catch(() => undefined);
+    }
+  }, [flushWorkspace, updateMappingWithUndo]);
 
   const handleCancelManualEdits = useCallback(() => {
     cancelPendingManualMappingEdits();
+    setSavingRankSnapshots({});
     clearUndoStack();
     setSaveConfirmOpen(false);
     setCancelConfirmOpen(false);
@@ -576,9 +690,11 @@ const SourceTargetAttributeMapping = () => {
     if ((!hasUnsavedManualEdits && !saveConfirmOpen) || isSavingManualEdits) return;
     setSavingMappingCount(dirtyMappingIds.length || savingMappingCount);
     setIsSavingManualEdits(true);
+    setSavingRankSnapshots((held) => ({ ...held, ...pendingManualEditSnapshots }));
     try {
       commitPendingManualMappingEdits();
       await flushWorkspace();
+      setSavingRankSnapshots({});
       clearUndoStack();
       setSaveConfirmOpen(false);
       setCancelConfirmOpen(false);
@@ -594,6 +710,7 @@ const SourceTargetAttributeMapping = () => {
     flushWorkspace,
     hasUnsavedManualEdits,
     isSavingManualEdits,
+    pendingManualEditSnapshots,
     saveConfirmOpen,
     dirtyMappingIds.length,
     savingMappingCount,
@@ -663,12 +780,12 @@ const SourceTargetAttributeMapping = () => {
     if (!confidenceGroupingActive) {
       return filteredMappings;
     }
-    return sortMappingsByConfidenceGroups(filteredMappings);
-  }, [confidenceGroupingActive, filteredMappings]);
+    return sortMappingsByConfidenceGroups(filteredMappings, confidenceRankSource);
+  }, [confidenceGroupingActive, confidenceRankSource, filteredMappings]);
 
   const confidenceGroupCounts = useMemo(
-    () => countMappingsByConfidenceGroup(filteredMappings),
-    [filteredMappings],
+    () => countMappingsByConfidenceGroup(filteredMappings, confidenceRankSource),
+    [confidenceRankSource, filteredMappings],
   );
 
   const toggleConfidenceGroup = (groupId: ConfidenceGroupId) => {
@@ -685,10 +802,10 @@ const SourceTargetAttributeMapping = () => {
       return sortedForDisplay;
     }
     return sortedForDisplay.filter((row) => {
-      const groupId = getConfidenceGroup(row);
+      const groupId = getConfidenceGroup(confidenceRankSource(row));
       return expandedConfidenceGroups[groupId] !== false;
     });
-  }, [confidenceGroupingActive, sortedForDisplay, expandedConfidenceGroups]);
+  }, [confidenceGroupingActive, confidenceRankSource, sortedForDisplay, expandedConfidenceGroups]);
 
   type MappingTableBodyItem =
     | { kind: 'header'; groupId: ConfidenceGroupId }
@@ -702,7 +819,7 @@ const SourceTargetAttributeMapping = () => {
     const items: MappingTableBodyItem[] = [];
     for (const groupId of CONFIDENCE_GROUP_ORDER) {
       const groupRows = sortedForDisplay.filter(
-        (row) => getConfidenceGroup(row) === groupId,
+        (row) => getConfidenceGroup(confidenceRankSource(row)) === groupId,
       );
       if (!groupRows.length) {
         continue;
@@ -717,6 +834,7 @@ const SourceTargetAttributeMapping = () => {
     return items;
   }, [
     confidenceGroupingActive,
+    confidenceRankSource,
     expandableRowsForDisplay,
     sortedForDisplay,
     expandedConfidenceGroups,
@@ -890,6 +1008,128 @@ const SourceTargetAttributeMapping = () => {
     return result;
   }, [activeProjectId, activeSttmId, applicableRecommendations]);
 
+  const handleCreateFirmValue = async (values: NewAttributeFormValues[]) => {
+    if (!activeProjectId || !firmValueCreateRowId) {
+      throw new Error("Project context is required.");
+    }
+    const mappingRowId = firmValueCreateRowId;
+    const identities = projectAttributesForActiveProject.map((item) => ({
+      id: item.attribute_id,
+      attributeName: item.attribute_name,
+      attributeValue: item.attribute_value,
+    }));
+    const seen = new Set<string>();
+    for (const item of values) {
+      const key = item.attributeName.trim().toUpperCase();
+      if (seen.has(key)) {
+        throw new Error(`Project value ${item.attributeName} already exists.`);
+      }
+      seen.add(key);
+      const conflict = firmValueConflictMessage(identities, {
+        attributeName: item.attributeName,
+        attributeValue: item.attributeValue,
+      });
+      if (conflict) {
+        throw new Error(conflict);
+      }
+    }
+    setFirmValueBusyLabel(values.length === 1 ? 'Creating firm value…' : 'Creating firm values…');
+    try {
+    const records = await (async () => {
+      const created = [];
+      for (const item of values) {
+        created.push(
+          await createProjectAttribute(activeProjectId, {
+            attribute_name: item.attributeName,
+            attribute_type: item.attributeType,
+            attribute_value: item.attributeValue,
+          }),
+        );
+      }
+      return created;
+    })();
+    setFirmValueCreateRowId(null);
+    setCreatedFirmValues((current) => [...current, ...records]);
+    notifyProjectAttributesChanged(activeProjectId);
+    await reloadProjectAttributes();
+    const record = records[0];
+    const row = mappingsRef.current.find((mapping) => mapping.id === mappingRowId);
+    if (!record || !row || resolveMappingTypeSelectValue(row) !== MAPPING_TYPE_ATTRIBUTE) {
+      return;
+    }
+    updateMappingWithUndo(
+      row.id,
+      withPreservedAutoMapConfidence(row, {
+        mappingMode: "attribute",
+        attributeName: record.attribute_name,
+        constantValue: projectValuePlaceholder(record.attribute_name),
+        sourceColumn: null,
+        sourceColumns: [],
+        sourceType: record.attribute_type,
+        expression: null,
+        rule: "Direct",
+        status: "MAPPED",
+        confidenceReason: "A firm value was assigned manually.",
+        usedInferenceIds: [],
+        usedRecommendationIds: [],
+        usedLearningIds: [],
+        description: row.descriptionEdited
+          ? row.description
+          : `Assign the firm value ${record.attribute_name.trim()} to ${row.targetColumn}.`,
+      }),
+    );
+    } finally {
+      setFirmValueBusyLabel(null);
+    }
+  };
+
+  const handleEditFirmValue = async (values: NewAttributeFormValues[]) => {
+    if (!activeProjectId || !firmValueEdit) {
+      throw new Error("Project context is required.");
+    }
+    const item = values[0];
+    if (!item) {
+      throw new Error("Enter the firm value to save.");
+    }
+    const conflict = firmValueConflictMessage(
+      projectAttributesForActiveProject.map((record) => ({
+        id: record.attribute_id,
+        attributeName: record.attribute_name,
+        attributeValue: record.attribute_value,
+      })),
+      {
+        attributeName: item.attributeName,
+        ignoreId: firmValueEdit.attribute_id,
+      },
+    );
+    if (conflict) {
+      throw new Error(conflict);
+    }
+    setFirmValueBusyLabel('Saving firm value…');
+    const record = await updateProjectAttribute(activeProjectId, firmValueEdit.attribute_id, {
+      attribute_name: item.attributeName,
+      attribute_type: item.attributeType,
+      attribute_value: item.attributeValue,
+    }).finally(() => {
+      setFirmValueBusyLabel(null);
+    });
+    rememberFirmValueEdit({
+      projectId: activeProjectId,
+      previousName: firmValueEdit.attribute_name,
+      nextName: record.attribute_name,
+      previousValue: firmValueEdit.attribute_value,
+      nextValue: record.attribute_value,
+      previousType: firmValueEdit.attribute_type,
+      nextType: record.attribute_type,
+    });
+    setCreatedFirmValues((current) =>
+      current.map((item) => (item.attribute_id === record.attribute_id ? record : item)),
+    );
+    setSavedFirmValues((current) => ({ ...current, [record.attribute_id]: record }));
+    // The popup closes now; the list refreshes in the background.
+    notifyProjectAttributesChanged(activeProjectId);
+  };
+
   const updateColumnFilter = (key: keyof MappingColumnFilters, value: string) => {
     setPage(0);
     setColumnFilters((current) => ({
@@ -911,6 +1151,8 @@ const SourceTargetAttributeMapping = () => {
         overflow: 'hidden',
       }}
     >
+      <UnassignedSqlExpressions />
+      {activeSttmId && mappingSql && <SqlImportRecovery key={activeSttmId} />}
       {recommendationsUnavailable && (
         <AiaBox role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1 }}>
           <AiaText>Optional recommendations are unavailable. Mapping and saving remain available.</AiaText>
@@ -1307,6 +1549,13 @@ const SourceTargetAttributeMapping = () => {
               const isProcessing =
                 autoMapProcessingIds.includes(row.id) || row.status === 'PROCESSING';
               const previewType = row.sourceType ?? row.targetType ?? undefined;
+              const pendingManualEdit = Boolean(
+                pendingManualEditSnapshots?.[row.id] || savingRankSnapshots[row.id],
+              );
+              // Mapped by the user (saved, or edited and not saved yet): no AI review links.
+              const isManualMapping = pendingManualEdit
+                ? row.status !== 'UNMAPPED'
+                : isSavedManualMapping(row);
               const sourceColumns =
                 row.sourceColumns && row.sourceColumns.length
                   ? row.sourceColumns
@@ -1386,10 +1635,30 @@ const SourceTargetAttributeMapping = () => {
                     }
                     value={row.sourceColumn}
                     sourceColumns={row.sourceColumns}
-                    firmValueNames={firmValueNamesInExpression(row.expression, projectAttributesForActiveProject)}
+                    librarySql={row.libraryRuleId ? row.expression : null}
+                    firmValueNames={firmValueNamesForMapping(
+                      row.expression,
+                      projectAttributesForActiveProject,
+                      row.selectedFirmValueNames,
+                    )}
                     options={sourceColumnOptions}
                     attributeName={row.attributeName}
                     attributeOptions={attributeOptions}
+                    onCreateAttribute={
+                      activeProjectId && canEditFirmValues
+                        ? () => setFirmValueCreateRowId(row.id)
+                        : undefined
+                    }
+                    onEditAttribute={
+                      activeProjectId && canEditFirmValues
+                        ? (attributeName) => {
+                            const match = projectAttributesForActiveProject.find(
+                              (attribute) => attribute.attribute_name === attributeName,
+                            );
+                            if (match) setFirmValueEdit(match);
+                          }
+                        : undefined
+                    }
                     isLoadingAttributeOptions={isLoadingProjectAttributes}
                     onAttributeMenuOpen={() => {
                       void reloadProjectAttributes();
@@ -1412,7 +1681,8 @@ const SourceTargetAttributeMapping = () => {
                         withPreservedAutoMapConfidence(row, {
                           mappingMode: "attribute",
                           attributeName: nextAttributeName || null,
-                          constantValue: selectedAttribute?.attribute_value ?? null,
+                          selectedFirmValueNames: null,
+                          constantValue: projectValuePlaceholder(nextAttributeName),
                           sourceColumn: null,
                           sourceColumns: [],
                           sourceType: selectedAttribute?.attribute_type ?? null,
@@ -1432,6 +1702,9 @@ const SourceTargetAttributeMapping = () => {
                               : null,
                         }),
                       );
+                      if (!nextAttributeName.trim()) {
+                        void flushWorkspace().catch(() => undefined);
+                      }
                     }}
                     onChange={(nextValue) => {
                       if ((row.sourceColumn ?? '').trim() === nextValue.trim()) {
@@ -1439,12 +1712,18 @@ const SourceTargetAttributeMapping = () => {
                       }
                       const nextColumns = parseSourceColumns(nextValue);
                       const rule = resolveMappingRuleSelectValue(row.rule);
+                      const unmappingFirmValue =
+                        row.mappingMode === 'attribute'
+                        || Boolean(row.attributeName)
+                        || Boolean(row.selectedFirmValueNames?.length);
                       const updates: Partial<typeof row> = {
                         sourceColumn: nextValue.trim() || null,
                         sourceColumns: nextColumns,
                         mappingMode: "source",
                         constantValue: null,
                         attributeName: null,
+                        selectedFirmValueNames: null,
+                        ...(unmappingFirmValue ? { expression: null, nlRule: null } : {}),
                         status: nextColumns.length > 0 ? 'MAPPED' : 'UNMAPPED',
                         confidenceReason: nextColumns.length
                           ? 'Source columns were edited manually after the AI suggestion.'
@@ -1469,8 +1748,11 @@ const SourceTargetAttributeMapping = () => {
                       }
 
                       updateMappingWithUndo(row.id, withPreservedAutoMapConfidence(row, updates));
+                      if (unmappingFirmValue) {
+                        void flushWorkspace().catch(() => undefined);
+                      }
                     }}
-                    firCandidates={firCandidatesByTarget.get(row.targetColumn.toUpperCase()) ?? []}
+                    firCandidates={isManualMapping ? [] : firCandidatesByTarget.get(row.targetColumn.toUpperCase()) ?? []}
                     onApplyFirCandidate={(candidate) => {
                       if (!candidate.sourceColumn) return;
                       void (async () => {
@@ -1526,6 +1808,8 @@ const SourceTargetAttributeMapping = () => {
                             sourceColumns: nextColumns,
                             mappingMode: "source",
                             constantValue: null,
+                            attributeName: null,
+                            selectedFirmValueNames: null,
                             status: nextColumns.length ? "MAPPED" : "UNMAPPED",
                             confidenceScore: candidate.confidence ?? null,
                             confidenceReason:
@@ -1577,23 +1861,24 @@ const SourceTargetAttributeMapping = () => {
                     }}
                     width={columnWidths.sourceColumn}
                     minWidth={MAPPING_COLUMN_MIN_WIDTH.sourceColumn}
-                    confidenceReason={reviewNames.display(row.confidenceReason ?? '')}
-                    businessMeaning={reviewNames.display(row.description ?? row.nlRule ?? '')}
-                    candidateSourceColumns={row.candidateSourceColumns}
+                    confidenceReason={reviewNames.diagnostic(row.confidenceReason ?? '')}
+                    businessMeaning={reviewNames.diagnostic(row.description ?? row.nlRule ?? '')}
+                    candidateSourceColumns={isManualMapping ? [] : row.candidateSourceColumns}
                     sx={scrollableBodyCellSx}
                     displayText={row.mappingMode === 'constant' || row.mappingMode === 'attribute' ? undefined : reviewNames.display}
                   >
-                    <MappingRowCandidates row={row} />
+                    <MappingRowCandidates row={row} hideAiReview={isManualMapping} />
                   </MappingSourceColumnsCell>
 
                   {showConfidenceColumn ? (
                     <MappingConfidenceCell
                       confidenceScore={row.confidenceScore}
                       status={row.status}
-                      reason={reviewNames.display(row.confidenceReason ?? '')}
-                      businessMeaning={reviewNames.display(row.description ?? row.nlRule ?? '')}
+                      reason={reviewNames.diagnostic(row.confidenceReason ?? '')}
+                      businessMeaning={reviewNames.diagnostic(row.description ?? row.nlRule ?? '')}
                       manuallyEditedAfterAutoMap={Boolean(row.manuallyEditedAfterAutoMap)}
-                      manuallySaved={Boolean(row.manuallySaved && !row.aiCandidates?.length)}
+                      manuallySaved={Boolean(row.manuallySaved)}
+                      pendingManualEdit={pendingManualEdit}
                       width={columnWidths.confidence}
                       minWidth={MAPPING_COLUMN_MIN_WIDTH.confidence}
                       sx={scrollableBodyCellSx}
@@ -1814,7 +2099,9 @@ const SourceTargetAttributeMapping = () => {
               mappingMode: 'source',
               constantValue: null,
               attributeName: null,
+              selectedFirmValueNames: null,
               expression: null,
+              nlRule: null,
               rule: nextRule,
               status: nextColumns.length > 0 ? 'MAPPED' : 'UNMAPPED',
               confidenceReason: nextColumns.length
@@ -1835,6 +2122,13 @@ const SourceTargetAttributeMapping = () => {
             }),
           );
           setDirectPickerMappingId(null);
+          if (
+            directPickerMapping.mappingMode === 'attribute'
+            || Boolean(directPickerMapping.attributeName)
+            || Boolean(directPickerMapping.selectedFirmValueNames?.length)
+          ) {
+            void flushWorkspace().catch(() => undefined);
+          }
         }}
       />
 
@@ -1862,6 +2156,50 @@ const SourceTargetAttributeMapping = () => {
         onConfirm={() => {
           void handleConfirmSaveManualEdits();
         }}
+      />
+
+      <NewAttributeModal
+        open={Boolean(firmValueCreateRowId) || Boolean(firmValueEdit)}
+        projectName={activeProjectName?.trim() || ""}
+        mode={firmValueEdit ? "edit" : "create"}
+        initialValues={
+          firmValueEdit
+            ? {
+                id: firmValueEdit.attribute_id,
+                attributeName: firmValueEdit.attribute_name,
+                attributeType: firmValueEdit.attribute_type as HardcodedAttribute["attributeType"],
+                projectId: firmValueEdit.project_id,
+                projectName: activeProjectName?.trim() || "",
+                attributeValue: firmValueEdit.attribute_value,
+              }
+            : null
+        }
+        existingFirmValues={projectAttributesForActiveProject.map((item) => ({
+          id: item.attribute_id,
+          attributeName: item.attribute_name,
+          attributeValue: item.attribute_value,
+        }))}
+        ignoreFirmValueId={firmValueEdit?.attribute_id}
+        confirmUsage={
+          firmValueEdit && activeProjectId
+            ? {
+                projectId: activeProjectId,
+                attributeId: firmValueEdit.attribute_id,
+                currentMappingName: activeSttmName?.trim() || undefined,
+              }
+            : null
+        }
+        onClose={() => {
+          setFirmValueCreateRowId(null);
+          setFirmValueEdit(null);
+        }}
+        onSubmit={firmValueEdit ? handleEditFirmValue : handleCreateFirmValue}
+      />
+      <AiaLoadingOverlay
+        blocking
+        open={Boolean(firmValueBusyLabel)}
+        label={firmValueBusyLabel ?? 'Creating firm value…'}
+        zIndex={MODAL_ABOVE_AI_CHAT_Z_INDEX + 50}
       />
 
       <MappingChangeConfirmDialog

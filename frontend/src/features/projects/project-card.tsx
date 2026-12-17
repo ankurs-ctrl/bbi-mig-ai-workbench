@@ -1,15 +1,16 @@
 "use client";
-import { AiaBox, AiaButton, AiaPaper } from '@/components/ui';
+import { AiaBox, AiaIconButton, AiaPaper, AiaTooltip } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
 import {
   FolderOutlinedIcon,
-  KeyboardArrowRightRoundedIcon,
-  LockOutlinedIcon,
+  EastRoundedIcon,
 } from '@/utils/icons';
 
+import AdminResourceActions from '@/features/administration/resources/AdminResourceActions';
 import type { ProjectItem } from "./projects-data";
 import ProjectCardMeta from "./project-card-meta";
+import ProjectDescription from "./project-description";
 import ProjectProgressBar from "./project-progress-bar";
 import ProjectStatusBadge from "./project-status-badge";
 import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
@@ -17,14 +18,12 @@ import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
 type ProjectCardProps = {
   project: ProjectItem;
   onClick: () => void;
-  onHardcodedValues: () => void;
   isTourAnchor?: boolean;
 };
 
 export default function ProjectCard({
   project,
   onClick,
-  onHardcodedValues,
   isTourAnchor = false,
 }: ProjectCardProps) {
   const tourTarget = (target: string) => (isTourAnchor ? target : undefined);
@@ -52,7 +51,7 @@ export default function ProjectCard({
     >
       <AiaBox sx={{ p: 2 }}>
         <AiaBox sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1.5 }}>
-          <AiaBox sx={{ display: "flex", alignItems: "flex-start", gap: 1.25, minWidth: 0 }}>
+          <AiaBox sx={{ display: "flex", alignItems: "flex-start", gap: 1.25, minWidth: 0, flex: 1 }}>
             <AiaBox
               sx={{
                 width: 40,
@@ -69,10 +68,11 @@ export default function ProjectCard({
               <FolderOutlinedIcon sx={{ fontSize: 20 }} />
             </AiaBox>
             <AiaBox sx={{ minWidth: 0 }}>
-              <AiaText sx={{ fontSize: 15, fontWeight: 700, color: "var(--aia-text-color)", lineHeight: 1.25 }}>
+              <AiaText title={project.name} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 15, fontWeight: 700, color: "var(--aia-text-color)", lineHeight: 1.25 }}>
                 {project.name}
               </AiaText>
-              <AiaText
+              <ProjectDescription
+                text={project.description}
                 sx={{
                   mt: 0.5,
                   fontSize: 12,
@@ -83,12 +83,26 @@ export default function ProjectCard({
                   WebkitBoxOrient: "vertical",
                   overflow: "hidden",
                 }}
-              >
-                {project.description}
-              </AiaText>
+              />
             </AiaBox>
           </AiaBox>
-          <KeyboardArrowRightRoundedIcon sx={{ fontSize: 18, color: "#94A3B8", mt: 0.25, flexShrink: 0 }} />
+          <AiaBox sx={{ display: "flex", alignItems: "center", gap: 0.25, ml: "auto", flexShrink: 0 }}>
+            <AdminResourceActions kind="project" id={project.id} name={project.name}/>
+            {/* Same Open action as the projects table. */}
+            <AiaTooltip title="Open">
+              <AiaIconButton
+                size="small"
+                aria-label={`Open ${project.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onClick();
+                }}
+                sx={{ color: "#2563EB" }}
+              >
+                <EastRoundedIcon fontSize="small" />
+              </AiaIconButton>
+            </AiaTooltip>
+          </AiaBox>
         </AiaBox>
 
         <AiaBox sx={{ mt: 1.75 }} data-tour={tourTarget(TOUR_TARGETS.projectsCardCoverage)}>
@@ -118,36 +132,6 @@ export default function ProjectCard({
           {project.draftCount > 0 ? (
             <ProjectStatusBadge variant="draft" label={`${project.draftCount} draft`} />
           ) : null}
-        </AiaBox>
-
-        <AiaBox sx={{ mt: 1.75 }}>
-          <AiaButton
-            variant="outlined"
-            size="small"
-            data-tour={tourTarget(TOUR_TARGETS.projectsCardHardcodedValues)}
-            startIcon={<LockOutlinedIcon sx={{ fontSize: 16 }} />}
-            onClick={(event) => {
-              event.stopPropagation();
-              onHardcodedValues();
-            }}
-            sx={{
-              width: "100%",
-              height: 36,
-              borderRadius: "10px",
-              borderColor: "#E5E7EB",
-              color: "#374151",
-              fontSize: 13,
-              fontWeight: 600,
-              textTransform: "none",
-              bgcolor: "#FFFFFF",
-              "&:hover": {
-                borderColor: "#D1D5DB",
-                bgcolor: "#F8FAFC",
-              },
-            }}
-          >
-            Firm Values
-          </AiaButton>
         </AiaBox>
       </AiaBox>
 

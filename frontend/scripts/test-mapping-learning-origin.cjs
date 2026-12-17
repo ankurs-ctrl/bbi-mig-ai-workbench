@@ -39,16 +39,22 @@ const reviews = loaded.exports.buildPendingAiMappingReviews([], [], null, {
   request_id:'request', data:{artifact_type:'transformation_rules'}, reviews:[review]});
 assert.equal(reviews[0].generatedByRequestId, 'request');
 const row = {id:'row', targetColumn:'NAME', sourceColumns:['a.NAME'], expression:'a.NAME', manuallySaved:true};
-const state = {mappings:[{...row}], pendingAiMappingReviews:reviews, selectedMappingIds:['row'], errorState:{}};
+const {createLoader} = require('./integrated-test-loader.cjs');
+const realSlice = createLoader({'@/api/axiosInstance':{getApiErrorMessage:error=>String(error)}})('features/sttm/store/sttm-builder-slice');
+const state = {...structuredClone(realSlice.default(undefined,{type:'init'})),mappings:[{...row}], pendingAiMappingReviews:reviews, selectedMappingIds:['row']};
 const helper = loaded.exports;
-const proof = {projectId: undefined, sttmId: undefined, valuesRevision: 'current',
+const proof = {projectId: state.activeProjectId, sttmId: state.activeSttmId, valuesRevision: 'current',
   sharedRevision: helper.autoMapRevisionHash(helper.autoMapSharedInputs(state)),
   reviews: Object.fromEntries(reviews.map(item => [item.mappingId, helper.autoMapRevisionHash(helper.stablePreparedContextValue(item))]))};
+const applied=realSlice.default(structuredClone(state),realSlice.applyPendingAiMappingReview(proof));
+assert.equal(applied.mappings[0].expression, 'TRIM(a.NAME)');
+assert.equal(applied.mappings[0].manuallySaved, false);
+assert.deepEqual(applied.mappings[0].learningOrigin, {kind:'assistant_apply', requestId:'request', artifactType:'transformation_rules'});
 helper.apply(state, {payload: proof});
 assert.equal(state.mappings[0].expression, 'TRIM(a.NAME)');
 assert.equal(state.mappings[0].manuallySaved, false);
 assert.deepEqual(state.mappings[0].learningOrigin, {kind:'assistant_apply', requestId:'request', artifactType:'transformation_rules'});
-const skipped = {mappings:[{...row}], pendingAiMappingReviews:reviews};
+const skipped = {...structuredClone(realSlice.default(undefined,{type:'init'})),mappings:[{...row}], pendingAiMappingReviews:reviews};
 loaded.exports.skip(skipped);
 assert.deepEqual(skipped.mappings[0], row);
 loaded.exports.applyMappingSuggestion(state.mappings[0], review);

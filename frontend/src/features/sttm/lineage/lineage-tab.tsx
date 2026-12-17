@@ -711,8 +711,7 @@ export default function LineageTab() {
           : "minmax(0, 1fr)",
         gap: 2,
         p: 2,
-        background:
-          "radial-gradient(circle at top right, rgba(191, 219, 254, 0.28), transparent 28%), linear-gradient(180deg, #f8fafc 0%, #ffffff 100%)",
+        backgroundColor: "#ffffff",
       }}
     >
       <AiaPaper

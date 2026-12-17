@@ -3,8 +3,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from app.core.learning_subjects import target_column_subject
 
 # source_system and target_standard are written by the FIR pipeline on the shared table.
 PatternScope = Literal["client", "project", "mapping", "source_system", "target_standard"]
@@ -15,6 +16,9 @@ PatternValidationStatus = Literal[
 
 class TargetMappingPatternV2(BaseModel):
     pattern_id: str
+    subject_type: Literal["target_column", "mapping_row"] = "target_column"
+    subject_key: str = ""
+    claim_key: str = "preferred_source_recipe"
     scope: PatternScope = "client"
     project_id: str | None = None
     sttm_id: str | None = None
@@ -43,6 +47,30 @@ class TargetMappingPatternV2(BaseModel):
     source_recipe_contract: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def canonicalize_subject(self) -> "TargetMappingPatternV2":
+        target_table = str(
+            self.target_contract.get("target_table")
+            or self.target_contract.get("table_fqn")
+            or self.target_contract.get("target_fqn")
+            or ""
+        )
+        target_column = str(
+            self.target_contract.get("target_column")
+            or self.target_contract.get("column_name")
+            or ""
+        )
+        if not self.subject_key and target_table and target_column:
+            self.subject_key = target_column_subject(target_table, target_column)
+        if not self.subject_key:
+            # Legacy uploads may have no resolved target contract yet. Retain
+            # their row evidence without fabricating a cross-project target.
+            asset = str(self.provenance.get("asset_id") or self.pattern_id)
+            self.subject_type = "mapping_row"
+            self.subject_key = f"mapping_row:{asset}:{target_column}"
+
+        return self
 
 
 class TargetMappingPatternQuery(BaseModel):
@@ -94,6 +122,9 @@ class FIRLearningJobResponse(BaseModel):
     pattern_progress: float = 0.0
     failed_work_item_count: int = 0
     readiness: str = "processing"
+    execution_complete: bool = False
+    publication_status: str = "pending"
+    remaining_evidence_count: int | None = None
     recommendations_generated: int | None = None
     agent_outcome: str | None = None
     search_visibility: str = "pending"

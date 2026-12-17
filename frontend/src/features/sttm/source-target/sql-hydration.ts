@@ -911,7 +911,7 @@ function parseConditionTree(
 
 type RuleNodeLike = RuleGroup | RuleCondition;
 
-function toRootGroups(
+export function toRootGroups(
   whereClause: string | null,
   aliasToTableId: Map<string, string>,
   availableTables: TableMeta[],

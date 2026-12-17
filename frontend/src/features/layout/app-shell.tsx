@@ -7,6 +7,7 @@ import { AiChatMainOverlay } from "@/features/ai-agent/ai-chat-shell-integration
 import { AiChatRailTab, AiChatSidebarPanel } from "@/features/ai-agent/ai-chat-shell-host";
 import { useAiChatLayout } from "@/features/ai-agent/ai-chat-layout-context";
 import { APP_NAV_ROUTES } from "./app-sidebar-types";
+import { recordShownScreen } from "@/services/screen-history";
 import AppSidebar from "./app-sidebar";
 import type { AppNavItem } from "./app-sidebar-types";
 
@@ -27,6 +28,12 @@ export default function AppShell({
   const isAiAgentRoute =
     pathname === APP_NAV_ROUTES["AI Agent"]
     || pathname.startsWith(`${APP_NAV_ROUTES["AI Agent"]}/`);
+
+  // Runs after the screen has rendered, so a screen's first render can still see
+  // which screen the user came from (see screen-history).
+  useEffect(() => {
+    recordShownScreen(pathname);
+  }, [pathname]);
 
   useEffect(() => {
     const node = workspaceRef.current;

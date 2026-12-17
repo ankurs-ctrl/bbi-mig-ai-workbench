@@ -106,6 +106,17 @@ export function buildMappingCompilerContextHash(
   }));
 }
 
+/** Step 2 SQL tab: keep `$ABC` in the query. SET lines stay out of this view. */
+export function mappingSqlTabText(scriptSql: string, previewSql = ""): string {
+  const script = scriptSql.trim();
+  const marker = "-- Read-only extraction query";
+  const markerIndex = script.indexOf(marker);
+  if (markerIndex >= 0) {
+    return script.slice(markerIndex + marker.length).trim();
+  }
+  return script || previewSql;
+}
+
 export type MappingSqlArtifact = {
   generatedSql: string;
   previewSql: string;

@@ -41,8 +41,38 @@ $$
 import json
 import uuid
 from datetime import datetime
+from functools import wraps
+from inspect import signature
 
 
+def _atomic_write(handler):
+    @wraps(handler)
+    def transaction(session, *args, **kwargs):
+        session.sql('BEGIN TRANSACTION').collect()
+        try:
+            token = signature(handler).bind(session, *args, **kwargs).arguments.get('fir_run_id')
+            # Serialize tool work with terminal closure, then recheck after any lock wait.
+            session.sql('UPDATE __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER '
+                        'SET STARTED_AT=STARTED_AT WHERE RUN_ID=?', [token]).collect()
+            def active():
+                return bool(session.sql('SELECT RUN_ID FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE '
+                                        'WHERE RUN_ID=? LIMIT 1', [token]).collect())
+            if not active():
+                session.sql('ROLLBACK').collect()
+                return {'status': 'rejected', 'error': 'Expired, terminal, orphaned or invalid FIR scope.'}
+            result = handler(session, *args, **kwargs)
+            if not active():
+                session.sql('ROLLBACK').collect()
+                return {'status': 'rejected', 'error': 'FIR invocation expired during tool execution.'}
+            session.sql('COMMIT').collect()
+            return result
+        except Exception:
+            session.sql('ROLLBACK').collect()
+            raise
+    return transaction
+
+
+@_atomic_write
 def store_inference(
     session,
     fir_record_id: str,
@@ -80,10 +110,9 @@ def store_inference(
     # model may classify and explain an inference, but it cannot choose a
     # different context key for the stored learning.
     lineage_rows = session.sql("""
-        SELECT FIR_RECORD_ID, CONTEXT_KEY, FIR_RECORD_KEY
+        SELECT FIR_RECORD_ID, CONTEXT_KEY, FIR_RECORD_KEY, PROJECT_ID
         FROM __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 f
-        WHERE (FIR_RECORD_ID = ? OR FIR_RECORD_KEY = ?) AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
-              JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+        WHERE (FIR_RECORD_ID = ? OR FIR_RECORD_KEY = ?) AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
               WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=f.FIR_RECORD_ID)
         LIMIT 1
     """, [fir_record_id, fir_record_id, fir_run_id]).collect() if fir_record_id else []
@@ -100,8 +129,16 @@ def store_inference(
         _clean_identifier(lineage['CONTEXT_KEY'])
         or _clean_identifier(lineage['FIR_RECORD_KEY'])
     )
+    if context_key and context_key != authoritative_context_key:
+        return {'status': 'rejected', 'error': 'Context differs from admitted evidence.'}
     if authoritative_context_key:
         context_key = authoritative_context_key
+
+    # Serialize retries of tools for one admitted record before checking receipts.
+    session.sql("""
+        UPDATE __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360
+        SET UPDATED_AT=UPDATED_AT WHERE FIR_RECORD_ID=?
+    """, [fir_record_id]).collect()
 
     # Parse the business_understanding JSON string
     try:
@@ -122,7 +159,27 @@ def store_inference(
         contradictions_parsed = json.loads(contradictions) if contradictions else []
     except (json.JSONDecodeError, TypeError):
         contradictions_parsed = [contradictions] if contradictions else []
+    if lineage['PROJECT_ID'] is None:
+        pinned = session.sql('''SELECT e.EVIDENCE_PAYLOAD:readable_evidence_ids AS EVIDENCE_IDS
+            FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
+            JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_CONTEXT_EVIDENCE e ON e.EVIDENCE_CONTEXT_ID=a.EVIDENCE_CONTEXT_ID
+            WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=? AND a.PRECOMPUTE_ID IS NOT NULL''', [fir_run_id, fir_record_id]).collect()
+        allowed_ids = pinned[0]['EVIDENCE_IDS'] if len(pinned) == 1 else []
+        allowed_ids = json.loads(allowed_ids) if isinstance(allowed_ids, str) else allowed_ids
+        if not isinstance(evidence_parsed, list) or not evidence_parsed or any(item not in allowed_ids for item in evidence_parsed):
+            return {'status': 'rejected', 'error': 'Inference requires pinned precompute evidence IDs.'}
     confidence_band = 'high' if confidence >= 0.8 else 'medium' if confidence >= 0.55 else 'low'
+
+    # Stable within an invocation: a retried tool call cannot duplicate learning.
+    inference_id = str(uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(
+        [fir_run_id, fir_record_id, inference_goal_id, subject_key, inference_type,
+         summary, bu_parsed], sort_keys=True, default=str)))
+    existing = session.sql("""
+        SELECT OUTCOME_ID FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_OUTCOMES
+        WHERE RUN_ID=? AND FIR_RECORD_ID=? AND OUTCOME_ID=? AND OUTCOME_KIND='new_inference'
+    """, [fir_run_id, fir_record_id, inference_id]).collect()
+    if existing:
+        return {'status': 'success', 'inference_id': inference_id, 'fir_record_id': fir_record_id}
 
     inference_payload = {
         'inference_id': inference_id,
@@ -175,7 +232,7 @@ def store_inference(
                (SELECT PROJECT_ID FROM __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 WHERE FIR_RECORD_ID = ?),
                (SELECT STTM_ID FROM __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 WHERE FIR_RECORD_ID = ?),
                PARSE_JSON(?), PARSE_JSON(?),
-               OBJECT_CONSTRUCT('fir_record_id', ?, 'agent', 'AGT_FIR_SYSTEM', 'goal_version', '2.0')
+               OBJECT_CONSTRUCT('fir_record_id', ?, 'fir_run_id', ?, 'agent', 'AGT_FIR_SYSTEM', 'goal_version', '2.0')
         WHERE NOT EXISTS (
             SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_WORKBENCH_INFERENCES
             WHERE INFERENCE_ID = ?
@@ -188,7 +245,7 @@ def store_inference(
         inference_goal_id, subject_key, context_key, json.dumps(bu_parsed),
         confidence_band, len(evidence_parsed), len(contradictions_parsed), validation_status,
         fir_record_id, fir_record_id, json.dumps(evidence_parsed), json.dumps(contradictions_parsed),
-        fir_record_id, inference_id
+        fir_record_id, fir_run_id, inference_id
     ]).collect()
 
     for evidence_id in evidence_parsed:

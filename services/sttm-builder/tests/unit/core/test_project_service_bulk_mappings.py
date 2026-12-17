@@ -164,3 +164,20 @@ def test_selection_validation_and_row_proofs_survive_snapshot_model_without_cert
     assert snapshot["mapping_rows"][0]["validation"] == proof
     assert "validation" not in snapshot["mapping_rows"][1]
     assert snapshot["mapping_rows"][1]["status"] == "NEEDS_VALIDATION"
+
+
+def test_library_rule_note_is_stored_only_when_a_mapping_has_one() -> None:
+    noted = ProjectService._draft_row_metadata({
+        "expression": "UPPER(a.NAME)",
+        "library_rule_id": "rule-1",
+        "library_rule_name": "Standardize Name",
+        "library_rule_version": 2,
+    })
+    plain = ProjectService._draft_row_metadata({"expression": "UPPER(a.NAME)"})
+
+    assert noted["library_rule_id"] == "rule-1"
+    assert noted["library_rule_name"] == "Standardize Name"
+    assert noted["library_rule_version"] == 2
+    assert noted["expression"] == "UPPER(a.NAME)"
+    assert "library_rule_id" not in plain
+    assert plain["expression"] == "UPPER(a.NAME)"

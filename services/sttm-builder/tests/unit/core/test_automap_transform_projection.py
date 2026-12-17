@@ -67,6 +67,7 @@ def test_specialist_receives_admitted_fir_rule_and_current_project_contract():
     evidence = result["context"]["mapping_evidence"]["NAME0"]["search_hydrated_evidence"]
     assert [item["knowledge_id"] for item in evidence] == ["fir-good"]
     assert evidence[0]["payload"]["expression"] == "TRIM(a.X47)"
+    assert result['context']['evidence_citation_contract']['NAME0']['allowed_evidence_ids']==['fir-good']
 
 
 def test_expression_cannot_hide_extra_sources_or_project_values():

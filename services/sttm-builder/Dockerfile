@@ -1,4 +1,4 @@
-# sttm-builder image; skips apt-get/Zscaler-blocked Debian mirror unless Cortex CLI install is requested
+# sttm-builder image with local OCR for Workbench attachments
 # Co-authored with CoCo
 ARG PYTHON_BASE_IMAGE=public.ecr.aws/docker/library/python:3.12-slim
 ARG INSTALL_CORTEX_CLI=0
@@ -18,6 +18,10 @@ WORKDIR /app
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
 ARG INSTALL_CORTEX_CLI
 RUN if [ "${INSTALL_CORTEX_CLI}" = "1" ]; then \
         apt-get update \
@@ -34,4 +38,4 @@ COPY app ./app
 COPY knowledge ./knowledge
 
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn ${APP_MODULE} --host 0.0.0.0 --port ${PORT} --loop ${UVICORN_LOOP}"]
+CMD ["python", "-m", "app.service_main"]

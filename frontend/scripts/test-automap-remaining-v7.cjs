@@ -88,7 +88,7 @@ test('retry reasons choose missing input, repair or retrieval without changing o
   assert.equal(plan.hints.FORMAT.action,'repair');assert.equal(plan.hints.EVIDENCE.action,'retrieve');
   assert.equal(helpers.autoMapScope(state,{action:'retry_unresolved'}).mode,'preserve_and_complete');
 });
-for(const change of [s=>s.mappingSql='new SQL',s=>s.mappingIntent={business_goal:'Approved rule'},s=>s.learningContextHash='new learning',s=>s.mappings[0].nlRule='approved input'])
+for(const change of [s=>s.mappingSql='new SQL',s=>s.mappingIntent={business_goal:'Approved rule'},s=>s.mappings[0].nlRule='approved input'])
   test('changed relevant inputs allow the missing-input target to be reconsidered',()=>{
     const state=retryState();change(state);const plan=helpers.autoMapRetryPlan(state,['VALUE'],revision);
     assert.deepEqual(plan.names,['VALUE']);assert.equal(plan.hints.VALUE.action,'check_business_input');
@@ -119,6 +119,8 @@ function runHarness({missingOnly=false,resultMissing=false,resultReview=false,pr
     makeTableRef:q=>{const[database,schema,table]=q.split('.');return{database,schema,table};},
     estimateAutoMapComplexity:()=>0,autoMapBatchesInitialized:create('init'),autoMapStreamStatus:create('status'),
     autoMapSemanticPrepared:create('semantic'),autoMapBatchStarted:create('started'),autoMapBatchApplied:create('applied'),
+    preparedContextService:{prepare:async()=>({workspace_context_id:'prepared',workspace_context_hash:'hash',status:'ready'})},
+    applyPreparedWorkspaceContext:create('prepared'),
     getSelectedDerivedSourceIds:()=>[],listProjectAttributes:async()=>newValues,
     snapshotFromState:()=>({mapping_rows:[]}),findTargetDescription:()=>null,qualifiedTableRefOrNull:()=>null,
     buildRelationshipPayload:()=>[],buildRelationGraph:()=>({}),buildSelectedColumnsByTable:()=>({}),getErrorMessage:e=>e.message,
@@ -173,4 +175,9 @@ test('actual Auto-map response stamps a durable Value revision before delayed ac
   t.state.autoMapRun=null;
   await accept(t.state);
   assert.equal(t.state.pendingAiMappingReviews.length,0);assert.equal(t.state.mappings[0].sourceColumn,'src.NewName');
+});
+
+test('background learning hydration does not reopen a missing-business-input retry',()=>{
+  const state=retryState();state.learningContextHash='newly hydrated';
+  assert.deepEqual(helpers.autoMapRetryPlan(state,['VALUE'],revision).blocked,['VALUE']);
 });

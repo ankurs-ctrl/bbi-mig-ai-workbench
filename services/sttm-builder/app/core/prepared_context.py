@@ -119,12 +119,12 @@ class PreparedWorkspaceContextService:
     ) -> dict[str, Any]:
         workspace = request.workspace
         mapping_sql = (
-            workspace.compiled_mapping_sql
-            or workspace.raw_mapping_sql
-            or workspace.mapping_sql
+            workspace.raw_mapping_sql
             or ""
         )
+        from app.core.automap_prepared_evidence import REVISION_POLICY_VERSION, evidence_inputs
         return {
+            "automap_evidence_revision_policy": REVISION_POLICY_VERSION,
             "access": self._access_fingerprint,
             "source_set_hash": workspace.source_set_hash,
             "derived_set_hash": workspace.derived_set_hash,
@@ -148,13 +148,16 @@ class PreparedWorkspaceContextService:
             ),
             "mapping_intent": workspace.mapping_intent or {},
             "mapping_rows": [
-                row.model_dump(mode="json")
+                {"target_column": row.target_column, "target_type": row.target_type}
                 for row in workspace.mapping_rows
             ],
             "filters": workspace.filters.model_dump(mode="json"),
             "mapping_sql_hash": hashlib.sha256(
                 mapping_sql.encode("utf-8")
             ).hexdigest() if mapping_sql else None,
+            "legacy_authored_sql": evidence_inputs(workspace)['legacy_authored_sql'],
+            "document_index_version": request.document_index_version,
+            "source_contract_version": request.source_contract_version,
             "semantic_registry_version": request.semantic_registry_version,
             "fir_epoch": request.fir_epoch,
             "precedent_version": request.precedent_version,
@@ -205,6 +208,12 @@ class PreparedWorkspaceContextService:
             if target_scoped_invalidation
             else "global"
         )
+        # Module caches are shared across sessions, accounts and replicas' roles.
+        epoch_scope = json.dumps([
+            getattr(self._settings, "snowflake_account", ""),
+            self._settings.qualify_table_name(self._settings.snowflake_target_mapping_patterns_table),
+            getattr(self, "_access_fingerprint", ""), epoch_scope,
+        ], separators=(",", ":"))
         with _CACHE_LOCK:
             cached_epoch = _FIR_EPOCH_CACHE.get(epoch_scope)
             if (
@@ -244,11 +253,47 @@ class PreparedWorkspaceContextService:
             return request.model_copy(update={"fir_epoch": epoch})
         except Exception as exc:
             logger.warning("Unable to resolve target-pattern FIR epoch: %s", exc)
-            return request
+            # An unavailable version must never reuse a previously cached snapshot.
+            from uuid import uuid4
+            return request.model_copy(update={"fir_epoch": f"unavailable:{uuid4().hex}"})
 
     def prepare(
         self, request: PreparedWorkspaceContextRequest
     ) -> PreparedWorkspaceContextResponse:
+        started = time.perf_counter()
+        try:
+            response = self._prepare(request)
+        except Exception:
+            observe("prepared_context.request.failed", (time.perf_counter() - started) * 1000)
+            raise
+        elapsed = round((time.perf_counter() - started) * 1000, 2)
+        observe("prepared_context.request.total", elapsed)
+        # Historical build timings remain backward compatible; do not present
+        # them as the current cache hydration cost.
+        return response.model_copy(update={'request_timings_ms': {'total': elapsed}})
+
+    def _prepare(
+        self, request: PreparedWorkspaceContextRequest
+    ) -> PreparedWorkspaceContextResponse:
+        # Resolve the pipeline-published version before considering any L1/L2 hit.
+        model = getattr(getattr(self, "_semantic_service", None), "_semantic_model_service", None)
+        resolver = getattr(model, "published_registry_version", None)
+        tables = list(request.workspace.source_tables)
+        if request.workspace.target_table and request.workspace.target_table not in tables:
+            tables.append(request.workspace.target_table)
+        # Include physical inputs retained by selected CTE dependency closures.
+        from app.schema.sttm_builder import TableRef
+        for derived in request.workspace.derived_sources:
+            for item in derived.base_source_tables:
+                table = TableRef.model_validate(item) if isinstance(item, dict) else item
+                if table not in tables:
+                    tables.append(table)
+        version = resolver(self._session, tables) if callable(resolver) else None
+        if not isinstance(version, str) or not version:
+            from uuid import uuid4
+            request = request.model_copy(update={"force": True, "semantic_registry_version": "unavailable:" + uuid4().hex})
+        else:
+            request = request.model_copy(update={"semantic_registry_version": version})
         request = self._resolve_fir_epoch(request)
         workspace_context_id, workspace_context_hash = self._identity(request)
         cache_key = f"{self._access_fingerprint}:{workspace_context_hash}"
@@ -307,6 +352,7 @@ class PreparedWorkspaceContextService:
             workspace_payload["assistant_memory"] = None
             workspace_payload["auto_map_outcome"] = None
             workspace_payload["_prepared_semantic_context"] = result._semantic_context
+            workspace_payload["_prepared_automap_context"] = result._automap_context
             result.cache_persisted = self._persist(
                 result,
                 workspace=workspace_payload,
@@ -464,6 +510,22 @@ class PreparedWorkspaceContextService:
         observe("prepared_context.build.total", timings["total"])
         increment("prepared_context.build")
 
+        automap = {}
+        automap_state = "not_applicable"
+        if getattr(self._settings, "automap_fast_path_v1", False) and workspace.target_table and target_columns:
+            try:
+                from app.core.automap_prepared_evidence import build
+                automap = build(workspace=workspace,
+                    semantic_context=[item.model_dump(mode="json") if hasattr(item, "model_dump") else item
+                        for item in (getattr(semantic, "semantic_context", None) or [])],
+                    target_columns=target_columns, session=self._session,
+                    settings=self._settings, learning_service=self._learning_service)
+                automap_state = "ready"
+            except Exception as exc:
+                automap_state = "partial"
+                warnings.append("Auto-map evidence preparation unavailable: " + type(exc).__name__)
+            timings["automap"] = automap.get("preparation_ms", 0)
+
         readiness = {
             "semantic": semantic is not None,
             "learning": learning is not None or not bool(workspace.project_id),
@@ -484,7 +546,7 @@ class PreparedWorkspaceContextService:
             workspace_version=workspace.context_version,
             semantic_bundle_id=semantic.bundle_id if semantic else None,
             semantic_bundle_hash=semantic.bundle_hash if semantic else None,
-            semantic_registry_version=semantic.registry_version if semantic else None,
+            semantic_registry_version=request.semantic_registry_version,
             learning_context_id=(
                 learning.learning_context_id if learning else None
             ),
@@ -500,11 +562,17 @@ class PreparedWorkspaceContextService:
             cache_source="fresh",
             dependency_fingerprint=workspace_context_hash,
             readiness=readiness,
+            automap_readiness={"version":"prepared-automap-v2", "status":automap_state,
+                "revision":automap.get("input_revision"), "target_count":len(target_columns),
+                "coverage":{target:(item.get("diagnostics") or {}).get("status", "available")
+                    for target,item in ((automap.get("evidence_index") or {}).get("targets") or automap.get("discovery", {})).items()},
+                "stage_timings_ms":{"automap":timings.get("automap",0)}},
             stage_timings_ms=timings,
             warnings=warnings,
             created_at=now,
             updated_at=now,
         )
+        response._automap_context = automap
         response._semantic_context = [
             item.model_dump(mode="json") if hasattr(item, "model_dump") else item
             for item in (getattr(semantic, "semantic_context", None) or [])
@@ -531,7 +599,9 @@ class PreparedWorkspaceContextService:
             if can_reuse and not request.force and cached and now - cached[0] <= self._settings.prepared_context_l1_idle_seconds:
                 increment("prepared_context.semantic.selection_hit")
                 return deepcopy(cached[1])
-            result = refresh(request)
+            # Selection-cache misses read current published assets, bypassing only
+            # the bundle cache. refresh_bundle never triggers semantic generation.
+            result = refresh(request.model_copy(update={"force": True}))
             with _SEMANTIC_SELECTION_LOCK:
                 if len(_SEMANTIC_SELECTION_CACHE) >= 128:
                     oldest = min(_SEMANTIC_SELECTION_CACHE, key=lambda item: _SEMANTIC_SELECTION_CACHE[item][0])

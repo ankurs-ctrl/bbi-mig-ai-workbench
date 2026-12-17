@@ -15,7 +15,111 @@ from uuid import UUID
 
 # Non-secret runtime overrides only. Deployment destinations and credentials must
 # continue to come from the operator's existing EnvFile, never this overlay.
+DEEP_RUNTIME_DEFAULTS = {'MIGRATION_AGENT_SOURCE_MAPPING_AGENT': '',
+ 'MIGRATION_AGENT_TRANSFORMATION_RULE_AGENT': '',
+ 'MIGRATION_AGENT_ENABLED': 'false',
+ 'ASSISTANT_UNIFIED_HISTORY_V1': 'false',
+ 'ASSISTANT_INTENT_ROUTING_V1': 'false',
+ 'MIGRATION_AGENT_TRUE_RESUME_V1': 'false',
+ 'MIGRATION_AGENT_HOST_TERMINALIZATION_V1': 'true',
+ 'MIGRATION_AGENT_TOOL_GOVERNANCE_V1': 'false',
+ 'MIGRATION_AGENT_EFFORT_OVERRIDES': '{}',
+ 'MIGRATION_AGENT_CAPACITY_SCOPES': '[]',
+ 'MIGRATION_AGENT_CAPACITY_LIMITS': '{}',
+ 'MIGRATION_AGENT_CAPACITY_PROCEDURE': 'SP_ENSURE_AGENT_CAPACITY',
+ 'MIGRATION_AGENT_CAPACITY_TABLE': 'TBL_AGENT_CAPACITY_SLOTS',
+ 'MIGRATION_AGENT_CAPACITY_WAIT_SECONDS': '30',
+ 'MIGRATION_AGENT_WORKER_ID': 'agent-worker',
+ 'MIGRATION_AGENT_LEASE_SECONDS': '120',
+ 'MIGRATION_AGENT_LOCK_TIMEOUT_SECONDS': '10',
+ 'MIGRATION_AGENT_HEARTBEAT_SECONDS': '30',
+ 'MIGRATION_AGENT_OUTBOX_RECOVERY_INTERVAL_SECONDS': '60',
+ 'MIGRATION_AGENT_OUTBOX_RECOVERY_BATCH_SIZE': '25',
+ 'MIGRATION_AGENT_MAX_CONCURRENCY': '2',
+ 'MIGRATION_AGENT_WAKE_PORT': '0',
+ 'MIGRATION_AGENT_ATTACHMENT_STAGE': '@WORKBENCH_AGENT_ATTACHMENTS',
+ 'MIGRATION_AGENT_CHECKPOINT_STAGE': '@WORKBENCH_AGENT_CHECKPOINTS',
+ 'MIGRATION_AGENT_CHECKPOINT_IO_TIMEOUT_SECONDS': '30.0',
+ 'MIGRATION_AGENT_MODEL_LIGHT': '',
+ 'MIGRATION_AGENT_PLAN_OFFER_MIN_WORKSTREAMS': '3',
+ 'MIGRATION_AGENT_PRECEDENT_PROJECT_LIMIT': '5',
+ 'MIGRATION_AGENT_SOURCE_RESEARCH_IDLE_BOUNDARIES': '4',
+ 'MIGRATION_AGENT_CONTRACT_BATCH_LIMIT': '24',
+ 'MIGRATION_AGENT_MULTI_TARGET_LIMIT': '10',
+ 'MIGRATION_AGENT_MULTI_TARGET_UNJOINED_POLICY': 'exclude',
+ 'MIGRATION_AGENT_MULTI_TARGET_MIN_JOINED_FRACTION': '0.5',
+ 'MIGRATION_AGENT_SOURCE_SCOUT_ENABLED': 'true',
+ 'MIGRATION_AGENT_SOURCE_SCOUT_MODEL': '',
+ 'MIGRATION_AGENT_SOURCE_SCOUT_MIN_CONFIDENCE': '0.6',
+ 'MIGRATION_AGENT_SOURCE_SCOUT_MAX_SOURCES': '8',
+ 'MIGRATION_AGENT_SOURCE_SCOUT_MAX_TABLES': '200',
+ 'MIGRATION_AGENT_SOURCE_SCOUT_TIMEOUT_SECONDS': '60',
+ 'MIGRATION_AGENT_KNOWLEDGE_ENABLED': 'true',
+ 'MIGRATION_AGENT_KNOWLEDGE_TABLE': 'TBL_AGENT_RUN_KNOWLEDGE',
+ 'MIGRATION_AGENT_KNOWLEDGE_TTL_SECONDS': '21600',
+ 'MIGRATION_AGENT_KNOWLEDGE_RECHECK_SECONDS': '600',
+ 'MIGRATION_AGENT_RELATIONSHIP_GRAPH_ENABLED': 'true',
+ 'MIGRATION_AGENT_RELATIONSHIP_UNIVERSE_LIMIT': '80',
+ 'MIGRATION_AGENT_RELATIONSHIP_LEARNING_LIMIT': '200',
+ 'MIGRATION_AGENT_AUTO_APPLY_VERIFIED_JOINS': 'true',
+ 'MIGRATION_AGENT_REUSE_CONFIRMED_JOINS': 'true',
+ 'MIGRATION_AGENT_SQL_ISOLATION_MAX_COMPILES': '16',
+ 'MIGRATION_AGENT_JOIN_MAX_FANOUT': '1.05',
+ 'MIGRATION_AGENT_JOIN_MIN_COVERAGE': '0.95',
+ 'MIGRATION_AGENT_JOIN_CARDINALITY_CHECK': 'true',
+ 'MIGRATION_AGENT_CTE_DESIGNER_ENABLED': 'true',
+ 'MIGRATION_AGENT_CTE_BRIDGE_MAX_HOPS': '2',
+ 'MIGRATION_AGENT_PRECEDENT_CTE_RETARGET_ENABLED': 'true',
+ 'MIGRATION_AGENT_FIRM_VALUES_ENABLED': 'true',
+ 'MIGRATION_AGENT_FIRM_VALUE_MIN_SUPPORT': '1',
+ 'MIGRATION_AGENT_FIRM_VALUE_CONFIDENCE': '0.9',
+ 'MIGRATION_AGENT_FIRM_VALUE_OVERRIDE_SOURCE': 'true',
+ 'MIGRATION_AGENT_FIRM_VALUE_CANDIDATE_LIMIT': '3',
+ 'MIGRATION_AGENT_FIRM_VALUE_CATALOG_PATH': '',
+ 'MIGRATION_AGENT_SOFT_DELETE_FILTER_ENABLED': 'true',
+ 'MIGRATION_AGENT_SPECIALIST_FIR_CONTEXT_ENABLED': 'true',
+ 'MIGRATION_AGENT_PROGRESS_UPDATES_ENABLED': 'true',
+ 'MIGRATION_AGENT_PROGRESS_HEARTBEAT_SECONDS': '120',
+ 'MIGRATION_AGENT_PROGRESS_MIN_GAP_SECONDS': '45',
+ 'MIGRATION_AGENT_PROGRESS_NARRATION_LIMIT': '40',
+ 'MIGRATION_AGENT_MAX_COMPLETION_TOKENS': '16384',
+ 'MIGRATION_AGENT_CONTEXT_WINDOW_TOKENS': '0',
+ 'MIGRATION_AGENT_TOKEN_BUDGET': '0',
+ 'MIGRATION_AGENT_ATTACHMENT_READING_ENABLED': 'true',
+ 'MIGRATION_AGENT_ATTACHMENT_MODEL': '',
+ 'MIGRATION_AGENT_ATTACHMENT_MAX_CHARS': '60000',
+ 'MIGRATION_AGENT_ATTACHMENT_TIMEOUT_SECONDS': '120',
+ 'MIGRATION_AGENT_SQL_DEBUG_ENABLED': 'true',
+ 'MIGRATION_AGENT_SQL_DEBUG_MAX_ATTEMPTS': '12',
+ 'MIGRATION_AGENT_SQL_DEBUG_MAX_MODEL_REPAIRS_PER_COLUMN': '1',
+ 'MIGRATION_AGENT_SQL_DEBUG_MODEL': '',
+ 'MIGRATION_AGENT_SQL_DEBUG_TIMEOUT_SECONDS': '60',
+ 'MIGRATION_AGENT_SQL_DEBUG_SAMPLE_VALUES': '5',
+ 'MIGRATION_AGENT_COLUMN_REVIEW_CONFIDENCE': '0.75',
+ 'MIGRATION_AGENT_COLUMN_EVIDENCE_WEIGHTS_JSON': '',
+ 'MIGRATION_AGENT_RELATIONSHIP_SAMPLE_VALUES': '5000',
+ 'MIGRATION_AGENT_RELATIONSHIP_MIN_CHILD_VALUES': '1',
+ 'MIGRATION_AGENT_RELATIONSHIP_VERIFY_BATCH': '25',
+ 'MIGRATION_AGENT_RELATIONSHIP_TYPE_VALUE_LIMIT': '20',
+ 'MIGRATION_AGENT_RELATIONSHIP_ORPHAN_SENSITIVITY': '20.0',
+ 'MIGRATION_AGENT_RELATIONSHIP_CHANCE_FLOOR': '0.05',
+ 'MIGRATION_AGENT_RELATIONSHIP_DUPLICATE_PARENT_PENALTY': '0.5',
+ 'MIGRATION_AGENT_RELATIONSHIP_MIN_AUTO_COVERAGE': '0.9',
+ 'MIGRATION_AGENT_RELATIONSHIP_NAME_PRIORS_JSON': '',
+ 'MIGRATION_AGENT_RELATIONSHIP_EVIDENCE_WEIGHTS_JSON': '',
+ 'MIGRATION_AGENT_AUTO_RESOLVE_CONFIDENCE': '0.75',
+ 'MIGRATION_AGENT_AUTO_RESOLVE_MARGIN': '0.15',
+ 'MIGRATION_AGENT_MODEL_MEDIUM': '',
+ 'MIGRATION_AGENT_MODEL_HIGH': '',
+ 'MIGRATION_AGENT_MODEL_TIMEOUT_SECONDS': '90.0',
+ 'MIGRATION_AGENT_TEST_CASE_LIMIT': '100',
+ 'MIGRATION_AGENT_LEARNING_SEARCH_SERVICE': '',
+ 'MIGRATION_AGENT_SQL_PREVIEW_MAX_ROWS': '20',
+ 'MIGRATION_AGENT_SQL_TIMEOUT_SECONDS': '120',
+ 'MIGRATION_AGENT_SQL_RESULT_MAX_BYTES': '1000000'}
+
 PARALLEL_DEFAULTS = {
+    "AUTOMAP_SHARED_CAPACITY_LIMIT": "false",
     "AUTOMAP_DURABLE_RUNS_V2": "false",
     "AUTOMAP_RECOVERY_CAPACITY": "4",
     "AUTOMAP_RUN_SECONDS": "180",
@@ -23,10 +127,10 @@ PARALLEL_DEFAULTS = {
     "AUTOMAP_RECOVERY_POLL_SECONDS": "5",
     "AUTOMAP_RUN_RETRY_ATTEMPTS": "2",
     "AUTOMAP_ADMISSION_SESSION_CAPACITY": "2",
-    "AUTOMAP_FAST_BATCH_TARGETS": "4",
+    "AUTOMAP_FAST_BATCH_TARGETS": "8",
     "AUTOMAP_FAST_MAX_IN_FLIGHT": "8",
-    # A 4-target batch needs up to five model calls (source mapping, repair,
-    # specialist); 60s/180s expired real 37-target jobs before the last batch.
+    # A batch may need source mapping, repair and transformation calls;
+    # retain the existing execution budgets while reducing redundant batches.
     "AUTOMAP_FAST_BATCH_SECONDS": "150",
     "AUTOMAP_FAST_JOB_SECONDS": "600",
     "AUTOMAP_FAST_PATH_V1": "false",
@@ -45,6 +149,7 @@ PARALLEL_DEFAULTS = {
     "SNOWFLAKE_WRITE_LEASE_POOL_V1": "false",
 }
 PARALLEL_BOOLEAN_FIELDS = {
+    "AUTOMAP_SHARED_CAPACITY_LIMIT",
     "AUTOMAP_DURABLE_RUNS_V2",
     "AUTOMAP_FAST_PATH_V1",
     "AUTOMAP_PARALLEL_CONTEXT_V1", "SNOWFLAKE_WRITE_LEASE_POOL_V1",
@@ -327,6 +432,10 @@ def render_template(raw_template: str, environment: dict[str, str]) -> str:
                 'TABLE_SELECTION_STALE_IF_ERROR_SECONDS'):
         if '${' + key + '}' in raw_template and not str(template_values.get(key, '')).strip():
             template_values.pop(key, None)
+    if "${DEEP_AGENT_RUNTIME_ENV}" in raw_template:
+        template_values["DEEP_AGENT_RUNTIME_ENV"] = "\n".join(
+            "        " + key + ": " + json.dumps(str(template_values.get(key, default)))
+            for key, default in DEEP_RUNTIME_DEFAULTS.items())
     rendered = Template(raw_template).safe_substitute(template_values)
     unresolved = sorted(
         set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", rendered))
@@ -363,10 +472,29 @@ def render_template(raw_template: str, environment: dict[str, str]) -> str:
     return rendered
 
 
+def deep_runtime_environment(environment, env_file=None):
+    """Read only known non-secret Deep settings; never propagate credentials."""
+    if env_file is None:
+        return dict(environment)
+    values = {}
+    for raw in Path(env_file).read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if line.startswith("export "): line = line[7:]
+        if not line or line.startswith("#") or "=" not in line: continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip()
+        if key not in DEEP_RUNTIME_DEFAULTS: continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        values[key] = value
+    return {**environment, **DEEP_RUNTIME_DEFAULTS, **values}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--template")
     parser.add_argument("--output")
+    parser.add_argument("--runtime-env-file", help="Read only allowlisted non-secret Deep Agent settings from the existing deployment env file")
     parser.add_argument("--validate-parallel-profile", action="store_true")
     args = parser.parse_args()
 
@@ -382,7 +510,7 @@ def main() -> int:
     template_path = Path(args.template)
     _validate_spcs_oauth_config(template_path)
     raw_template = template_path.read_text(encoding="utf-8")
-    rendered = render_template(raw_template, dict(os.environ))
+    rendered = render_template(raw_template, deep_runtime_environment(os.environ, args.runtime_env_file))
     Path(args.output).write_text(rendered, encoding="utf-8")
     return 0
 

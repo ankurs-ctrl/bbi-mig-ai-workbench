@@ -19,6 +19,10 @@ export type ProjectItem = {
   completeCount: number;
   partialCount: number;
   draftCount: number;
+  /** Active firm values in the project (from the projects summary). */
+  firmValueCount: number;
+  /** Distinct SQL files uploaded to the project (from the projects summary). */
+  sqlUploadCount: number;
   createdBy: ProjectPerson;
   lastModifiedBy: ProjectPerson;
   domain?: string;

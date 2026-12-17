@@ -256,12 +256,17 @@ function findStatusPanel(node) {
   ts.forEachChild(node, findStatusPanel);
 }
 findStatusPanel(pageSource);
-assert.ok(statusPanelSource.includes("cteDraft.status === 'complete' ? 'info' : 'warning'"));
-assert.ok(statusPanelSource.includes("fontSize: '0.8rem'"));
-assert.ok(statusPanelSource.includes('component="details"'));
-assert.ok(statusPanelSource.includes('Review draft issues'));
-assert.ok(!pageSource.text.includes('<AiaBox role="status" sx={{px: 2, py: 1'));
-console.log('Draft notices use the shared compact status panel with expandable issues.');
+assert.equal(statusPanelSource, 'statusPanel={sqlReviewStatusPanel}');
+assert.match(pageSource.text, /const showSqlStatus = !reviewBannerDismissed/);
+assert.match(pageSource.text, /onClose=\{\(\) => setReviewBannerDismissed\(true\)\}/);
+assert.match(pageSource.text, /currentPreviewReview && !reviewLoading.*'success'/);
+assert.match(pageSource.text, /optimizeDisabled=\{!currentPreviewReview/);
+assert.match(pageSource.text, /alignSqlDiff\(reviewDiffDocument.lines\)/);
+assert.ok(!pageSource.text.includes('View in AI Assistant'));
+assert.ok(!pageSource.text.includes('recordSqlAssistantSummary'));
+assert.ok(!pageSource.text.includes('<summary>SQL details'));
+assert.ok(!pageSource.text.includes('CTE executable binding adaptations'));
+console.log('SQL status is dismissible, with diagnostics kept in the SQL tab.');
 let projectCompilerRow;
 function visitCompilerRow(node) {
   if (ts.isCallExpression(node) && node.expression.getText(pageSource).startsWith('activeMappings.map')
@@ -272,12 +277,13 @@ function visitCompilerRow(node) {
 }
 visitCompilerRow(pageSource);
 assert.ok(projectCompilerRow);
+const {mappingSqlConstantValue} = loadPure(path.resolve(__dirname, '../src/features/sttm/mapping/mapping-utils.ts'));
 const rowModule = new Module(pageFile, module);
-rowModule._compile(ts.transpileModule(`module.exports = ${projectCompilerRow}`, {
+rowModule._compile(ts.transpileModule(`module.exports = mappingSqlConstantValue => (${projectCompilerRow})`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, pageFile);
 for (const mode of ['attribute', 'constant']) {
-  const row = rowModule.exports({ id: 'parent', mappingMode: mode, sourceColumns: [],
+  const row = rowModule.exports(mappingSqlConstantValue)({ id: 'parent', mappingMode: mode, sourceColumns: [],
     sourceDependencies: [], valueBindingIds: ['project-attribute:stale-model-id'] });
   assert.deepEqual(row.value_binding_ids, ['value:parent']);
 }
@@ -361,80 +367,8 @@ assert.equal(valueModule.exports(0), '0');
 assert.equal(valueModule.exports(false), 'false');
 console.log('Preview aliases are display-only; missing, null and empty values remain distinct.');
 
-let automaticCompileEffect;
-function visitAutomaticCompile(node) {
-  if (ts.isCallExpression(node) && node.expression.getText(pageSource) === 'useEffect'
-      && node.arguments[0]?.getText(pageSource).includes('lastAutomaticCompileHash.current')) {
-    automaticCompileEffect = node.arguments[0].getText(pageSource);
-  }
-  ts.forEachChild(node, visitAutomaticCompile);
-}
-visitAutomaticCompile(pageSource);
-assert.ok(automaticCompileEffect);
-const autoCompileModule = new Module(pageFile, module);
-autoCompileModule._compile(ts.transpileModule(`module.exports = (state) => {
-  const { autoCompile, mappingLoading, currentSqlArtifact, isCompilingSql, savedWorkspaceHydrating,
-    isLoadingProjectAttributes, pendingManualEditSnapshots,
-    reviewLoading, draftCount, lastAutomaticCompileHash, compilerContextHash, compileCurrentMappingSql, window } = state;
-  return (${automaticCompileEffect})();
-};`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, pageFile);
-let pendingCompile;
-let automaticCalls = 0;
-const autoState = { autoCompile: true, mappingLoading: true, savedWorkspaceHydrating:false, isLoadingProjectAttributes:false,
-  pendingManualEditSnapshots:{},
-  currentSqlArtifact: { source: 'generated' }, activeTab: 'mapping', isCompilingSql: false,
-  reviewLoading: false, draftCount: 2, lastAutomaticCompileHash: { current: null }, compilerContextHash: 'first',
-  compileCurrentMappingSql: () => { automaticCalls += 1; },
-  window: { setTimeout: callback => { pendingCompile = callback; return 1; }, clearTimeout: () => { pendingCompile = null; } } };
-autoCompileModule.exports(autoState);
-assert.equal(pendingCompile, undefined);
-autoState.mappingLoading = false;
-const cleanup = autoCompileModule.exports(autoState);
-cleanup();
-assert.equal(pendingCompile, null);
-autoState.compilerContextHash = 'settled';
-autoCompileModule.exports(autoState);
-pendingCompile();
-assert.equal(automaticCalls, 1);
-assert.equal(autoCompileModule.exports(autoState), undefined);
-autoState.compilerContextHash = 'new-firm-values';
-autoCompileModule.exports(autoState);
-pendingCompile();
-assert.equal(automaticCalls, 2);
-autoState.currentSqlArtifact.source = 'compiled';
-assert.equal(autoCompileModule.exports(autoState), undefined);
-autoState.currentSqlArtifact.source = 'generated';
-autoState.compilerContextHash = 'reopened-draft';
-autoState.activeTab = 'sql-preview';
-autoCompileModule.exports(autoState);
-pendingCompile();
-assert.equal(automaticCalls, 3);
-autoState.compilerContextHash='manual-edit';
-autoState.activeTab='mapping';
-autoState.pendingManualEditSnapshots={row:{status:'MAPPED'}};
-assert.equal(autoCompileModule.exports(autoState), undefined);
-autoState.pendingManualEditSnapshots={};
-autoCompileModule.exports(autoState);
-pendingCompile();
-assert.equal(automaticCalls, 4);
-autoState.compilerContextHash='hydrating';
-autoState.savedWorkspaceHydrating=true;
-assert.equal(autoCompileModule.exports(autoState), undefined);
-autoState.savedWorkspaceHydrating=false;
-autoState.isLoadingProjectAttributes=true;
-assert.equal(autoCompileModule.exports(autoState), undefined);
-autoState.isLoadingProjectAttributes=false;
-autoCompileModule.exports(autoState);
-pendingCompile();
-assert.equal(automaticCalls, 5);
-autoState.autoCompile = false;
-autoState.compilerContextHash = 'off-edits';
-assert.equal(autoCompileModule.exports(autoState), undefined);
-assert.equal(automaticCalls, 5);
-autoState.autoCompile = true;
-autoCompileModule.exports(autoState);
-pendingCompile();
-assert.equal(automaticCalls, 6);
+assert.doesNotMatch(pageSource.getFullText(), /lastAutomaticCompileHash|setAutoCompile/);
+assert.equal([...pageSource.getFullText().matchAll(/compileCurrentMappingSql\(/g)].length, 1);
 const failedDraft = {...multiSource, status:'VALIDATION_FAILED', rule:'Custom', expression:null};
 assert.notEqual(buildMappingCompilerContextHash({...base,mappings:[failedDraft]}),
   buildMappingCompilerContextHash({...base,mappings:[{...failedDraft,attributeName:'Changed'}]}));
@@ -447,7 +381,7 @@ function collectTask5(node) {
 }
 collectTask5(pageSource);
 const controls=new Module(pageFile,module);
-controls._compile(ts.transpileModule(`module.exports=({reviewLoading=false,pendingManualEditSnapshots={},draftCount=1,compilerRelationGraph={nodes:[{}]},isMappingSqlValidated=false,currentSqlArtifact={source:'generated'}}={})=>(${compileDisabled});`,{
+controls._compile(ts.transpileModule(`module.exports=({reviewLoading=false,pendingManualEditSnapshots={},draftCount=1,compilerRelationGraph={nodes:[{}]},currentSqlHasValidationReceipt=false}={})=>(${compileDisabled});`,{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,pageFile);
 assert.equal(controls.exports(),false);
 assert.equal(controls.exports({draftCount:0}),true);
@@ -459,7 +393,7 @@ const headerSource=ts.createSourceFile(headerFile,fs.readFileSync(headerFile,'ut
 function collectSubmit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(headerSource)==='handlePublishMapping')submitFunction=node.initializer.getText(headerSource);ts.forEachChild(node,collectSubmit);}
 collectSubmit(headerSource);
 const submission=new Module(headerFile,module);
-submission._compile(ts.transpileModule(`module.exports=async (isCurrentValidation)=>{let blocked=false;const store={getState:()=>({sttmBuilder:{pendingManualEditSnapshots:{edited:{}}}})};const isPublishing=false;const setPublishBlockedOpen=()=>{blocked=true};const setIsPublishing=()=>{throw new Error('must not create or publish')};await (${submitFunction})({publishMode:'version'});return blocked;};`,{
+submission._compile(ts.transpileModule(`module.exports=async (isCurrentValidation)=>{let blocked=false;const store={getState:()=>({sttmBuilder:{pendingManualEditSnapshots:{edited:{}}}})};const isPublishing=false;const setIsPublishModalOpen=open=>{blocked=!open};const setIsPublishing=()=>{throw new Error('must not create or publish')};await (${submitFunction})({publishMode:'version'});return blocked;};`,{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,headerFile);
 require('node:test')('open modal submission rechecks live pending edits before side effects',async()=>{
  assert.equal(await submission.exports(()=>false),true);
@@ -468,17 +402,17 @@ let editSqlHandler;
 function collectEditSql(node){if(ts.isJsxAttribute(node)&&node.name.getText(pageSource)==='onEditableSqlChange')editSqlHandler=node.initializer.expression.getText(pageSource);ts.forEachChild(node,collectEditSql);}
 collectEditSql(pageSource);
 const editSqlModule=new Module(pageFile,module);
-editSqlModule._compile(ts.transpileModule(`module.exports=({sqlEditRevision,setEditableSql,dispatch,setSqlValidatedSignature})=>(${editSqlHandler});`,{
+editSqlModule._compile(ts.transpileModule(`module.exports=({sqlEditRevision,setEditableSql,dispatch,setSqlValidatedSignature,setReviewBannerDismissed,store})=>(${editSqlHandler});`,{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,pageFile);
-const revision={current:0};let validationMarker='old',edited;
-editSqlModule.exports({sqlEditRevision:revision,setEditableSql:sql=>edited=sql,dispatch:action=>validationMarker=action,
- setSqlValidatedSignature:signature=>signature})('SELECT unsaved');
-assert.equal(revision.current,1);assert.equal(validationMarker,null);assert.equal(edited,'SELECT unsaved');
+const revision={current:0};let validationMarker='old',edited,dismissed=false;
+editSqlModule.exports({sqlEditRevision:revision,setEditableSql:sql=>edited=sql,dispatch:action=>validationMarker=action,setReviewBannerDismissed:value=>dismissed=value,
+ store:{getState:()=>({sttmBuilder:{sqlValidatedSignature:'old'}})},setSqlValidatedSignature:signature=>signature})('SELECT unsaved');
+assert.equal(revision.current,1);assert.equal(validationMarker,null);assert.equal(edited,'SELECT unsaved');assert.equal(dismissed,true);
 const asyncValidation=new Module(pageFile,module);
 asyncValidation._compile(ts.transpileModule(`module.exports=(env)=>{const {
  validationRequestSignature,mappingSqlRequestPayload,reviewContextSignature,compilerContextHash,
  reviewErrorRef,setReviewError,setActiveTab,setReviewLoading,setPreviewError,setValidatedPreviewData,
- setReviewResult,setReviewBannerDismissed,setApprovedVariant,setReviewStage,refreshAssistantSignals,
+ setReviewResult,setReviewBannerDismissed,setApprovedVariant,setReviewStage,
  resolveReviewSemanticContext,dbService,latestCompileContext,lastValidatedReviewContextRef,
  setReviewSelectionVariant,setApprovedPreviewSql,setMappingPreviewSql,setMappingSqlVariant,setReviewDialogOpen
  }=env;return (${validateFunction.getText(pageSource)});};`,{
@@ -518,17 +452,21 @@ function pageFunction(name) {
 const approveReviewedSql = pageFunction('handleApproveReviewedSql');
 const synchronizeSql = pageFunction('handleReviewSqlChanges');
 const compileAndValidate = pageFunction('handleCompileAndValidate');
+const runPreview = pageFunction('handleRunPreview');
+assert.equal(mappingSqlConstantValue({mappingMode:'attribute',attributeName:'Firm',constantValue:'cached'}),'$Firm');
+assert.equal(mappingSqlConstantValue({mappingMode:'constant',constantValue:'cached'}),'cached');
 function reviewEnvironment() {
   const calls=[];
   const state={pendingManualEditSnapshots:{},mappings:[{id:'name',expression:'COALESCE(a.NAME, a.NAME)'}]};
   const env={calls,state,reviewResult:{original_preview_sql:'SELECT COALESCE(a.NAME, a.NAME) AS NAME FROM D.S.A a',
     original_generated_sql:'INSERT INTO D.S.T (NAME) SELECT COALESCE(a.NAME, a.NAME) AS NAME FROM D.S.A a',
     optimized_preview_sql:'SELECT a.NAME AS NAME FROM D.S.A a',optimized_generated_sql:'INSERT INTO D.S.T (NAME) SELECT a.NAME AS NAME FROM D.S.A a',
-    execution_ready:true,requires_approval:true},isMappingSqlValidated:true,editableSql:'original-script',
-    currentSqlArtifact:{scriptSql:'original-script'},sqlEditRevision:{current:0},compilerContextHash:'context',
+    syntax_valid:true,execution_ready:true,requires_approval:true},isMappingSqlValidated:true,currentPreviewReview:null,editableSql:'original-script',
+    currentSqlArtifact:{scriptSql:'original-script'},hasSqlEdits:false,sqlEditRevision:{current:0},compilerContextHash:'context',
     store:{getState:()=>({sttmBuilder:state})},setSqlValidatedSignature:value=>({signature:value}),
     dispatch:action=>calls.push(['dispatch',action]),recordCurrentSqlValidation:()=>calls.push(['certify']),
-    setSqlEditRequestId:update=>calls.push(['open-editor',update(0)]),
+    recordPreviewReceipt:review=>calls.push(['preview-receipt',review]),mappingSqlConstantValue,
+    setSqlEdit:()=>calls.push(['clear-editor']),
     setEditableSql:value=>{env.editableSql=value;calls.push(['editor',value]);}};
   for(const key of ['setReviewDialogOpen','setReviewBannerDismissed','setApprovedVariant','setReviewSelectionVariant','setValidatedPreviewData',
     'setActiveTab','setReviewStage','setApprovedPreviewSql','setMappingSql','setMappingPreviewSql','setMappingSqlVariant',
@@ -542,11 +480,11 @@ require('node:test')('optimized approval stages Sync without certification or si
   await approveReviewedSql(env)('optimized');
   assert.equal(env.editableSql,env.reviewResult.optimized_preview_sql);
   assert.equal(env.sqlEditRevision.current,1);
-  assert.deepEqual(env.calls.find(([name])=>name==='open-editor'),['open-editor',1]);
+  assert.deepEqual(env.calls.find(([name])=>name==='setActiveTab'),['setActiveTab','sql-preview']);
   assert.deepEqual(env.calls.find(([name])=>name==='dispatch'),['dispatch',{signature:null}]);
   assert.equal(JSON.stringify(env.state),before);
   assert.ok(!env.calls.some(([name])=>['certify','setCompiledMappingResult','setMappingSql','setMappingPreviewSql'].includes(name)));
-  assert.match(env.calls.find(([name])=>name==='setReviewStage')[1],/Sync.*Compile & Validate/);
+  assert.match(env.calls.find(([name])=>name==='setReviewStage')[1],/Validate SQL.*synchronize/);
   const withValues=reviewEnvironment();withValues.reviewResult.optimized_script_sql="SET Firm='x'; SELECT $Firm AS NAME";
   await approveReviewedSql(withValues)('optimized');
   assert.equal(withValues.editableSql,withValues.reviewResult.optimized_script_sql);
@@ -555,7 +493,7 @@ require('node:test')('review selection preserves pending manual/SQL edits and no
   for(const kind of ['mapping','sql','stale']) {
     const env=reviewEnvironment();
     if(kind==='mapping')env.state.pendingManualEditSnapshots.name={};
-    if(kind==='sql')env.editableSql='manual SQL';
+    if(kind==='sql')env.hasSqlEdits=true;
     if(kind==='stale')env.isMappingSqlValidated=false;
     await approveReviewedSql(env)('optimized');
     assert.ok(!env.calls.some(([name])=>['certify','editor','setCompiledMappingResult','setMappingSql'].includes(name)));
@@ -568,6 +506,9 @@ function syncEnvironment() {
   const env=reviewEnvironment();
   Object.assign(env,{activeProjectId:'p',knownSqlTables:[],selectedSourceTables:[],selectedTargetQualifiedName:'D.S.T',
     mappedMappings:[],relationshipPayload:[],sourceFilterSql:'',mappingSqlRequestPayload:{},
+    derivedParseDescriptors:loadPure(path.resolve(__dirname,'../src/features/sttm/shared/derived-source-closure.ts')).derivedParseDescriptors,
+    derivedSources:[{id:'definition',sourceName:'Users',isSelected:false,sqlText:'SELECT ID FROM D.S.T'},
+      {id:'occurrence',sourceName:'a',isSelected:true,definitionSourceId:'definition'}],
     compilerRelationGraph:{nodes:[
       {relation_id:'definition',kind:'DERIVED_SOURCE',sql_text:'SELECT ID FROM D.S.T'},
       {relation_id:'occurrence',kind:'DERIVED_SOURCE',definition_relation_id:'definition'}
@@ -580,13 +521,14 @@ function syncEnvironment() {
     }},
     applyParsedSqlResult:(_result,commit)=>{if(commit){env.state.mappings=[{id:'name',expression:'a.NAME'}];env.calls.push(['synchronized']);}
       return {parsedMappings:[{targetColumn:'NAME',sourceColumns:['a.NAME'],expression:'a.NAME'}]};},
-    handleValidateSql:async()=>({execution_ready:true}),reviewErrorRef:{current:null}});
+    handleValidateSql:async()=>({syntax_valid:true,execution_ready:true}),reviewErrorRef:{current:null}});
   return env;
 }
-require('node:test')('Sync clears proof; actual compile and validation certify the synchronized definitions',async()=>{
+require('node:test')('Sync issues a preview receipt and leaves publication proof to compile and validation',async()=>{
   const env=syncEnvironment();
   assert.equal(await synchronizeSql(env)(),true);
   assert.ok(env.calls.some(([name])=>name==='synchronized'));
+  assert.ok(env.calls.some(([name])=>name==='preview-receipt'));
   assert.ok(!env.calls.some(([name])=>name==='certify'));
   assert.deepEqual(env.state.mappings,[{id:'name',expression:'a.NAME'}]);
   Object.assign(env,{mappings:env.state.mappings,hasMappingDefinition:()=>true,rowDefinitionSignature:row=>row.expression,
@@ -598,6 +540,20 @@ require('node:test')('Sync clears proof; actual compile and validation certify t
   const proof=env.calls.find(([name])=>name==='setCompiledMappingResult')[1];
   assert.equal(proof.explainValidated,true);
   assert.deepEqual(proof.validatedRows,[{id:'name',definitionSignature:'a.NAME'}]);
+});
+require('node:test')('Run Preview uses the reviewed SELECT and rejects a stale receipt after an edit',async()=>{
+  const env=reviewEnvironment();
+  const reviewed={...env.reviewResult,original_preview_sql:"SELECT 'bound' AS NAME", original_script_sql:"SET Firm='bound'; SELECT $Firm AS NAME"};
+  let revision='validated';
+  Object.assign(env,{currentPreviewReview:reviewed,previewReceipt:{signature:revision,review:reviewed},
+    isCompilingSql:false,reviewLoading:false,validationRequestSignature:()=>revision,
+    runValidatedPreview:async (variant,review)=>env.calls.push(['run',variant,review.original_preview_sql])});
+  await runPreview(env)();
+  assert.deepEqual(env.calls.filter(([name])=>name==='run'),[['run','original',"SELECT 'bound' AS NAME"]]);
+  revision='edited';
+  await runPreview(env)();
+  assert.equal(env.calls.filter(([name])=>name==='run').length,1);
+  assert.equal(env.calls.at(-1)[1],'sql-preview');
 });
 require('node:test')('unsupported Sync, failed validation and delayed edits cannot mutate or certify mappings',async()=>{
   for(const kind of ['parse','review','pending','delayed']) {
@@ -613,19 +569,27 @@ require('node:test')('unsupported Sync, failed validation and delayed edits cann
 });
 const previewComponentFile=path.resolve(__dirname,'../src/components/sql/sql-preview/mapping-sql-preview.tsx');
 const previewComponentSource=ts.createSourceFile(previewComponentFile,fs.readFileSync(previewComponentFile,'utf8'),ts.ScriptTarget.Latest,true);
-let requestedEditorEffect;
-function findRequestedEditorEffect(node) {
-  if(ts.isCallExpression(node)&&node.expression.getText(previewComponentSource)==='useEffect'
-    &&node.arguments[0]?.getText(previewComponentSource).includes('editRequestId'))requestedEditorEffect=node.arguments[0].getText(previewComponentSource);
-  ts.forEachChild(node,findRequestedEditorEffect);
-}
-findRequestedEditorEffect(previewComponentSource);
-const requestedEditorModule=new Module(previewComponentFile,module);
-requestedEditorModule._compile(ts.transpileModule(`module.exports=(editRequestId,setEditing)=>(${requestedEditorEffect})();`,{
-  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,previewComponentFile);
-let requestedEditing=false;
-requestedEditorModule.exports(0,value=>requestedEditing=value);assert.equal(requestedEditing,false);
-requestedEditorModule.exports(1,value=>requestedEditing=value);assert.equal(requestedEditing,true);
-console.log('Optimized selection opens the existing editable SQL and Sync controls.');
-console.log('Auto-compile OFF never sends a request; ON compiles the latest edits once.');
-console.log('Automatic compile synchronizes saved manual edits and settled Auto-map inputs, avoids loops, and waits for hydration/firm Values.');
+const previewComponentText = previewComponentSource.getFullText();
+assert.match(previewComponentText, /readOnly=\{readOnly\}/);
+assert.match(previewComponentText, /if \(edited\) void onReviewSqlChanges/);
+assert.doesNotMatch(previewComponentText, /editRequestId|setEditing|autoCompile/);
+const {formatDiagnosticDisplayText} = aliasModule.exports;
+assert.equal(formatDiagnosticDisplayText(`invalid identifier '${alias}.CITY'`, labels),
+  "invalid identifier 'addresses_one_per_contacts.CITY'");
+assert.equal(formatDiagnosticDisplayText(`invalid identifier "${alias}.CITY"`, labels),
+  'invalid identifier addresses_one_per_contacts.CITY');
+assert.equal(formatDiagnosticDisplayText('invalid identifier ACTUAL_USER_COLUMN', labels),
+  'invalid identifier ACTUAL_USER_COLUMN');
+
+const {buildRelationDiagnosticAliases} = aliasModule.exports;
+const importedDiagnostics = buildRelationDiagnosticAliases([
+  {identity:'sql-instance:outer:0', alias:'accounts_80ydxi', displaySeed:'ACCOUNTS'},
+]);
+assert.equal(formatDiagnosticDisplayText("SQL compilation error: invalid identifier 'ACCOUNTS_80YDXI.ADDRESS1_LINE1'", importedDiagnostics),
+  "SQL compilation error: invalid identifier 'ACCOUNTS.ADDRESS1_LINE1'");
+const twoAccounts=buildRelationDiagnosticAliases([
+  {identity:'first',alias:'first_hash',displaySeed:'ACCOUNTS'},
+  {identity:'second',alias:'second_hash',displaySeed:'ACCOUNTS'},
+]);
+assert.equal(twoAccounts.get('FIRST_HASH'),'ACCOUNTS (1)');
+assert.equal(twoAccounts.get('SECOND_HASH'),'ACCOUNTS (2)');

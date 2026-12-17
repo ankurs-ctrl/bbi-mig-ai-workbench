@@ -5,10 +5,12 @@ import { rowReviewUrl, mappingBase } from './review-navigation';
 
 const escape = (text: string) => text.replace(/[\\`*_{}[\]<>#|]/g, '\\$&').replace(/\s+/g, ' ').trim();
 const code = (text: string) => {const ticks='`'.repeat(Math.max(0,...Array.from(text.matchAll(/`+/g),match=>match[0].length))+1);return `${ticks}${text.replace(/[\r\n]/g,' ')}${ticks}`;};
-export function mappingReviewSummary(rows: MappingState[], baseline: Record<string, MappingState>, sources: TableNode[], derived: DerivedSource[], sttmId: string | null) {
+export function mappingReviewSummary(rows: MappingState[], baseline: Record<string, MappingState>, sources: TableNode[], derived: DerivedSource[], sttmId: string | null, generationId?: string) {
   const catalog=reviewCatalog(sources,derived);
   const hasDefinition=hasMappingDefinition;
   const retained=rows.filter(row=>baseline[row.id] && hasDefinition(baseline[row.id]) && definitionKey(row,catalog)===definitionKey(baseline[row.id],catalog));
+  const generated=rows.filter(row=>row.aiGeneration?.generationId===generationId && generationId);
+  const count=(outcome:string)=>generated.filter(row=>row.aiGeneration?.outcome===outcome).length;
   const applied=rows.filter(row=>row.aiReviewStatus==='unreviewed' && row.selectedAiCandidateId
     && (!baseline[row.id] || !hasDefinition(baseline[row.id]) || definitionKey(row,catalog)!==definitionKey(baseline[row.id],catalog)));
   const alternatives=rows.filter(row=>alternativeCandidates(row,catalog).length);
@@ -17,7 +19,10 @@ export function mappingReviewSummary(rows: MappingState[], baseline: Record<stri
   const base=mappingBase(sttmId);
   const link=(row:MappingState,section:'candidates'|'suggestions'='candidates')=>`[View row](${rowReviewUrl(base,row.id,section)})`;
   const lines=['### Auto-map results','',
-    `- **Targets evaluated:** ${rows.length}.`, `- **New draft mappings applied:** ${applied.length}.`, `- **Mapped:** ${rows.filter(hasDefinition).length}.`,
+    `- **Targets evaluated:** ${rows.length}.`, `- **New draft mappings applied:** ${generationId ? count('applied') : applied.length}.`, `- **Mapped:** ${rows.filter(hasDefinition).length}.`,
+    ...(generationId ? [`- **Definitions replaced:** ${count('replaced')}.`,
+      `- **Reevaluated and unchanged:** ${count('unchanged')}.`, `- **Held for your edits:** ${count('held')}.`,
+      `- **Without a supported proposal:** ${rows.length-generated.filter(row=>row.aiGeneration?.supportedProposal).length}.`] : []),
     `- **Existing definitions retained:** ${retained.length} (retention does not certify validation).`,
     `- **Rows with alternative candidates:** ${alternatives.length}.`, `- **Unmapped:** ${unresolved.length}.`,
     `- **Low-confidence draft suggestions:** ${low.length}.`, '',
@@ -43,7 +48,6 @@ export function mappingReviewSummary(rows: MappingState[], baseline: Record<stri
     ['Source-data considerations',['source_data','outside_selection']],['Mapping considerations',['evidence']]] as const;
   for(const [title,kinds] of groups) {
     const items=rows.flatMap(row=>guidanceForRow(row).filter(item=>(kinds as readonly string[]).includes(item.kind)).map(item=>({row,message:item.message})));
-    if(title==='Mapping considerations')for(const row of low)items.push({row,message:'The available evidence provides limited confidence in this suggestion.'});
     lines.push(`**${title}**`);
     if(title==='Relationship suggestions'&&items.length) {
       lines.push(`- ${items.length} relationship recommendation${items.length===1?' is':'s are'} available in the affected row’s Suggestions and the bell recommendations panel.`);

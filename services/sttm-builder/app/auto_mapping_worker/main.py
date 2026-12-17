@@ -31,6 +31,8 @@ app = FastAPI(
     version=_settings.app_version,
     docs_url=None,
 )
+from app.auto_mapping_worker.deps import install_worker_session_dependencies
+install_worker_session_dependencies(app)
 setup_docs(app)
 from app.routers.automap_capacity import router as capacity_router
 app.include_router(capacity_router)

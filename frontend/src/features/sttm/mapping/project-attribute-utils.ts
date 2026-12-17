@@ -2,6 +2,18 @@ import type { ProjectAttributeRecord } from '@/services/projectService';
 
 export const STTM_PROJECT_ATTRIBUTES_CHANGED_EVENT = 'sttm:project-attributes-changed';
 
+const FIRM_VALUE_EDIT_STORAGE_KEY = 'sttm-firm-value-edits';
+
+export type FirmValueEditNote = {
+  projectId: string;
+  previousName: string;
+  nextName: string;
+  previousValue?: string;
+  nextValue?: string;
+  previousType?: string | null;
+  nextType?: string | null;
+};
+
 export function notifyProjectAttributesChanged(projectId: string) {
   if (typeof window === 'undefined') {
     return;
@@ -11,6 +23,119 @@ export function notifyProjectAttributesChanged(projectId: string) {
       detail: { projectId },
     }),
   );
+}
+
+export function rememberFirmValueEdit(note: FirmValueEditNote) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const previousName = note.previousName.trim();
+  const nextName = note.nextName.trim();
+  if (!previousName || !nextName) {
+    return;
+  }
+  const valueChanged = (note.previousValue ?? '') !== (note.nextValue ?? '');
+  if (previousName.toUpperCase() === nextName.toUpperCase() && !valueChanged) {
+    return;
+  }
+  const notes = readFirmValueEdits().filter(
+    (item) =>
+      item.projectId !== note.projectId
+      || item.previousName.trim().toUpperCase() !== previousName.toUpperCase(),
+  );
+  notes.push({
+    projectId: note.projectId,
+    previousName,
+    nextName,
+    previousValue: note.previousValue,
+    nextValue: note.nextValue,
+    previousType: note.previousType,
+    nextType: note.nextType,
+  });
+  window.sessionStorage.setItem(
+    FIRM_VALUE_EDIT_STORAGE_KEY,
+    JSON.stringify(notes.slice(-50)),
+  );
+}
+
+export function readFirmValueEdits(projectId?: string): FirmValueEditNote[] {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem(FIRM_VALUE_EDIT_STORAGE_KEY) || '[]');
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter((item): item is FirmValueEditNote => {
+      if (!item || typeof item !== 'object') {
+        return false;
+      }
+      const note = item as FirmValueEditNote;
+      return Boolean(
+        note.projectId
+        && note.previousName
+        && note.nextName
+        && (!projectId || note.projectId === projectId),
+      );
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Rewrite `$ABC` only for a real rename/value edit that still exists in the library. */
+function shouldFollowFirmValueEdit(
+  note: FirmValueEditNote,
+  attributes: Array<{ attribute_name: string }>,
+) {
+  const previousName = note.previousName.trim().toUpperCase();
+  const nextName = note.nextName.trim().toUpperCase();
+  if (!previousName || !nextName) {
+    return false;
+  }
+  const live = new Set(
+    attributes.map((item) => item.attribute_name.trim().toUpperCase()).filter(Boolean),
+  );
+  if (previousName === nextName) {
+    return live.has(previousName);
+  }
+  if (live.has(previousName)) {
+    return false;
+  }
+  return live.has(nextName);
+}
+
+export function liveFirmValueEditNotes(
+  notes: FirmValueEditNote[],
+  attributes: Array<{ attribute_name: string }>,
+) {
+  return notes.filter((note) => shouldFollowFirmValueEdit(note, attributes));
+}
+
+export function resolveMappedFirmValue(
+  attributeName: string,
+  attributes: ProjectAttributeRecord[],
+  notes: FirmValueEditNote[],
+): ProjectAttributeRecord | null {
+  const byName = new Map(
+    attributes.map((attribute) => [attribute.attribute_name.trim().toUpperCase(), attribute]),
+  );
+  let current = attributeName.trim();
+  const seen = new Set<string>();
+  while (current && !seen.has(current.toUpperCase())) {
+    seen.add(current.toUpperCase());
+    const live = byName.get(current.toUpperCase());
+    if (live) {
+      return live;
+    }
+    const note = notes.find((item) => item.previousName.trim().toUpperCase() === current.toUpperCase());
+    if (!note) {
+      return null;
+    }
+    current = note.nextName.trim();
+  }
+  return byName.get(current.toUpperCase()) ?? null;
 }
 
 function readField(
@@ -117,6 +242,7 @@ export function toProjectAttributeSelectOptions(
   return attributes.map((attribute) => ({
     label: attribute.attribute_name,
     value: attribute.attribute_name,
+    hint: attribute.attribute_value ?? '',
   }));
 }
 
@@ -124,10 +250,22 @@ const PLACEHOLDER_PATTERN = /^\$[A-Za-z_][A-Za-z0-9_]*$/;
 // String literals and quoted identifiers match first, so placeholders are only
 // replaced in SQL code. Mirrors MappingSqlService._SQL_PLACEHOLDER_SCAN.
 const SQL_PLACEHOLDER_SCAN =
-  /('(?:[^']|'')*')|("(?:[^"]|"")*")|(?<![A-Za-z0-9_$])(\$[A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_$])/g;
+  /--[^\r\n]*|\/\*[\s\S]*?\*\/|\$\$[\s\S]*?\$\$|('(?:[^']|'')*')|("(?:[^"]|"")*")|(?<![A-Za-z0-9_$])(\$[A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_$])/g;
 
 export function isValuePlaceholder(value: string | null | undefined): boolean {
   return PLACEHOLDER_PATTERN.test(String(value ?? '').trim());
+}
+
+/** Placeholder publish expects on a Project Value row. The stored text stays on the firm value. */
+export function projectValuePlaceholder(name: string | null | undefined): string | null {
+  const trimmed = String(name ?? '').trim().replace(/^\$+/, '');
+  return trimmed ? `$${trimmed}` : null;
+}
+
+/** Named variables in executable SQL. Ignore comments and quoted text. */
+export function referencedSqlProjectValues(sql: string): string[] {
+  const references = Array.from(sql.matchAll(SQL_PLACEHOLDER_SCAN), match => match[3]?.toUpperCase());
+  return [...new Set(references.filter((reference): reference is string => Boolean(reference)))];
 }
 
 /** Firm value as a SQL literal, typed by its project attribute type. */
@@ -137,13 +275,29 @@ export function projectValueSqlLiteral(attribute: Pick<ProjectAttributeRecord, '
   if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
     value = value.slice(1, -1).replaceAll("''", "'");
   }
-  if (!value || value.toUpperCase() === 'NULL') return 'NULL';
   const type = String(attribute.attribute_type ?? '').trim().toUpperCase();
+  if (attribute.attribute_value == null || value.toUpperCase() === 'NULL'
+    || (!value && /^(NUMBER|DECIMAL|NUMERIC|INT|INTEGER|BIGINT|FLOAT|DOUBLE|BOOLEAN|BOOL|DATE|TIME)/.test(type))) return 'NULL';
   if (/^(NUMBER|DECIMAL|NUMERIC|INT|INTEGER|BIGINT|FLOAT|DOUBLE)/.test(type) && /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(value)) {
     return value;
   }
   if (/^(BOOLEAN|BOOL)/.test(type) && /^(TRUE|FALSE)$/i.test(value)) return value.toUpperCase();
-  return `'${value.replaceAll("'", "''")}'`;
+  return `'${value.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`;
+}
+
+/** Make the editor's generated Snowflake query runnable in a new session. */
+export function withProjectValueDeclarations(sql: string, attributes: ProjectAttributeRecord[]): string {
+  const referenced = new Set(referencedSqlProjectValues(sql));
+  for (const declaration of sql.matchAll(/(?:^|[;\r\n])\s*SET\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/gi)) {
+    referenced.delete(`$${declaration[1].toUpperCase()}`);
+  }
+  const statements: string[] = [];
+  for (const attribute of attributes) {
+    const name = attribute.attribute_name.trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !referenced.delete(`$${name.toUpperCase()}`)) continue;
+    statements.push(`SET ${name} = ${projectValueSqlLiteral(attribute)};`);
+  }
+  return statements.length ? `-- Firm values\n${statements.join('\n')}\n\n${sql.trimEnd().replace(/;$/, '')};` : sql;
 }
 
 /**

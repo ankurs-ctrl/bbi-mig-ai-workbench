@@ -105,7 +105,8 @@ def test_queue_uses_persisted_id_instead_of_transient_extracted_id():
     service = TargetMappingPatternService(session, Settings())
     service.create_learning_job(asset_id="asset", project_id="project", patterns=[_pattern()])
     payloads = [item['PAYLOAD'] for item in session.work_batches if item['WORK_ITEM_TYPE']=='semantic_enrichment']
-    assert payloads == [{'pattern_id': 'canonical_1', 'content_hash': 'pattern-content-hash'}]
+    assert payloads == [{'pattern_id': 'canonical_1', 'content_hash': 'pattern-content-hash',
+                         'work_scope': {'project_id': 'project', 'sql_asset_id': 'asset'}}]
     assert sum('AS WORK_ITEM_TYPE' in sql for sql in session.statements) == 1
 
 
@@ -137,7 +138,7 @@ def test_processing_generations_separate_failed_reuploads_but_resume_same_run():
     session=_Session(); service=TargetMappingPatternService(session,Settings())
     def job(generation):
         return service.create_learning_job(asset_id='asset',project_id='project',patterns=[_pattern()],
-            processing_generation=generation).learning_job_id
+            processing_generation=generation, upload_request_id='request-' + generation).learning_job_id
     assert job('old-failed-request')!=job('new-explicit-request')
     assert job('new-explicit-request')==job('new-explicit-request')
 

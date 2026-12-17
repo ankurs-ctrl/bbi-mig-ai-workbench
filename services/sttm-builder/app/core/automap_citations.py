@@ -1,4 +1,4 @@
-"""Packet-scoped read receipts; missing receipts require human review."""
+"""Packet-scoped evidence coverage diagnostics."""
 
 
 def citation_deficits(candidate, *, source_ids, evidence_ids, value_ids, has_precedents=False):
@@ -9,7 +9,7 @@ def citation_deficits(candidate, *, source_ids, evidence_ids, value_ids, has_pre
     if cited - allowed:
         deficits.append('invalid evidence citation: IDs are outside this target packet')
     if not cited & allowed:
-        deficits.append('No valid packet citation; human review required')
+        deficits.append('No authorized packet citation was supplied')
     if has_precedents and not candidate.precedent_decision:
         deficits.append('Precedents were supplied without a precedent_decision')
     if cited and not basis.get('semantic_reason'):

@@ -14,7 +14,15 @@ class UploadConfigurationError(RuntimeError):
 
 
 def is_upload_configuration_error(exc):
-    return isinstance(exc, UploadConfigurationError) or getattr(exc, 'sqlstate', '') in {'42000', '42S02', '42501', '42S22'} or getattr(exc, 'errno', None) in {2003, 904, 3001}
+    native = getattr(exc, 'conn_error', None)
+    return (
+        isinstance(exc, UploadConfigurationError)
+        or any(getattr(error, 'sqlstate', None) in {'42000', '42S02', '42501', '42S22'}
+               for error in (exc, native))
+        or any(str(code or '').lstrip('0') in {'2003', '904', '3001'} for code in (
+            getattr(exc, 'sql_error_code', None), getattr(exc, 'errno', None), getattr(native, 'errno', None),
+        ))
+    )
 
 
 def verify_upload_schema(session, table):
@@ -43,7 +51,7 @@ def verify_upload_schema(session, table):
         raise
 
 
-PROCESSOR_VERSION = 'sql-upload-5-scoped-lineage'
+PROCESSOR_VERSION = 'sql-upload-6-preview'
 
 def fingerprint(content: bytes, project_id: str, options: dict) -> str:
     return hashlib.sha256(json.dumps([PROCESSOR_VERSION, str(project_id),
@@ -73,6 +81,45 @@ class SqlUploadJobs:
         row = rows[0].as_dict() if hasattr(rows[0], 'as_dict') else dict(rows[0])
         return {**row, 'REQUEST_PAYLOAD': document(row.get('REQUEST_PAYLOAD')),
                 'RESULT_PAYLOAD': document(row.get('RESULT_PAYLOAD'))}
+
+    def list_saved(self, project_id: str, sttm_id: str) -> list[dict]:
+        """List recent reusable previews without exposing any SQL in the picker."""
+        try:
+            rows = self.session.sql(f"""
+                SELECT request.REQUEST_ID, preview.RESULT_PAYLOAD:filename::STRING AS FILENAME,
+                       request.CREATED_AT,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY LOWER(preview.RESULT_PAYLOAD:filename::STRING)
+                           ORDER BY request.CREATED_AT, request.REQUEST_ID
+                       ) AS COPY_NUMBER
+                FROM {self.table} request
+                JOIN {self.table} preview
+                  ON preview.REQUEST_ID = COALESCE(request.REQUEST_PAYLOAD:reuse_request_id::STRING, request.REQUEST_ID)
+                 AND preview.PROJECT_ID = request.PROJECT_ID
+                 AND preview.REQUESTED_BY = request.REQUESTED_BY
+                 AND preview.REQUESTED_ROLE = request.REQUESTED_ROLE
+                WHERE request.PROJECT_ID=? AND request.REQUESTED_BY=CURRENT_USER()
+                  AND request.REQUESTED_ROLE=CURRENT_ROLE() AND request.PROCESSOR_VERSION=?
+                  AND preview.PROCESSOR_VERSION=request.PROCESSOR_VERSION
+                  AND NULLIF(preview.PROCESSING_ID, '') IS NOT NULL
+                  AND COALESCE(preview.REQUEST_PAYLOAD:options:sttm_id::STRING, '')=?
+                  AND preview.RESULT_PAYLOAD:asset_id::STRING IS NOT NULL
+                  AND preview.RESULT_PAYLOAD:filename::STRING IS NOT NULL
+                ORDER BY request.CREATED_AT DESC, request.REQUEST_ID DESC
+                LIMIT 30
+            """, [project_id, PROCESSOR_VERSION, sttm_id]).collect()
+        except Exception as exc:
+            if is_upload_configuration_error(exc):
+                raise UploadConfigurationError("SQL upload request storage is unavailable") from exc
+            raise
+        uploads = []
+        for row in rows:
+            filename = row["FILENAME"]
+            stem, dot, extension = filename.rpartition(".")
+            copy_index = int(row["COPY_NUMBER"]) - 1
+            label = filename if not copy_index else f"{stem or filename} ({copy_index}){dot}{extension}"
+            uploads.append({"request_id": row["REQUEST_ID"], "filename": label, "created_at": row["CREATED_AT"]})
+        return uploads
 
     def accept(self, **kwargs):
         # A provisioned singleton serializes only short admission transactions.

@@ -75,7 +75,8 @@ def test_preserve_registry_main_skips_semantic_install(monkeypatch):
     monkeypatch.setattr(bootstrap, 'parse_args', lambda: args)
     for name in ('connect', 'activate_session', 'create_schema', 'create_stage', 'upload_skills',
                  'apply_sql_files', 'apply_agents', 'apply_semantic_v2_agent',
-                 'verify_semantic_v2_install', 'verify_existing_semantic_registry', 'verify_sql_upload_recovery'):
+                 'verify_semantic_v2_install', 'verify_existing_semantic_registry', 'verify_sql_upload_recovery',
+                 'validate_deep_agent_install'):
         monkeypatch.setattr(bootstrap, name, MagicMock())
     assert bootstrap.main() == 0
     bootstrap.verify_existing_semantic_registry.assert_called_once()

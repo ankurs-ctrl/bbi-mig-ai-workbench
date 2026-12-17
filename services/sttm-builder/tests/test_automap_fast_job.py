@@ -17,6 +17,12 @@ import httpx
 import pytest
 from fastapi import HTTPException, Request
 
+@pytest.fixture(autouse=True)
+def runtime_snapshot_storage(monkeypatch):
+    from app.core.conversation_memory import ConversationMemoryService
+    monkeypatch.setattr(ConversationMemoryService, "save_workspace_snapshot", lambda *args, **kwargs: "offline-runtime-snapshot")
+    monkeypatch.setattr(ConversationMemoryService, "record_fir_event", lambda *args, **kwargs: None)
+
 from app.core import auto_mapping_proxy as module
 from app.core import automap_deterministic as deterministic
 from app.core.auto_mapping_proxy import AutoMappingProxyClient
@@ -507,7 +513,8 @@ def test_host_passes_one_monotonic_deadline_through_real_metadata_free_projectio
     monkeypatch.setattr(context_module, "factor_fast_packet", factor)
     monkeypatch.setattr(client, "_invoke_batch", deny)
     response = client._invoke_with_headers(root, headers={})
-    assert len(conversions) == len(renders) == 1
+    assert len(conversions) == 1
+    assert len(renders) == 0  # Deadline lacks finalization reserve; skip packing.
     assert context_module._PROJECTION_DEADLINE.get() is None
     assert response.meta["auto_mapping_review"]["unresolved_count"] == 10
     assert {warning.code for warning in response.warnings} == {module._PREFLIGHT_DEADLINE_CODE}
@@ -1450,7 +1457,7 @@ def test_no_agent_preparation_cannot_claim_new_mappings(monkeypatch):
 @pytest.mark.parametrize("outcome, posts, mapped", [
     ("success", 1, 1), ("repair", 2, 1), ("lost_ack", 1, 0),
     ("output_archive_failure", 1, 0), ("invalid_wire", 1, 0), ("http429", 1, 0),
-    ("success_many", 2, 5), ("profile_samples", 1, 1), ("mapping_artifacts", 1, 1),
+    ("success_many", 1, 5), ("profile_samples", 1, 1), ("mapping_artifacts", 1, 1),
     ("VIEWER", 1, 1), ("PUBLISHER", 1, 1)])
 def test_proxy_to_real_batch_durable_adapter_with_fake_boundaries(harness, monkeypatch, outcome, posts, mapped):
     import json
@@ -1523,7 +1530,7 @@ def test_proxy_to_real_batch_durable_adapter_with_fake_boundaries(harness, monke
     response = client._invoke_with_headers(root, headers={"Sf-Context-Current-User": "ALICE"},
         progress_callback=lambda index, targets, response: partials.append({"batch_index": index,
             "batch_identity": response.meta["batch_identity"], "response": response.model_dump(mode="json")}))
-    batch_count = 2 if pending > 1 else 1
+    batch_count = 1
     assert len(workers) == batch_count
     assert worker_failures == []
     assert len(harness.state.models) == posts
@@ -1631,7 +1638,13 @@ def test_parent_value_load_failure_is_not_frozen_as_successful_empty_roster(monk
     def unavailable(*args):
         raise RuntimeError("offline fixture load failure")
     monkeypatch.setattr(STTMBuilderService, "_load_project_firm_values", unavailable)
-    with pytest.raises(ContextPrecedentUnavailableError, match="Values could not be loaded"):
+    class StopAfterRecordedFailure(Exception):pass
+    def freeze(req, **kwargs):
+        assert req.meta['automap_values_unavailable'] is True
+        assert kwargs['project_attributes'] == []
+        raise StopAfterRecordedFailure
+    monkeypatch.setattr(client, '_freeze_resolution', freeze)
+    with pytest.raises(StopAfterRecordedFailure):
         client._prepare_job_request(authored(), session=object(), owner="ALICE", headers={})
 
 
@@ -2098,8 +2111,8 @@ def test_real_parent_prepare_restore_proxy_wire_and_governed_worker_reuse_37_tar
     monkeypatch.setattr(httpx.Client, "send", send)
     response = client._invoke_with_headers(restored, headers=headers)
     assert events == ["parent_discovery"]
-    assert sorted(item.meta["auto_map_retrieval"]["target_count"] for item in responses) == [3] * 3 + [4] * 7
-    assert len(worker._agent.calls) == 10
+    assert sorted(item.meta["auto_map_retrieval"]["target_count"] for item in responses) == [7] * 3 + [8] * 2
+    assert len(worker._agent.calls) == 5
     assert response.meta["auto_mapping_dispatch"]["failed_batches"] == []
     assert len(response.result.mappings) == 37
     for result in responses:
@@ -2109,3 +2122,59 @@ def test_real_parent_prepare_restore_proxy_wire_and_governed_worker_reuse_37_tar
         assert not any(retrieval["search_work"].values())
     assert root.model_dump(mode="json") == frozen
     assert frozen["meta"][module._RESOLUTION_PLAN_KEY]["handoff"]["discovery"] == discovery
+
+
+def test_preparation_invariant_is_persisted_with_specific_safe_diagnostics(monkeypatch):
+    from app.core.automap_batch import _FastInvariantError
+    client=proxy(AUTO_MAP_PIPELINE_V2=True)
+    finished=threading.Event();persisted=[]
+    monkeypatch.setattr(client,'_forward_headers',lambda request:{})
+    monkeypatch.setattr(client,'_load_persisted_job',lambda *a,**k:deepcopy(persisted[-1]) if persisted else None)
+    monkeypatch.setattr(client,'_persist_job',lambda record,**k:persisted.append(deepcopy(record)))
+    monkeypatch.setattr(client,'_open_job_client',lambda headers:SimpleNamespace(session=object(),close=finished.set))
+    monkeypatch.setattr(client,'_claim_job_lease',lambda *a,**k:True)
+    def invalid(*a,**k):
+        raise _FastInvariantError('execution_context_missing','private stack or SQL must not enter public error')
+    monkeypatch.setattr(client,'_prepare_job_request',invalid)
+    monkeypatch.setattr(client,'_invoke_batch',deny)
+    req=authored(pending=1)
+    accepted=client.start_job(request_context(),req,session=object(),prepare=True)
+    try:
+        assert finished.wait(5)
+        error=persisted[-1]['error']
+        assert error=={'code':'AUTO_MAP_PREPARATION_INVALID',
+            'message':'Auto-map execution context could not be prepared. Existing mappings were retained.',
+            'stage':'preparation','invariant':'execution_context_missing','trace_id':req.request_id}
+        assert client._public_job(persisted[-1])['error']==error
+    finally:
+        with module._AUTO_MAP_JOBS_LOCK:module._AUTO_MAP_JOBS.pop(accepted['job_id'],None)
+
+
+@pytest.mark.parametrize('limited,expected', [(False,'operation_v3'),(True,'pooled_v2')])
+def test_server_tracking_policy_survives_child_projection_and_durable_restore(limited, expected):
+    from app.core.automap_operation_tracking import operations_enabled
+    client=proxy(automap_durable_runs_v2=False)
+    client._settings=client._settings.model_copy(update={"automap_durable_runs_v2":True,
+        "automap_shared_capacity_limit":limited})
+    req=authored(pending=3,expressions=())
+    # Browser metadata cannot override the backend policy.
+    req.meta['_automap_call_tracking']='pooled_v2' if not limited else 'operation_v3'
+    root=client._freeze_resolution(req,project_attributes=[])
+    assert root.meta['_automap_call_tracking']==expected
+    pending=client._pending_resolution_request(root)
+    assert pending.meta['_automap_call_tracking']==expected
+    assert operations_enabled(client._settings,pending) is (not limited)
+    restored=client._restore_resolution(STTMBuilderEnvelopeRequest.model_validate(root.model_dump(mode='json')))
+    recovered=client._pending_resolution_request(restored)
+    assert recovered.meta['_automap_call_tracking']==expected
+    # Rollback/configuration changes cannot change an already frozen generation.
+    client._settings=client._settings.model_copy(update={"automap_shared_capacity_limit":not limited})
+    assert client._pending_resolution_request(restored).meta['_automap_call_tracking']==expected
+
+
+def test_legacy_frozen_job_without_tracking_marker_stays_on_original_store():
+    from app.core.automap_operation_tracking import operations_enabled
+    client=proxy();root=client._freeze_resolution(authored(pending=2,expressions=()),project_attributes=[])
+    root.meta.pop('_automap_call_tracking',None)
+    pending=client._pending_resolution_request(root)
+    assert not operations_enabled(client._settings,pending)

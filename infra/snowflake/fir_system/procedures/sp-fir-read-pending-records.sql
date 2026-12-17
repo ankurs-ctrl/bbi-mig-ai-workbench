@@ -73,11 +73,20 @@ def _compact_semantic(item):
     }
 
 
-def _compact_evidence(value):
+def _compact_evidence(value, project_id=None):
     evidence = _json(value, {})
     if not isinstance(evidence, dict):
         return {}
     compact = dict(evidence)
+    if compact.get('kind') == 'semantic_precomputation':
+        compact['semantic_context'] = [dict(
+            fqn=item.get('fqn'), view_id=item.get('view_id'),
+            details_available_via='ReadSemanticEvidence')
+            for item in compact.get('semantic_context', []) if isinstance(item, dict)]
+    # Older cached contexts may contain unscoped inferred knowledge.
+    compact['prior_inferences'] = [item for item in compact.get('prior_inferences', [])
+        if isinstance(item, dict) and project_id is not None
+        and str(item.get('PROJECT_ID') or '') == str(project_id)]
     compact['active_inference_goals'] = [
         _compact_goal(goal)
         for goal in (_json(compact.get('active_inference_goals'), []) or [])
@@ -122,9 +131,15 @@ def read_pending_records(
     context_key: str = None,
     sql_asset_id: str = None, fir_run_id: str = None) -> dict:
     """Read raw pending records from TBL_AGENT_FIR_360 for agent processing."""
+    allowed = session.sql('SELECT * FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE WHERE RUN_ID=?', [fir_run_id]).collect()
+    if not allowed:
+        return {'status': 'rejected', 'error': 'Expired, terminal, orphaned or invalid FIR scope.'}
+    for column, supplied in (('PROJECT_ID', project_id), ('STTM_ID', sttm_id),
+                             ('CONTEXT_KEY', context_key), ('SQL_ASSET_ID', sql_asset_id)):
+        if supplied is not None and not any(str(row[column] or '') == str(supplied).strip() for row in allowed):
+            return {'status': 'rejected', 'error': 'Requested scope differs from admitted evidence.'}
     filters = ["f.PROCESSING_STAGE = ?", "f.EVIDENCE_CONTEXT_ID IS NOT NULL", "e.EVIDENCE_STATUS = 'ready'"]
-    filters.append("""EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
-              JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+    filters.append("""EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
               WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=f.FIR_RECORD_ID)""")
     params = [processing_stage, fir_run_id]
     for expression, value in (
@@ -185,7 +200,9 @@ def read_pending_records(
             'semantic_bundle_id': row['SEMANTIC_BUNDLE_ID'],
             'entity_type': row['ENTITY_TYPE'],
             'entity_ids': row['ENTITY_IDS'],
-            'feedback_payload': json.loads(row['FEEDBACK_PAYLOAD']) if isinstance(row['FEEDBACK_PAYLOAD'], str) else row['FEEDBACK_PAYLOAD'],
+            'feedback_payload': (_compact_evidence(row['FEEDBACK_PAYLOAD'], row['PROJECT_ID'])
+                if _json(row['FEEDBACK_PAYLOAD'], {}).get('kind') == 'semantic_precomputation'
+                else _json(row['FEEDBACK_PAYLOAD'], {})),
             'initial_confidence': row['INITIAL_CONFIDENCE'],
             'current_confidence': row['CURRENT_CONFIDENCE'],
             'target_agents': row['TARGET_AGENTS'],
@@ -193,11 +210,13 @@ def read_pending_records(
             'snapshot_id': row['SNAPSHOT_ID'],
             'milestone': row['MILESTONE'],
             'evidence_context_id': row['EVIDENCE_CONTEXT_ID'],
-            'context_evidence': _compact_evidence(row['CONTEXT_EVIDENCE']),
+            'context_evidence': _compact_evidence(row['CONTEXT_EVIDENCE'], row['PROJECT_ID']),
             'created_at': str(row['CREATED_AT']) if row['CREATED_AT'] else None
         }
         records.append(record)
 
+    if not session.sql('SELECT RUN_ID FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE WHERE RUN_ID=? LIMIT 1', [fir_run_id]).collect():
+        return {'status': 'rejected', 'error': 'FIR invocation expired during read.'}
     return {
         'status': 'success',
         'record_count': len(records),

@@ -28,6 +28,19 @@ async def invoke(
     service: Annotated[STTMBuilderService, Depends(get_sttm_builder_service)],
 ) -> STTMBuilderResponse:
     normalized = normalize_sttm_builder_invoke_body(body)
+    if normalized.meta.get('_automap_packet_ref') is not None:
+        import asyncio
+        from app.core.automap_frozen_packet import hydrate_worker_reference
+        import time
+        started = time.perf_counter()
+        try:
+            normalized = await asyncio.to_thread(hydrate_worker_reference, service, normalized)
+        except (ValueError, KeyError, TypeError):
+            from app.core.exceptions import AppValidationError
+            raise AppValidationError('Auto-map could not verify its saved packet. Please run Auto-map again.',
+                details=[{'code':'AUTO_MAP_PREPARATION_INVALID','stage':'worker_packet_hydration',
+                    'invariant':'packet_reference_invalid','trace_id':str(normalized.request_id)}]) from None
+        service._automap_worker_hydration_ms = round((time.perf_counter() - started) * 1000, 2)
     if not normalized.request_id:
         normalized = normalized.model_copy(update={"request_id": resolve_request_id(request)})
     logger.info(
@@ -36,4 +49,9 @@ async def invoke(
         len(normalized.data.attributes or []),
         len(normalized.context.source_tables or []),
     )
-    return await service.invoke_auto_map_parallel(normalized)
+    response = await service.invoke_auto_map_parallel(normalized)
+    if hasattr(request.state, 'automap_worker_session_ms'):
+        response.meta['worker_session_acquisition_ms'] = request.state.automap_worker_session_ms
+    if hasattr(service, '_automap_worker_hydration_ms'):
+        response.meta['worker_packet_hydration_ms'] = service._automap_worker_hydration_ms
+    return response

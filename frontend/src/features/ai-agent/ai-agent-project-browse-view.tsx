@@ -20,7 +20,8 @@ import { AI_AGENT_PAGE_CONTENT_MAX_WIDTH } from "@/features/ai-agent/ai-chat-lay
 import type { StoredChatSession } from "@/features/ai-agent/ai-chat-session-utils";
 import {
   CheckCircleRoundedIcon,
-  DeleteOutlinedIcon,
+  ArchiveOutlinedIcon,
+  PushPinOutlinedIcon,
   EditOutlinedIcon,
   FolderOpenIcon,
   MoreHorizIcon,
@@ -40,6 +41,8 @@ type AiAgentProjectBrowseViewProps = {
   onEditProject?: () => void;
   onRenameSession: (session: StoredChatSession, title: string) => void;
   onDeleteSession: (session: StoredChatSession) => void;
+  onArchiveSession: (session: StoredChatSession) => Promise<void>;
+  onPinSession: (session: StoredChatSession) => Promise<void>;
 };
 
 function formatSessionListDate(timestamp: number) {
@@ -69,8 +72,11 @@ export function AiAgentProjectBrowseView({
   onEditProject,
   onRenameSession,
   onDeleteSession,
+  onArchiveSession,
+  onPinSession,
 }: AiAgentProjectBrowseViewProps) {
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
+  const [chatActionError, setChatActionError] = useState<string | null>(null);
   const [chatMenuAnchor, setChatMenuAnchor] = useState<null | HTMLElement>(null);
   const [chatMenuSession, setChatMenuSession] = useState<StoredChatSession | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
@@ -382,6 +388,7 @@ export function AiAgentProjectBrowseView({
         ) : null}
       </AiaMenu>
 
+      {chatActionError && <AiaText role="alert" sx={{ color: "error.main", fontSize: 13 }}>{chatActionError}</AiaText>}
       <AiaMenu
         anchorEl={chatMenuAnchor}
         open={Boolean(chatMenuAnchor)}
@@ -414,6 +421,21 @@ export function AiAgentProjectBrowseView({
             Rename chat
           </AiaText>
         </AiaMenuItem>
+        {([
+          { label: chatMenuSession?.pinned ? "Unpin chat" : "Pin chat", icon: PushPinOutlinedIcon, action: onPinSession },
+          { label: "Archive chat", icon: ArchiveOutlinedIcon, action: onArchiveSession },
+        ]).map(({ label, icon: Icon, action }) => (
+          <AiaMenuItem key={label} onClick={() => {
+            const selected = chatMenuSession;
+            closeChatMenu();
+            setChatActionError(null);
+            if (selected) void action(selected).catch(error => setChatActionError(
+              error instanceof Error ? error.message : "The chat could not be updated.",
+            ));
+          }}>
+            <Icon sx={{ fontSize: 16, mr: 1.25, color: "#64748b" }} />{label}
+          </AiaMenuItem>
+        ))}
         <AiaMenuItem
           onClick={() => {
             if (chatMenuSession) onDeleteSession(chatMenuSession);
@@ -421,7 +443,6 @@ export function AiAgentProjectBrowseView({
           }}
           sx={{ py: 0.95 }}
         >
-          <DeleteOutlinedIcon sx={{ fontSize: 16, color: "#DC2626", mr: 1.25 }} />
           <AiaText sx={{ fontSize: 13, fontWeight: 600, color: "#DC2626" }}>
             Delete chat
           </AiaText>

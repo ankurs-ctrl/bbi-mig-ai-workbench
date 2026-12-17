@@ -1,0 +1,349 @@
+{
+  "version": 1,
+  "source": "TMD Import 2026 workspace scripts (Snowsight workspace FFP_HDP_CRM_MIG_DB_DEV.SCH_REDTAIL_TMD_05_29_2026.\"TMD Import 202",
+  "values": [
+    {
+      "name": "EventTaskRecordTypeID",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Record type id of events (meetings).",
+      "used_for": []
+    },
+    {
+      "name": "HHBaseClientCategory",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Default client category of households.",
+      "used_for": []
+    },
+    {
+      "name": "HHRecordType",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Record type id of household accounts.",
+      "used_for": [
+        {
+          "target": "HOUSEHOLD",
+          "column": "RecordTypeId",
+          "shape": "value",
+          "script": "01-TMD-HHs.sql"
+        }
+      ]
+    },
+    {
+      "name": "IndvAcctRecordType",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Record type id of person accounts.",
+      "used_for": []
+    },
+    {
+      "name": "IndvContactRecordType",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Record type id of individual contacts.",
+      "used_for": []
+    },
+    {
+      "name": "Master_Payout_Date",
+      "kind": "core",
+      "type": "DATE",
+      "description": "Default master payout date.",
+      "used_for": []
+    },
+    {
+      "name": "NoteTaskRecordTypeID",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Record type id of tasks created from notes.",
+      "used_for": []
+    },
+    {
+      "name": "OrionHHIDPrefix",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Prefix of Orion household ids.",
+      "used_for": []
+    },
+    {
+      "name": "OrionIndvIDPrefix",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Prefix of Orion individual ids.",
+      "used_for": []
+    },
+    {
+      "name": "TaskRecordTypeID",
+      "kind": "core",
+      "type": "VARCHAR",
+      "description": "Record type id of tasks (calls and tasks).",
+      "used_for": [
+        {
+          "target": "CALLS",
+          "column": "RecordTypeId",
+          "shape": "value",
+          "script": "08-TMD-Calls.sql"
+        },
+        {
+          "target": "TASKS",
+          "column": "RecordTypeId",
+          "shape": "value",
+          "script": "09-TMD-Tasks.sql"
+        }
+      ]
+    },
+    {
+      "name": "BackupOwnerID",
+      "kind": "firm",
+      "type": "VARCHAR",
+      "description": "CRM user that owns a record when the source owner has no CRM user.",
+      "used_for": [
+        {
+          "target": "HOUSEHOLD",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "01-TMD-HHs.sql"
+        },
+        {
+          "target": "BIZ_ACCOUNTS",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "02-TMD-BizAccounts.sql"
+        },
+        {
+          "target": "PERSONACCOUNT",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "03-TMD-PersonAccounts.sql"
+        },
+        {
+          "target": "BIZ_CONTACTS",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "04-TMD-BizContacts.sql"
+        },
+        {
+          "target": "CALLS",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "08-TMD-Calls.sql"
+        },
+        {
+          "target": "CALLS",
+          "column": "CreatedById",
+          "shape": "fallback",
+          "script": "08-TMD-Calls.sql"
+        },
+        {
+          "target": "TASKS",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "09-TMD-Tasks.sql"
+        },
+        {
+          "target": "TASKS",
+          "column": "CreatedById",
+          "shape": "fallback",
+          "script": "09-TMD-Tasks.sql"
+        },
+        {
+          "target": "MEETINGS",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "10-TMD-Meetings.sql"
+        },
+        {
+          "target": "NOTES",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "12-TMD-Notes.sql"
+        },
+        {
+          "target": "ALERTS",
+          "column": "CreatedById",
+          "shape": "fallback",
+          "script": "15-TMD-Alerts.sql"
+        },
+        {
+          "target": "ALERTS",
+          "column": "OwnerId",
+          "shape": "fallback",
+          "script": "15-TMD-Alerts.sql"
+        }
+      ]
+    },
+    {
+      "name": "ClientStartDate",
+      "kind": "firm",
+      "type": "DATE",
+      "description": "Date the firm became a client (bffs_ClientStartDate__c).",
+      "used_for": [
+        {
+          "target": "HOUSEHOLD",
+          "column": "bffs_clientstartdate__c",
+          "shape": "value",
+          "script": "01-TMD-HHs.sql"
+        }
+      ]
+    },
+    {
+      "name": "LegacyContactPrefix",
+      "kind": "firm",
+      "type": "VARCHAR",
+      "description": "Prefix of contact legacy ids.",
+      "used_for": [
+        {
+          "target": "PERSONACCOUNT",
+          "column": "Legacy_Id__c",
+          "shape": "prefix",
+          "script": "03-TMD-PersonAccounts.sql"
+        },
+        {
+          "target": "PERSONACCOUNT",
+          "column": "Legacy_Id__pc",
+          "shape": "prefix",
+          "script": "03-TMD-PersonAccounts.sql"
+        },
+        {
+          "target": "BIZ_CONTACTS",
+          "column": "Legacy_Id__c",
+          "shape": "prefix",
+          "script": "04-TMD-BizContacts.sql"
+        }
+      ]
+    },
+    {
+      "name": "LegacyHHcPrefix",
+      "kind": "firm",
+      "type": "VARCHAR",
+      "description": "Prefix of household and account legacy ids (keep under 14 characters).",
+      "used_for": [
+        {
+          "target": "HOUSEHOLD",
+          "column": "Legacy_ID__c",
+          "shape": "prefix",
+          "script": "01-TMD-HHs.sql"
+        },
+        {
+          "target": "BIZ_ACCOUNTS",
+          "column": "Legacy_ID__c",
+          "shape": "prefix",
+          "script": "02-TMD-BizAccounts.sql"
+        },
+        {
+          "target": "CALLS",
+          "column": "Legacy_Id__c",
+          "shape": "prefix",
+          "script": "08-TMD-Calls.sql"
+        },
+        {
+          "target": "TASKS",
+          "column": "Legacy_Id__c",
+          "shape": "prefix",
+          "script": "09-TMD-Tasks.sql"
+        },
+        {
+          "target": "MEETINGS",
+          "column": "Legacy_Id__c",
+          "shape": "prefix",
+          "script": "10-TMD-Meetings.sql"
+        },
+        {
+          "target": "NOTES",
+          "column": "Legacy_Id__c",
+          "shape": "prefix",
+          "script": "12-TMD-Notes.sql"
+        },
+        {
+          "target": "ALERTS",
+          "column": "Legacy_ID__c",
+          "shape": "prefix",
+          "script": "15-TMD-Alerts.sql"
+        }
+      ]
+    },
+    {
+      "name": "ParentOfficeID",
+      "kind": "firm",
+      "type": "VARCHAR",
+      "description": "CRM account id of the parent office.",
+      "used_for": [
+        {
+          "target": "HOUSEHOLD",
+          "column": "ParentID",
+          "shape": "value",
+          "script": "01-TMD-HHs.sql"
+        }
+      ]
+    },
+    {
+      "name": "Referral",
+      "kind": "firm",
+      "type": "VARCHAR",
+      "description": "Default referral source.",
+      "used_for": []
+    },
+    {
+      "name": "TransactionFirmID",
+      "kind": "firm",
+      "type": "VARCHAR",
+      "description": "CRM account id of the transaction firm.",
+      "used_for": [
+        {
+          "target": "HOUSEHOLD",
+          "column": "Transaction_Firm__c",
+          "shape": "value",
+          "script": "01-TMD-HHs.sql"
+        }
+      ]
+    },
+    {
+      "name": "BizAcctRecordType",
+      "kind": "script",
+      "type": "VARCHAR",
+      "description": "Record type id of business accounts.",
+      "used_for": [
+        {
+          "target": "BIZ_ACCOUNTS",
+          "column": "RecordTypeId",
+          "shape": "value",
+          "script": "02-TMD-BizAccounts.sql"
+        }
+      ]
+    },
+    {
+      "name": "BizContactRecordType",
+      "kind": "script",
+      "type": "VARCHAR",
+      "description": "Record type id of business contacts.",
+      "used_for": [
+        {
+          "target": "PERSONACCOUNT",
+          "column": "XXXXXXXXXRecordTypeID",
+          "shape": "rule",
+          "script": "03-TMD-PersonAccounts.sql"
+        },
+        {
+          "target": "BIZ_CONTACTS",
+          "column": "RecordTypeID",
+          "shape": "rule",
+          "script": "04-TMD-BizContacts.sql"
+        }
+      ]
+    },
+    {
+      "name": "FeeScheduleBackfill",
+      "kind": "script",
+      "type": "VARCHAR",
+      "description": "Fee schedule used when an agreement has none.",
+      "used_for": []
+    },
+    {
+      "name": "OtherRoleId",
+      "kind": "script",
+      "type": "VARCHAR",
+      "description": "Relationship role id used when no specific role applies.",
+      "used_for": []
+    }
+  ]
+}

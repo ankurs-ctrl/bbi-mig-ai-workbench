@@ -18,6 +18,8 @@ SET target_schema_fq    = $target_database || '.' || $target_schema;
 SET semantic_bundles    = $target_schema_fq || '.TBL_SEMANTIC_BUNDLES';
 SET workspace_snapshots = $target_schema_fq || '.TBL_WORKSPACE_SNAPSHOTS';
 SET agent_artifacts     = $target_schema_fq || '.TBL_AGENT_ARTIFACTS';
+SET automap_operations  = $target_schema_fq || '.TBL_AUTOMAP_CALL_OPERATIONS';
+SET automap_events      = $target_schema_fq || '.TBL_AUTOMAP_CALL_OPERATIONS_EVENTS';
 SET artifact_stage      = $target_schema_fq || '.AI_WORKBENCH_ARTIFACTS';
 -- ─────────────────────────────────────────────────────────────────────────────
 
@@ -35,6 +37,8 @@ GRANT CALLER USAGE ON WAREHOUSE IDENTIFIER($target_warehouse) TO ROLE IDENTIFIER
 GRANT CALLER SELECT, INSERT, UPDATE, DELETE ON TABLE IDENTIFIER($semantic_bundles) TO ROLE IDENTIFIER($service_owner_role);
 GRANT CALLER SELECT, INSERT, UPDATE, DELETE ON TABLE IDENTIFIER($workspace_snapshots) TO ROLE IDENTIFIER($service_owner_role);
 GRANT CALLER SELECT, INSERT, UPDATE, DELETE ON TABLE IDENTIFIER($agent_artifacts) TO ROLE IDENTIFIER($service_owner_role);
+GRANT CALLER SELECT, INSERT, UPDATE ON TABLE IDENTIFIER($automap_operations) TO ROLE IDENTIFIER($service_owner_role);
+GRANT CALLER SELECT, INSERT ON TABLE IDENTIFIER($automap_events) TO ROLE IDENTIFIER($service_owner_role);
 GRANT CALLER READ, WRITE ON STAGE IDENTIFIER($artifact_stage) TO ROLE IDENTIFIER($service_owner_role);
 
 -- Enables AI_COMPLETE and its legacy Cortex compatibility function.

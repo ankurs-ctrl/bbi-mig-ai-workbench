@@ -170,6 +170,66 @@ def store_excel_asset(
     ).collect()
 
 
+def enqueue_resolved_document(
+    session: Any, *, asset_id: str, project_id: str,
+    references: list[tuple[str, str]], event_type: str, priority: bool,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Publish synchronous document evidence inside the caller's transaction.
+
+    The admission lock makes retries reuse one immutable reference generation.
+    SQL's asynchronous upload path already owns its receipt and does not call this.
+    """
+    import uuid
+    from app.core.fir_asset_resolver import FIRAssetTableResolver
+
+    version = 'fir-document-1'
+    identity = hashlib.sha256(json.dumps(
+        [version, project_id, asset_id, event_type, sorted(set(references))],
+        separators=(',', ':'), sort_keys=True,
+    ).encode()).hexdigest()
+    table = settings.qualify_metadata_object_name('TBL_SQL_UPLOAD_REQUESTS')
+    locked = session.sql(f"UPDATE {table} SET UPDATED_AT=CURRENT_TIMESTAMP() "
+                         "WHERE REQUEST_ID='__admission_lock__'").collect()
+    lock = locked[0].as_dict() if locked and hasattr(locked[0], 'as_dict') else dict(locked[0]) if locked else {}
+    if lock.get('number of rows updated', lock.get('updated', 0)) != 1:
+        raise RuntimeError('Document ingestion requires the upload admission lock')
+    rows = session.sql(f"""SELECT REQUEST_ID,PROCESSING_ID FROM {table}
+        WHERE PROJECT_ID=? AND CONTENT_IDENTITY=? AND PROCESSOR_VERSION=?
+          AND REQUESTED_BY=CURRENT_USER() AND REQUESTED_ROLE=CURRENT_ROLE()
+          AND STATUS='completed' AND REQUEST_PAYLOAD:reuse_request_id IS NULL""",
+        [project_id, identity, version]).collect()
+    if len(rows) > 1:
+        raise RuntimeError('Conflicting document request identities')
+    resolver = FIRAssetTableResolver(session, settings)
+    if rows:
+        request_id, generation = rows[0]['REQUEST_ID'], rows[0]['PROCESSING_ID']
+        resolved = resolver.load_resolved(asset_id=asset_id, project_id=project_id,
+                                          processing_generation=generation)
+        expected = {(str(name).strip(), role) for name, role in references if str(name).strip()}
+        actual = {(str(item.get('raw_identifier') or '').strip(), item.get('reference_role'))
+                  for item in resolved}
+        if not generation or actual != expected:
+            raise RuntimeError('Stored document reference inventory is incomplete')
+    else:
+        request_id, generation = uuid.uuid4().hex, uuid.uuid4().hex
+        resolved = resolver.resolve_and_store(asset_id=asset_id, project_id=project_id,
+            references=references, processing_generation=generation)
+        session.sql(f"""INSERT INTO {table}
+            (REQUEST_ID,PROJECT_ID,REQUESTED_BY,REQUESTED_ROLE,CONTENT_IDENTITY,
+             PROCESSOR_VERSION,PROCESSING_ID,REQUEST_PAYLOAD,RESULT_PAYLOAD,STATUS,STAGE,GENERATION)
+            SELECT ?,?,CURRENT_USER(),CURRENT_ROLE(),?,?,?,PARSE_JSON(?),PARSE_JSON(?),
+                   'completed','document_resolved',1""",
+            [request_id, project_id, identity, version, generation,
+             json.dumps({'producer': version, 'event_type': event_type}),
+             json.dumps({'asset_id': asset_id})]).collect()
+    enqueue_fir_document_event(session, asset_id, project_id, resolved,
+        event_type=event_type, priority=priority, settings=settings,
+        processing_generation=generation, upload_request_id=request_id)
+    return {'references': resolved, 'upload_request_id': request_id,
+            'processing_generation': generation}
+
+
 def enqueue_fir_document_event(
     session: Any,
     asset_id: str,
@@ -181,6 +241,7 @@ def enqueue_fir_document_event(
     workspace_context: dict[str, Any] | None = None,
     settings: Settings | None = None,
     processing_generation: str | None = None,
+    upload_request_id: str | None = None,
 ) -> None:
     """Queue an uploaded document for the offline FIR pipeline."""
     table = (settings or get_settings()).qualify_metadata_object_name("TBL_WORKBENCH_FIR_EVENTS")
@@ -197,7 +258,11 @@ def enqueue_fir_document_event(
             "deferred_for_resolution" if unresolved else "ready_for_enrichment"
         ),
     }
+    if bool(processing_generation) != bool(upload_request_id):
+        raise ValueError('Upload evidence requires request identity and processing generation.')
+    payload['sql_asset_id'] = asset_id
     if processing_generation:
+        payload['upload_request_id'] = upload_request_id
         payload['processing_generation'] = processing_generation
         event_id = 'upload_' + hashlib.sha256(json.dumps([project_id, asset_id,
             processing_generation, event_type], separators=(',', ':')).encode()).hexdigest()[:40]

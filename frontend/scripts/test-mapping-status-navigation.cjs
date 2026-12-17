@@ -3,13 +3,15 @@ const test=require('node:test');
 const fs=require('node:fs');const path=require('node:path');const ts=require('typescript');const Module=require('node:module');
 const root=path.resolve(__dirname,'../src');const cache=new Map();
 const mocks={};
+let attributesResult=async()=>[];
+let tablesResult=async()=>[];
 let compileResult=async()=>({valid:true,ready:true,unresolved_placeholders:[],warnings:[]});
 function load(file){
  if(cache.has(file))return cache.get(file).exports;
  const loaded=new Module(file,module);cache.set(file,loaded);
  loaded.require=request=>{
   if(request==='@/api/axiosInstance')return {getApiErrorMessage:(error,fallback)=>error.message||fallback};
-  if(request==='@/services/dbService')return {dbService:{compileMappingSql:payload=>compileResult(payload)}};
+  if(request==='@/services/dbService')return {dbService:{compileMappingSql:payload=>compileResult(payload),getTableAttributes:names=>attributesResult(names),getSchemaTables:(db,schema)=>tablesResult(db,schema)}};
   if(request==='@/services/projectService')return {listProjectAttributes:async()=>[]};
   if(request.startsWith('@/services/')){
    if(!mocks[request])mocks[request]=new Proxy({},{get:(_target,key)=> key==='then'?undefined:(...args)=>{const fn=mocks[`${request}:${String(key)}`];return fn?fn(...args):{};}});
@@ -60,11 +62,11 @@ test('artifact proof covers failed drafts, SQL, query context and Values, not ci
  for(const change of [s=>s.mappings[0].rule='Custom',s=>s.mappings[0].attributeName='Firm',s=>s.mappings[0].targetSqlName='"Name"',
   s=>s.mappings.push({...row(),id:'bad',targetColumn:'BAD',status:'NEEDS_VALIDATION',rule:'Custom'}),
   s=>s.mappingSql='SELECT edited',s=>s.mappingPreviewSql='SELECT changed',s=>s.compiledMappingSql='SELECT changed',
-  s=>s.sourceQuerySql='SELECT other',s=>s.sourceQueryModifiers={limit:'LIMIT 2'},s=>s.validationValuesSignature='changed-values',
+  s=>s.sourceQuerySql='SELECT other',s=>s.sourceQueryModifiers={limit:'LIMIT 2'},
   s=>s.pendingManualEditSnapshots={name:s.mappings[0]}]) {
   const changed=structuredClone(initial);change(changed);assert.equal(signatures.currentMappingIsValidated(changed),false);
  }
- const viewed=structuredClone(initial);Object.assign(viewed.mappings[0],{confidenceReason:'missing citation',aiReviewStatus:'unreviewed',status:'MAPPED'});
+ const viewed=structuredClone(initial);viewed.validationValuesSignature='fresh-unused-values';Object.assign(viewed.mappings[0],{confidenceReason:'missing citation',aiReviewStatus:'unreviewed',status:'MAPPED'});
  assert.equal(signatures.currentMappingIsValidated(viewed),true);
  const restored=slice.default(undefined,slice.hydrateBuilderSession(initial));
  assert.equal(restored.mappings.filter(item=>item.status==='MAPPED').length,1);assert.ok(restored.mappings.every(item=>!validation.rowValidationIsCurrent(item,context.selectionValidationSignature(restored))));
@@ -116,9 +118,9 @@ test('every executable selection dependency changes the signature, while cancell
  const canceled=slice.default(edited,slice.cancelPendingManualMappingEdits());assert.equal(canceled.mappings[0].status,'MAPPED');
 });
 test('selection validation responses for an old revision cannot enable Next',()=>{
- const initial=state();const old=context.selectionValidationSignature(initial);initial.sourceFilterSql='ID > 1';
+ const initial=state();const old=context.sourcePreparationSignature(initial);initial.sourceFilterSql='ID > 1';
  const result=slice.default(initial,slice.setSourceValidation({contextSignature:old,previewKey:'old',valid:true,synced:true}));assert.equal(result.sourceValidation,null);
- const current=context.selectionValidationSignature(initial);const valid=slice.default(result,slice.setSourceValidation({contextSignature:current,previewKey:'new',valid:true,synced:true}));assert.equal(valid.sourceValidation.contextSignature,current);
+ const current=context.sourcePreparationSignature(initial);const valid=slice.default(result,slice.setSourceValidation({contextSignature:current,previewKey:'new',valid:true,synced:true}));assert.equal(valid.sourceValidation.contextSignature,current);
  const failed=slice.default(valid,slice.setSourceValidation({contextSignature:current,previewKey:'new',valid:false,synced:false}));assert.equal(failed.sourceValidation.valid,false);
 });
 test('saving the reviewed join is the first source mutation and updates one shared recommendation status',()=>{
@@ -169,7 +171,7 @@ test('actual reducer handles 45 targets as drafts, not successful validation or 
  assert.ok(next.mappings.slice(0,30).every(item=>item.validation.origin==='generation'));
  assert.ok(next.mappings.every(item=>review.mappingDisplayStatus(item)==='MAPPED'));
  assert.doesNotMatch(summary,/unresolved|review needed|validation failed|requiring validation|review the highlighted/i);
- assert.equal(next.autoMapStatusMessage,'45 mapped, 0 unmapped.');
+ assert.match(next.autoMapStatusMessage,/45 new mappings applied/);
 });
 
 test('all 45 invalid generated drafts have neutral presentation without changing execution guards',()=>{
@@ -203,7 +205,7 @@ test('actual candidate delivery fences stale request, workspace, shared revision
  }
 });
 
-test('actual sheet drafts preserve imported, saved, confirmed and midrun edited definitions',()=>{
+test('actual regeneration replaces saved definitions and protects only edits made during execution',()=>{
  for(const mode of ['imported','saved','confirmed','edited','midrun','after-partial']) {
   const baseline=mode==='midrun'||mode==='after-partial'?blankRow():{...row(),expression:'TRIM(src.NAME)',rule:'Custom'};
   if(mode==='saved')baseline.manuallySaved=true;
@@ -215,7 +217,9 @@ test('actual sheet drafts preserve imported, saved, confirmed and midrun edited 
   if(mode==='midrun'||mode==='after-partial')next=slice.default(next,slice.updateMapping({id:'name',updates:{sourceColumn:'src.MANUAL',sourceColumns:['src.MANUAL'],expression:'UPPER(src.MANUAL)',rule:'Custom'}}));
   const before=next.mappings[0];
   next=applyDraft(next,draftResponse([{...option('bad','src.BAD'),validation_status:'invalid',validation_errors:['Unknown source']}]));
-  for(const key of ['sourceColumn','sourceColumns','expression','rule','aiReviewStatus','validation'])assert.deepEqual(next.mappings[0][key],before[key],mode+':'+key);
+  if(['midrun','after-partial'].includes(mode)) {
+   for(const key of ['sourceColumn','sourceColumns','expression','rule','aiReviewStatus','validation'])assert.deepEqual(next.mappings[0][key],before[key],mode+':'+key);
+  } else {assert.equal(next.mappings[0].sourceColumn,'src.BAD');assert.equal(next.mappings[0].aiReviewStatus,'unreviewed');assert.equal(next.mappings[0].aiUndoSnapshot.expression,baseline.expression);}
   if(!['midrun','after-partial'].includes(mode))assert.equal(next.mappings[0].aiCandidates.length,1);
  }
 });
@@ -407,6 +411,46 @@ test('source validation and row proofs survive canonical backend snapshot serial
 
 function expression(source,name){let found;function visit(node){if(ts.isVariableDeclaration(node)&&node.name.getText(source)===name)found=node.initializer;ts.forEachChild(node,visit);}visit(source);assert.ok(found,name);return found.getText(source);}
 function evaluate(source,bindings){const module={exports:{}};const js=ts.transpileModule('module.exports = '+source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;new Function('module',...Object.keys(bindings),js)(module,...Object.values(bindings));return module.exports;}
+test('Summary Publish Mapping uses the live receipt after the workspace is reopened',()=>{
+ const signatures=load(path.join(root,'features/sttm/shared/mapping-validation.ts'));
+ const file=path.join(root,'features/layout/app-header.tsx');
+ const header=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ let onPublish, publishDisabled;
+ function find(node) {
+  if(ts.isJsxSelfClosingElement(node)&&node.tagName.getText(header)==='BuilderContentHeader') {
+   onPublish=node.attributes.properties.find(item=>item.name?.text==='onPublish').initializer.expression;
+   publishDisabled=node.attributes.properties.find(item=>item.name?.text==='publishDisabled').initializer.expression;
+  }
+  ts.forEachChild(node,find);
+ }
+ find(header);
+ assert.ok(onPublish);
+ assert.ok(publishDisabled);
+ assert.doesNotMatch(header.getFullText(),/Compile & Validate required/);
+ const initial=state();
+ initial.sources=[table('D.S.SOURCE','SOURCE')];initial.drivingTableId='D.S.SOURCE';
+ initial.sqlValidatedSignature=signatures.computeMappingValidationSignature({...initial,projectId:'project'});
+ let current=reopenDraft(slice.snapshotFromState(initial,'manual.save'));
+ const actions=[];
+ const click=evaluate(onPublish.getText(header),{
+  store:{getState:()=>({sttmBuilder:current})},
+  isCurrentValidation:builder=>signatures.currentMappingIsValidated({...builder,projectId:builder.activeProjectId}),
+  setIsPublishModalOpen:()=>actions.push('publish'),
+  evaluateFirRecommendations:()=>null,dispatch:()=>{},
+ });
+ const disabled=builder=>evaluate(publishDisabled.getText(header),{
+  isMappingSqlValidated:signatures.currentMappingIsValidated({...builder,projectId:builder.activeProjectId}),
+ });
+ assert.equal(disabled({...current,sqlValidatedSignature:null}),true);
+ assert.equal(disabled(current),false);
+ click();
+ assert.deepEqual(actions,['publish']);
+ current={...current,mappingSql:'SELECT 2'};
+ assert.equal(disabled(current),true);
+ click();
+ assert.deepEqual(actions,['publish']);
+});
+
 const flowFile=path.join(root,'features/sttm/source-target/table-relationship-flow.tsx');
 const flow=ts.createSourceFile(flowFile,fs.readFileSync(flowFile,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const navigation=load(path.join(root,'features/sttm/mapping/review-navigation.ts'));
@@ -428,7 +472,7 @@ test('the join editor Save followed by its normal Close retains saved navigation
 test('opening the real recommendation hook only stores a scoped navigation intent, without dispatching source selection',()=>{
  const initial=state();initial.sources.push({...table('lookup'),isSelected:false});const before=JSON.stringify(initial);const writes=[];
  const file=path.join(root,'features/sttm/mapping/use-row-join-review.ts');const loaded=new Module(file,module);
- loaded.require=name=>name==='next/navigation'?{useRouter:()=>({push:url=>writes.push(url)})}:name.endsWith('sttm-builder-context')?{useSttmBuilderContext:()=>({...initial,fullData:{sources:[]},selectJoinReviewSources:()=>{throw new Error('Provisional selection was persisted');}})}:navigation;
+ loaded.require=name=>name.endsWith('mapping-review-model')?review:name==='next/navigation'?{useRouter:()=>({push:url=>writes.push(url)})}:name.endsWith('sttm-builder-context')?{useSttmBuilderContext:()=>({...initial,fullData:{sources:[]},selectJoinReviewSources:()=>{throw new Error('Provisional selection was persisted');}})}:navigation;
  loaded._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,file);
  const previous=global.window;global.window={location:{pathname:'/sttm/builder/mapping/mapping'},sessionStorage:{setItem:(key,value)=>writes.push(JSON.parse(value))}};
  try{loaded.exports.useRowJoinReview()(initial.mappings[0],{suggestion_id:'join-1',kind:'relationship',message:'Use known lookup',join_recommendation:{left_relation_id:'source',right_relation_id:'lookup'}});}finally{global.window=previous;}
@@ -436,10 +480,10 @@ test('opening the real recommendation hook only stores a scoped navigation inten
 });
 const filterFile=path.join(root,'features/sttm/source-target/filter-conditions.tsx');
 const filters=ts.createSourceFile(filterFile,fs.readFileSync(filterFile,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-function selectionValidator(){
- let resolve;const gates=[];const latest={current:'revision'};
- const bindings={validationRevision:'revision',validationSequence:{current:0},latestValidationRevision:latest,setValidatedGateKey:()=>{},requireSyncForNext:true,setSourcePreviewGate:gate=>gates.push(gate),isLoadingProjectAttributes:false,projectAttributesError:null,editablePreviewSql:'SELECT 1',setPreviewValidation:()=>{},setValidatedPreview:()=>{},effectiveSqlCatalog:[],drivingTableId:null,relationships:[],rootGroups:[],setIsValidatingPreview:()=>{},dbService:{validateDerivedSource:()=>new Promise(done=>{resolve=done;})},sourceValidationSignature:'context',previewGateKey:'preview',hasPreviewChanges:false,getApiErrorMessage:error=>error.message};
- const validate=evaluate(expression(filters,'handleValidatePreviewSql'),bindings);return{validate,gates,latest,complete:result=>resolve(result)};
+function selectionValidator(overrides = {}){
+ let resolve;const gates=[];const messages=[];const submitted=[];const latest={current:'revision'};
+ const bindings={validationRevision:'revision',validationSequence:{current:0},latestValidationRevision:latest,setValidatedGateKey:()=>{},requireSyncForNext:true,setSourcePreviewGate:gate=>gates.push(gate),requiresProjectValues:false,isLoadingProjectAttributes:false,projectAttributesError:null,editablePreviewSql:'SELECT 1',setPreviewValidation:message=>messages.push(message),setValidatedPreview:()=>{},effectiveSqlCatalog:[],drivingTableId:null,relationships:[],rootGroups:[],setIsValidatingPreview:()=>{},dbService:{validateDerivedSource:payload=>{submitted.push(payload.sql_text);return new Promise(done=>{resolve=done;});}},latestReceipt:{current:{contextSignature:'context',previewKey:'preview'}},hasPreviewChanges:false,getApiErrorMessage:error=>error.message,...load(path.join(root,'features/sttm/mapping/project-attribute-utils.ts')),...overrides};
+ const validate=evaluate(expression(filters,'handleValidatePreviewSql'),bindings);return{validate,gates,latest,messages,submitted,complete:result=>resolve(result)};
 }
 test('the real selection validator ignores a late successful response from an older SQL/dependency revision',async()=>{
  const validator=selectionValidator();const request=validator.validate();validator.latest.current='newer-revision';validator.complete({valid:true,preview_rows:[]});assert.equal(await request,false);assert.equal(validator.gates.some(gate=>gate.persist&&gate.validated),false);
@@ -448,18 +492,117 @@ test('selection validation persists its exact successful revision and stores fai
  for(const valid of [true,false]){const validator=selectionValidator();const request=validator.validate();validator.complete({valid,preview_rows:[]});assert.equal(await request,valid);const receipt=validator.gates.findLast(gate=>gate.persist);assert.deepEqual(receipt,{validated:valid,synced:valid,contextSignature:'context',previewKey:'preview',persist:true});}
 });
 
+test('plain Selection SQL validates during a Values failure; named Values bind only in executable SQL',async()=>{
+ const plain=selectionValidator({isLoadingProjectAttributes:true,projectAttributesError:'offline'});
+ const request=plain.validate();assert.deepEqual(plain.submitted,['SELECT 1']);
+ plain.complete({valid:true});assert.equal(await request,true);
+ const values=[{attribute_name:'NAME',attribute_type:'VARCHAR',attribute_value:"O'Malley"}];
+ const sql="SELECT $name, '$other' -- $ignored";
+ const bound=selectionValidator({requiresProjectValues:true,projectAttributes:values,editablePreviewSql:sql});
+ const checked=bound.validate();assert.deepEqual(bound.submitted,["SELECT 'O''Malley', '$other' -- $ignored"]);
+ bound.complete({valid:true});assert.equal(await checked,true);
+ const missing=selectionValidator({requiresProjectValues:true,projectAttributes:[],editablePreviewSql:sql});
+ assert.equal(await missing.validate(),false);assert.equal(missing.submitted.length,0);
+ assert.match(missing.messages.at(-1).message,/\$NAME/);assert.doesNotMatch(missing.messages.at(-1).message,/OTHER|IGNORED/);
+});
+
+
 function effectContaining(source,text){let result;function visit(node){if(ts.isCallExpression(node)&&/^(React\.)?useEffect$/.test(node.expression.getText(source))&&node.arguments[0]?.getText(source).includes(text))result=node.arguments[0].getText(source);ts.forEachChild(node,visit);}visit(source);assert.ok(result,text);return result;}
 test('the selection gate restores a saved valid context on navigation and cancel, and rejects changed dependencies or failures',()=>{
  const effect=effectContaining(filters,'const restored');
- const run=changes=>{const gates=[];const keys=[];evaluate(effect,{requireSyncForNext:true,syncApplied:false,sourceValidationSignature:'current',previewGateKey:'preview',isSyncingPreview:false,hasPreviewChanges:false,isLoadingProjectAttributes:false,projectAttributesError:null,sourceValidation:{contextSignature:'current',valid:true,synced:true},validatedGateKey:null,setValidatedGateKey:key=>keys.push(key),setSourcePreviewGate:gate=>gates.push(gate),setSyncApplied:()=>{},...changes})();return{gates,keys};};
+ const run=changes=>{const gates=[];const keys=[];evaluate(effect,{requireSyncForNext:true,syncApplied:false,sourceValidationSignature:'current',previewGateKey:'preview',isSyncingPreview:false,hasPreviewChanges:false,requiresProjectValues:true,isLoadingProjectAttributes:false,projectAttributesError:null,sourceValidation:{contextSignature:'current',valid:true,synced:true},validatedGateKey:null,setValidatedGateKey:key=>keys.push(key),setSourcePreviewGate:gate=>gates.push(gate),setSyncApplied:()=>{},...changes})();return{gates,keys};};
  assert.equal(run({}).gates.at(-1).validated,true);
  assert.equal(run({hasPreviewChanges:true}).gates.at(-1).validated,false);
  assert.equal(run({sourceValidationSignature:'edited'}).gates.at(-1).validated,false);
  assert.equal(run({sourceValidation:{contextSignature:'current',valid:false,synced:false}}).gates.at(-1).validated,false);
  assert.equal(run({sourceValidation:null}).gates.at(-1).validated,false);
- assert.equal(run({isLoadingProjectAttributes:true}).gates.at(-1).validated,false);
+ assert.equal(run({isLoadingProjectAttributes:true}).gates.length,0,'background hydration preserves the existing gate');
  assert.equal(run({previewGateKey:'reopened-preview'}).gates.at(-1).validated,true);
  assert.equal(run({}).gates.at(-1).validated,true,'cancel to the original context restores eligibility');
+});
+test('source SQL stays validated after selecting a target or unused table, and expires when an executable join or SQL changes',()=>{
+ const initial=state([]);
+ initial.targets[0].isSelected=false;
+ initial.sourceQuerySql='SELECT NAME FROM D.S.source';
+ const current=context.sourcePreparationSignature(initial);
+ const validated=slice.default(initial,slice.setSourceValidation({contextSignature:current,previewKey:'confirmed',valid:true,synced:true}));
+ const target=slice.default(validated,slice.selectTarget({tableId:'target'}));
+ const extra={...target,sources:[...target.sources,table('unused')]};
+ assert.equal(target.targets[0].isSelected,true);
+ assert.equal(context.sourcePreparationSignature(target),current);
+ assert.equal(context.sourcePreparationSignature(extra),current);
+ assert.equal(context.sourcePreparationSignature({...extra,validationValuesSignature:'unused-value-changed'}),current);
+ assert.deepEqual(target.sourceValidation,validated.sourceValidation);
+ const join={id:'used',leftTableId:'source',rightTableId:'unused',joinType:'LEFT',conditions:[{leftColumn:'ID',rightColumn:'ID'}]};
+ assert.notEqual(context.sourcePreparationSignature({...extra,relationships:[join]}),current);
+ assert.notEqual(context.sourcePreparationSignature({...extra,sourceQuerySql:extra.sourceQuerySql+' WHERE ID = 1'}),current);
+ const named={...extra,sourceQuerySql:extra.sourceQuerySql+' WHERE NAME = $Firm'};
+ assert.notEqual(context.sourcePreparationSignature(named),context.sourcePreparationSignature({...named,validationValuesSignature:'changed'}));
+});
+function sharedDefinitionState() {
+ const initial=state([]);
+ initial.derivedSources=[
+  {id:'definition',sourceName:'Users',isSelected:false,sqlText:'SELECT ID FROM D.S.USERS',definitionSql:'SELECT ID FROM D.S.USERS',queryScope:{name:'Users'},parentDerivedSourceIds:[]},
+  {id:'occurrence',sourceName:'u',isSelected:true,definitionSourceId:'definition'},
+  {id:'library',sourceName:'Unused',isSelected:false,sqlText:'SELECT 99'},
+ ];
+ initial.drivingTableId='occurrence';
+ return initial;
+}
+for(const [name,signature] of Object.entries({selection:context.selectionValidationSignature,source:context.sourcePreparationSignature})) {
+ test(`${name} signature includes shared definition SQL, bindings and semantics but excludes unrelated library edits`,()=>{
+  const initial=sharedDefinitionState();const before=signature(initial);
+  for(const updates of [{sqlText:'SELECT ID + 1 AS ID FROM D.S.USERS'},{definitionSql:'SELECT ID + 1 AS ID FROM D.S.USERS'},
+   {queryScope:{name:'Renamed'}},{sourceName:'Renamed'},{outputColumns:[{name:'ID',data_type:'VARCHAR'}]},
+   {columnSemantics:[{name:'ID',expression:'ID + 1'}]},{parentDerivedSourceIds:['library']}]) {
+   const edited=structuredClone(initial);Object.assign(edited.derivedSources[0],updates);
+   assert.notEqual(signature(edited),before,JSON.stringify(updates));
+  }
+  const edited=structuredClone(initial);edited.derivedSources[2].sqlText='SELECT 100';
+  assert.equal(signature(edited),before,'unrelated library is not executable');
+  edited.derivedSources.push({...edited.derivedSources[0],id:'replacement'});
+  edited.derivedSources[1].definitionSourceId='replacement';
+  assert.notEqual(signature(edited),before,'occurrence binding is executable');
+ });
+}
+test('late source validation receipt after shared definition edit is rejected by the real reducer',()=>{
+ const initial=sharedDefinitionState();const old=context.sourcePreparationSignature(initial);
+ initial.derivedSources[0].sqlText='SELECT ID + 1 AS ID FROM D.S.USERS';
+ const rejected=slice.default(initial,slice.setSourceValidation({contextSignature:old,previewKey:'old',valid:true,synced:true}));
+ assert.equal(rejected.sourceValidation,null);
+ const current=context.sourcePreparationSignature(rejected);
+ const accepted=slice.default(rejected,slice.setSourceValidation({contextSignature:current,previewKey:'new',valid:true,synced:true}));
+ assert.equal(accepted.sourceValidation.contextSignature,current);
+});
+test('delayed production SQL apply rejects a shared definition edit without mutating the workspace',async()=>{
+ const initial=sharedDefinitionState();let complete;const applied=[];
+ const callback=evaluate(ts.createSourceFile('callback.ts',expression(flow,'handleApplyPreviewSql'),ts.ScriptTarget.Latest,true).statements[0].expression.arguments[0].getText(),{
+  sourcePreparationSignature:context.sourcePreparationSignature,sourceStore:{getState:()=>({sttmBuilder:initial})},
+  tables:undefined,onJoinsChange:undefined,sourceApplySequence:{current:0},activeSttmId:'mapping',sourceApplyMapping:{current:'mapping'},
+  api:{post:()=>new Promise(resolve=>{complete=resolve;})},
+  derivedParseDescriptors:load(path.join(root,'features/sttm/shared/derived-source-closure.ts')).derivedParseDescriptors,
+  derivedSources:initial.derivedSources,allPhysicalTables:[],
+  buildSqlUploadWorkspace:()=>({sourceTableFqns:[],derivedSources:[],relationships:[]}),
+  applyParsedSqlWorkspace:value=>applied.push(value),
+ });
+ const pending=callback('SELECT 1');initial.derivedSources[0].sqlText='SELECT ID + 1 AS ID FROM D.S.USERS';
+ complete({data:{source_tables:[]}});
+ await assert.rejects(pending,/workspace changed/);assert.equal(applied.length,0);
+});
+test('source preparation tracks Values referenced only inside a shared definition',()=>{
+ const initial=sharedDefinitionState();initial.derivedSources[0].sqlText='SELECT $Firm AS ID';
+ assert.notEqual(context.sourcePreparationSignature(initial),context.sourcePreparationSignature({...initial,validationValuesSignature:'changed'}));
+});
+test('Firm Value hydration updates imported rows without creating manual edits or dropping confidence',()=>{
+ const initial=state([{...row(),id:'upload:FIRM:0',targetColumn:'FIRM',mappingMode:'attribute',
+   attributeName:'Firm',constantValue:'old',sourceType:null,confidenceScore:1}]);
+ const updates={constantValue:'current',sourceType:'VARCHAR'};
+ const hydrated=slice.default(initial,slice.updateMapping({id:'upload:FIRM:0',updates,options:{skipDirtyTracking:true}}));
+ assert.equal(hydrated.mappings[0].constantValue,'current');
+ assert.equal(hydrated.mappings[0].confidenceScore,1);
+ assert.deepEqual(hydrated.pendingManualEditSnapshots,{});
+ const grid=fs.readFileSync(path.join(root,'features/sttm/mapping/source-target-attribute-mapping.tsx'),'utf8');
+ assert.match(grid,/updateMapping\(row\.id, updates, \{ skipDirtyTracking: true \}\)/);
 });
 test('filter/query hydration effects do not emit persisted edits on mount; user revisions still emit once',()=>{
  const filterEffect=effectContaining(filters,'onChangeRef.current?.');const queryEffect=effectContaining(filters,'onQueryChangeRef.current?.');
@@ -469,19 +612,53 @@ test('filter/query hydration effects do not emit persisted edits on mount; user 
  filterEditRevision.current=1;queryEditRevision.current=1;filter();query();filter();query();assert.deepEqual(writes,['filters','query']);
 });
 
-test('backend reopen preserves the exact selection receipt and row status for physical joins and CTE contexts',()=>{
+test('backend reopen preserves source and publish validation for unchanged physical and CTE queries',()=>{
+ const signatures=load(path.join(root,'features/sttm/shared/mapping-validation.ts'));
+ const validationInput=builder=>({...builder,projectId:builder.activeProjectId,semanticContext:builder.semanticContextItems});
  for(const derived of [false,true,'cte-only']){
   const initial=state();initial.sources=[table('D.S.ACCOUNTS','ACCOUNTS'),table('D.S.LOOKUP','LOOKUP')];initial.targets=[table('D.S.TARGET','TARGET')];initial.drivingTableId='D.S.ACCOUNTS';
   initial.relationships=[{id:'existing',leftTableId:'D.S.ACCOUNTS',rightTableId:'D.S.LOOKUP',joinType:'LEFT',conditions:[{leftColumn:'ID',rightColumn:'ID',operator:'='}]}];
   initial.sourceQuerySql='SELECT * FROM D.S.ACCOUNTS LEFT JOIN D.S.LOOKUP ON ACCOUNTS.ID = LOOKUP.ID';
   if(derived){initial.derivedSources=[{id:'sql-cte:cte',sourceName:'authored_cte',isSelected:true,sqlText:'SELECT NAME FROM D.S.ACCOUNTS',joins:[],filters:[],columns:[{name:'NAME',type:'VARCHAR'}]}];initial.drivingTableId='sql-cte:cte';}
   if(derived==='cte-only'){initial.sources=[];initial.relationships=[];initial.derivedSources[0].sqlText="SELECT 'Name' AS NAME";initial.sourceQuerySql="WITH authored_cte AS (SELECT 'Name' AS NAME) SELECT * FROM authored_cte";}
-  const signature=context.selectionValidationSignature(initial);initial.sourceValidation={contextSignature:signature,previewKey:'validated',valid:true,synced:true};initial.mappings[0].validation=validation.validatedRow(initial.mappings[0],signature);
-  const snapshot=slice.snapshotFromState(initial,'manual.save');const args={projectId:'project',sttmId:'mapping'};
-  let reopened=slice.default(undefined,slice.openSttmFromBackend.pending('open',args));
-  reopened=slice.default(reopened,slice.openSttmFromBackend.fulfilled({projectId:'project',sttmId:'mapping',detail:{latest_snapshot:snapshot,sources:[],mapping_rows:snapshot.mapping_rows,sttm:{sttm_name:'Saved mapping',project_id:'project'},project:{project_name:'Project'}}},'open',args));
-  assert.equal(context.selectionValidationSignature(reopened),signature,derived?'CTE dependencies':'physical dependencies');assert.deepEqual(reopened.sourceValidation,initial.sourceValidation);assert.equal(reopened.mappings[0].status,'MAPPED');
+  const signature=context.selectionValidationSignature(initial);
+  initial.sourceValidation={contextSignature:context.sourcePreparationSignature(initial),previewKey:'validated',valid:true,synced:true};
+  initial.mappings[0].validation=validation.validatedRow(initial.mappings[0],signature);
+  initial.mappingSql=initial.sourceQuerySql;
+  initial.mappingPreviewSql=initial.mappingSql;
+  initial.mappingSqlVariant='original';
+  initial.compiledMappingSql=initial.mappingSql;
+  initial.compiledMappingPreviewSql=initial.mappingSql;
+  initial.compiledMappingScriptSql=initial.mappingSql;
+  initial.compiledMappingReady=true;
+  initial.compiledMappingContextHash='sha256:'+ 'a'.repeat(64);
+  initial.sourceAttributeGroups=[{qualifiedName:'D.S.ACCOUNTS',columns:[{name:'ID',type:'NUMBER'}]}];
+  initial.targetAttributeGroup={qualifiedName:'D.S.TARGET',columns:[{name:'NAME',type:'VARCHAR'}]};
+  initial.sqlValidatedSignature=signatures.computeMappingValidationSignature(validationInput(initial));
+  const snapshot=slice.snapshotFromState(initial,'manual.save');
+  const reopened=reopenDraft(snapshot);
+  assert.equal(context.selectionValidationSignature(reopened),signature,derived?'CTE dependencies':'physical dependencies');
+  assert.equal(signatures.currentMappingIsValidated(validationInput(reopened)),true,String(derived));
+  assert.equal(signatures.currentMappingIsValidated(validationInput({...reopened,compiledMappingScriptSql:'SELECT 2'})),false);
+  if (reopened.relationships.length) {
+   const changed=structuredClone(reopened);
+   changed.relationships[0].conditions[0].rightColumn='OTHER_ID';
+   assert.equal(signatures.currentMappingIsValidated(validationInput(changed)),false);
+  }
+  assert.equal(context.sourcePreparationSignature(reopened),initial.sourceValidation.contextSignature);
+  assert.deepEqual(reopened.sourceValidation,initial.sourceValidation);assert.equal(reopened.mappings[0].status,'MAPPED');
  }
+});
+
+test('publish validation tracks referenced project Values and still accepts an exact legacy receipt',()=>{
+ const signatures=load(path.join(root,'features/sttm/shared/mapping-validation.ts'));
+ const initial={...state(),projectId:'project',mappingSql:'SELECT $Firm',validationValuesSignature:'previous'};
+ initial.sqlValidatedSignature=signatures.computeMappingValidationSignature(initial);
+ assert.equal(signatures.currentMappingIsValidated(initial),true);
+ assert.equal(signatures.currentMappingIsValidated({...initial,validationValuesSignature:'fresh'}),false);
+ initial.sqlValidatedSignature=signatures.computeMappingValidationRequestSignature(initial);
+ assert.equal(signatures.currentMappingIsValidated(initial),true);
+ assert.equal(signatures.currentMappingIsValidated({...initial,mappingSql:'SELECT 2'}),false);
 });
 
 function reopenDraft(snapshot, normalizedOnly=false) {
@@ -512,7 +689,8 @@ test('invalid explicit manual save remains owned through snapshot and normalized
    for(const key of ['expression','sourceColumns','sourceDependencies','proposedSqlSource','confidenceScore','confidenceReason','aiCandidates','draftIssues','manuallySaved','manuallyEditedAfterAutoMap'])assert.deepEqual(actual[key],saved[key],key);
    assert.equal(actual.status,'MAPPED');assert.notEqual(actual.validation?.result,'valid');assert.notEqual(actual.validation?.result,'valid');assert.notEqual(actual.aiReviewStatus,'confirmed');
    assert.equal(actual.reconciliationWarnings.length,1);assert.match(actual.reconciliationWarnings[0],/missing.NAME/);
-   assert.ok(review.guidanceForRow(actual).some(item=>item.message==='Missing Value'));
+   assert.ok(!review.guidanceForRow(actual).some(item=>item.message==='Missing Value'));
+ assert.ok(actual.validation?.error || actual.draftIssues?.length || actual.reconciliationWarnings?.length, 'manual validation remains recorded independently of AI suggestions');
    initial=slice.default(initial,slice.hydrateBuilderSession(JSON.parse(JSON.stringify(initial))));
   }
   const delivered=applyDraft(initial,draftResponse([option('new','D.S.ACCOUNTS.NAME')]));
@@ -548,4 +726,138 @@ test('working SQL keeps unresolved evidence IDs out of projections while preserv
   {...blankRow('ready','READY'),sourceColumns:['a.NAME']} ]});
  assert.match(sql,/-- Pending ID:/);assert.doesNotMatch(sql,/src:unknown\.NAME AS/);
  assert.match(sql,/'src:customer' AS LITERAL/);assert.match(sql,/a.NAME AS READY/);
+});
+
+test('working SQL combines live mappings with the selected CTEs, joins and a single outer clause list',()=>{
+ const utils=load(path.join(root,'features/sttm/mapping/mapping-utils.ts'));
+ const sourceQuerySql="WITH prepared AS (SELECT * FROM D.S.SOURCE WHERE ID > 0)\nSELECT * FROM prepared src LEFT JOIN D.S.LOOKUP l ON src.ID = l.ID WHERE src.ID > 1 LIMIT 7";
+ const params={sourceQuerySql,sourceFilterSql:'src.ID > 2',sourceOrderBySql:'src.ID',sourceQueryModifiers:{distinct:'DISTINCT',limit:'LIMIT 10'}};
+ const sql=utils.buildWorkingMappingSql({...params,mappings:[{...row(),expression:'CASE WHEN l.ID IS NULL THEN src.NAME ELSE l.NAME END'}]});
+ assert.match(sql,/WITH prepared AS/);
+ assert.match(sql,/SELECT DISTINCT\s+CASE WHEN l.ID IS NULL THEN src.NAME ELSE l.NAME END AS NAME/);
+ assert.match(sql,/LEFT JOIN D.S.LOOKUP l ON src.ID = l.ID/);
+ assert.match(sql,/WHERE\s+src.ID > 2\s+ORDER BY\s+src.ID\s+LIMIT 10/);
+ assert.doesNotMatch(sql,/src.ID > 1|LIMIT 7/);
+ assert.match(utils.buildWorkingMappingSql({...params,mappings:[]}),/SELECT DISTINCT\s+\*\s+FROM prepared/);
+});
+
+test('assistant requests use current relationships and mappings after the stored SQL becomes stale',()=>{
+ const initial=state();
+ initial.sourceQuerySql='SELECT * FROM D.S.SOURCE src';
+ initial.mappingSql='SELECT OLD_NAME FROM D.S.SOURCE';
+ initial.compiledMappingSql=initial.mappingSql;
+ initial.compiledMappingScriptSql=initial.mappingSql;
+ initial.compiledMappingReady=true;
+ initial.compiledMappingDisplayKey=slice.compiledSqlDisplayKey(initial);
+ assert.equal(slice.selectAssistantMappingSql(initial).mappingSql,initial.mappingSql);
+ const changed={...initial, sourceQuerySql:'SELECT * FROM D.S.SOURCE src LEFT JOIN D.S.LOOKUP l ON src.ID = l.ID',
+  mappings:[{...row(),expression:'COALESCE(l.NAME, src.NAME)'}]};
+ const snapshot=slice.snapshotFromState(changed,'assistant.requested');
+ assert.match(snapshot.mapping_sql,/COALESCE\(l.NAME, src.NAME\) AS NAME/);
+ assert.match(snapshot.mapping_sql,/LEFT JOIN D.S.LOOKUP l ON src.ID = l.ID/);
+ assert.doesNotMatch(snapshot.mapping_sql,/OLD_NAME/);
+ assert.equal(snapshot.compiled_mapping_sql,null);
+ assert.equal(snapshot.compiled_mapping_ready,false);
+});
+
+test('calculated confidence survives local revalidation without repeated caps or a model score',()=>{
+ const sheet=load(path.join(root,'features/sttm/mapping/sheet-candidates.ts'));
+ const candidate={...option(),original_confidence_score:null,confidence_score:.82,adjusted_confidence_score:.82,
+  confidence_policy_version:'evidence-v1',confidence_provenance:{score_source:'backend_evidence_fallback',evidence_estimate:.82},
+  scoring_policy_version:sheet.DRAFT_SCORING_POLICY,scoring_issues:[]};
+ assert.equal(sheet.candidateConfidence(candidate),.82);
+ const failed=sheet.refreshCandidateValidation(candidate,{reason:'missing source',category:'source'});
+ assert.equal(sheet.candidateConfidence(failed),.49);
+ const restored=sheet.refreshCandidateValidation(failed);
+ assert.equal(sheet.candidateConfidence(restored),.82);
+ assert.equal(sheet.refreshCandidateValidation(restored).confidence_score,.82);
+ assert.equal(restored.original_confidence_score,null);
+});
+
+
+test('source hydration bounds batches, retains partial successes and clears per-table errors after retry',async()=>{
+ const initial=state();initial.sources=Array.from({length:57},(_,i)=>table(`source${i}`,`T${i}`));
+ const current=store(initial);let active=0,maxActive=0;const sizes=[];let failing=true;
+ attributesResult=async names=>{sizes.push(names.length);active++;maxActive=Math.max(maxActive,active);try{
+  await new Promise(resolve=>setTimeout(resolve,1));
+  if(failing&&names.includes('D.S.T27'))throw new Error('inaccessible table');
+  return names.map(name=>({table:{database:'D',schema:'S',table:name.split('.')[2]},columns:[{column_name:'ID',data_type:'NUMBER'}]}));
+ }finally{active--;}};
+ await current.dispatch(slice.fetchAttributes({qualifiedNames:initial.sources.map(table=>table.qualifiedName),side:'source'}));
+ let result=current.getState().sttmBuilder;
+ assert.equal(result.sourceAttributeGroups.length,56);assert.equal(result.attributeErrors['D.S.T27'],'inaccessible table');
+ assert.ok(sizes.every(size=>size<=25));assert.ok(maxActive<=2);
+ failing=false;await current.dispatch(slice.fetchAttributes({qualifiedNames:['D.S.T27'],side:'source'}));
+ result=current.getState().sttmBuilder;assert.equal(result.sourceAttributeGroups.length,57);assert.equal(result.attributeErrors['D.S.T27'],undefined);
+});
+
+test('catalog count hydration preserves zero counts and ignores results after mapping changes',async()=>{
+ const current=store(state());let release;
+ tablesResult=async()=>[{table_name:'source',row_count:0,column_count:37}];
+ await current.dispatch(slice.fetchSelectedTableCounts(['D.S.source']));
+ assert.equal(current.getState().sttmBuilder.sources[0].rows,'0');assert.equal(current.getState().sttmBuilder.sources[0].columns,37);
+ const delayed=store(state());tablesResult=()=>new Promise(resolve=>{release=resolve;});
+ const task=delayed.dispatch(slice.fetchSelectedTableCounts(['D.S.source']));
+ delayed.dispatch(slice.openSttmFromBackend.pending('next',{sttmId:'different'}));
+ release([{table_name:'source',row_count:999,column_count:99}]);await task;
+ assert.equal(delayed.getState().sttmBuilder.sources.length,0);
+});
+
+test('metadata loading stays active until every concurrent request finishes',async()=>{
+ const current=store(state());const releases={};
+ attributesResult=names=>new Promise(resolve=>{releases[names[0]]=()=>resolve(names.map(name=>({table:{database:'D',schema:'S',table:name.split('.')[2]},columns:[{column_name:'ID',data_type:'NUMBER'}]})));});
+ const first=current.dispatch(slice.fetchAttributes({qualifiedNames:['D.S.first'],side:'source'}));
+ const second=current.dispatch(slice.fetchAttributes({qualifiedNames:['D.S.second'],side:'source'}));
+ releases['D.S.first']();await first;
+ assert.equal(current.getState().sttmBuilder.loadState.attributes,'loading');
+ releases['D.S.second']();await second;
+ assert.equal(current.getState().sttmBuilder.loadState.attributes,'success');
+});
+
+test('SQL upload preserves projections through target selection, column binding and reopen', () => {
+ const {buildSqlUploadWorkspace}=load(path.join(root,'features/sttm/mapping/sql-upload-workspace.ts'));
+ const sql='SELECT UPPER(a.NAME) AS "xxxTargetColumn", a.ID, a.NAME AS NOT_A_TARGET FROM D.S.SOURCE a';
+ const upload={asset_id:'test',import_preview:{sql,mapping_rows:[]},parsed_summary:{
+  source_tables:['D.S.SOURCE'],outer_relation_aliases:{A:'D.S.SOURCE'},
+  column_mappings:[
+   {target_alias:'xxxTargetColumn',target_sql_name:'"xxxTargetColumn"',source_columns:['A.NAME'],transformation:'UPPER(a.NAME)'},
+   {target_alias:'ID',target_sql_name:'ID',source_columns:['A.ID']},
+   {target_alias:'NOT_A_TARGET',target_sql_name:'NOT_A_TARGET',source_columns:['A.NAME']},
+  ],
+ }};
+ const destination={...table('D.S.TARGET','TARGET'),isSelected:false};
+ for (const targetName of [null,'TARGET']) {
+  const workspace=buildSqlUploadWorkspace({...upload,parsed_summary:{...upload.parsed_summary,target_table:targetName}});
+  assert.equal(workspace.targetTableFqn,null);
+  let current=slice.default({...state([]),sources:[],targets:[]},slice.applyParsedSqlWorkspace(workspace));
+  current=reopenDraft(JSON.parse(JSON.stringify(slice.snapshotFromState(current,'import.completed'))));
+  assert.equal(slice.selectAuthoredSqlIsCurrent(current),true,'upload is current after reopen before selection');
+  current={...current,targetDatabases:[{schemas:[{tables:[destination]}]}]};
+  current=slice.default(current,slice.selectTarget({tableId:destination.tableId}));
+  assert.equal(slice.selectAuthoredSqlIsCurrent(current),true,'upload is current after target selection');
+  current={...current,targetAttributeGroup:{qualifiedName:destination.qualifiedName,columns:[]}};
+  current=slice.default(current,slice.ensureTargetMappings(['TARGETCOLUMN','ID','NEW_COLUMN'].map(column=>({
+   ...blankRow(),id:column,targetColumn:column,targetType:column==='ID'?'NUMBER':'VARCHAR',
+  }))));
+  const assertMapping=value=>{
+   const rows=Object.fromEntries(value.mappings.map(row=>[row.targetColumn,row]));
+   assert.deepEqual(Object.keys(rows).sort(),['ID','NEW_COLUMN','TARGETCOLUMN']);
+   assert.equal(rows.TARGETCOLUMN.status,'MAPPED');
+   assert.equal(rows.TARGETCOLUMN.rule,'Custom');
+   assert.equal(rows.TARGETCOLUMN.confidenceScore,1);
+   assert.equal(rows.ID.confidenceScore,1);
+   assert.equal(rows.NEW_COLUMN.confidenceScore ?? null,null);
+   assert.match(rows.TARGETCOLUMN.expression,/UPPER\(/i);
+   assert.equal(rows.ID.status,'MAPPED');
+   assert.equal(rows.ID.targetType,'NUMBER');
+   assert.equal(rows.NEW_COLUMN.status,'UNMAPPED');
+   assert.equal(value.mappingSql,sql);
+   assert.equal(slice.selectAuthoredSqlIsCurrent(value),false,"raw SQL with removed aliases must not be shown as current");
+  };
+  assertMapping(current);
+  assertMapping(reopenDraft(JSON.parse(JSON.stringify(slice.snapshotFromState(current,'workspace.autosaved')))));
+  const retargeted=slice.default(current,slice.selectTarget({tableId:'D.S.DIFFERENT'}));
+  assert.equal(retargeted.mappings.length,0);
+  assert.equal(retargeted.mappingSql,'');
+ }
 });

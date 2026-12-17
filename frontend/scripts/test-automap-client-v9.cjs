@@ -64,7 +64,7 @@ test('completion counts distinguish newly applied mappings from unaccepted evide
   helpers.applyAutoMapResponseToState(state,result);
   const counts=helpers.autoMapCompletionCounts(state,['NAME','NEW','REVIEW','UNKNOWN'],'run-one',1);
   assert.deepEqual(counts,{newMappings:1,newProposals:1,replacementProposals:1,preservedDefinitions:1,unresolved:2});
-  assert.match(helpers.autoMapCompletionMessage(4,counts),/1 new draft mappings applied, 1 new proposals, 1 replacement proposals/);
+  assert.match(helpers.autoMapCompletionMessage(4,counts),/1 new mappings applied, 1 new proposals, 1 replacement proposals/);
 });
 test('completion counts exclude old proposals from a different run or unchecked targets',()=>{
   const state=stateFor(imported(),blank('NEW'));begin(state,['NAME']);
@@ -88,8 +88,8 @@ test('selection sidebar exposes a single Auto-map action with the checked/all sc
   const source=fs.readFileSync(path.join(__dirname,'../src/features/sttm/mapping/source-target-attribute-list.tsx'),'utf8');
   assert.match(source,/const autoLabel = "Auto-map"/);
   assert.doesNotMatch(source,/>Retry unresolved<|>Reevaluate all</);
-  assert.match(source,/Only \$\{checkedRows.length\} checked targets/);
-  assert.match(source,/All targets reevaluated. Existing definitions stay/);
+  assert.match(source,/Only \$\{checkedRows.length\} checked target/);
+  assert.match(source,/All targets reevaluated. Supported drafts replace current definitions/);
   const state=stateFor(imported(),blank('NEW'));assert.deepEqual(helpers.autoMapScope(state).names,['NAME','NEW']);
   state.selectedMappingIds=['NAME'];const scope=helpers.autoMapScope(state);
   assert.deepEqual(scope.names,['NAME']);assert.deepEqual(scope.existing,['NAME']);assert.equal(scope.mode,'reeval_selected');

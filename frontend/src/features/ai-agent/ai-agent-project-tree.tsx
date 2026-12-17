@@ -1,9 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { TextField } from "@mui/material";
+import { fetchAssistantConversationHistory, setAssistantConversationArchived, type ServerAssistantConversation } from "@/services/migrationAgentService";
+import { cacheRevision } from "@/services/session-cache-scope";
 import {
   AiaBox,
   AiaDivider,
+  AiaButton,
+  AiaDialog,
+  AiaDialogTitle,
+  AiaDialogContent,
   AiaIconButton,
   AiaMenu,
   AiaMenuItem,
@@ -18,6 +25,8 @@ import {
   EditNoteRoundedIcon,
   FolderOpenIcon,
   FolderOutlinedIcon,
+  ArchiveOutlinedIcon,
+  SearchRoundedIcon,
   KeyboardArrowDownRoundedIcon,
   KeyboardArrowRightRoundedIcon,
   MoreHorizIcon,
@@ -26,9 +35,11 @@ import {
   SettingsOutlinedIcon,
 } from "@/utils/icons";
 
-export const GENERAL_PROJECT_VALUE = "general";
+import { GENERAL_PROJECT_VALUE } from "./ai-chat-layout-constants";
+export { GENERAL_PROJECT_VALUE } from "./ai-chat-layout-constants";
 
 const PROJECT_PREVIEW_LIMIT = 5;
+const RECENT_CHAT_PREVIEW_LIMIT = 8;
 const PINNED_PROJECTS_STORAGE_KEY = "ai-agent-pinned-project-ids";
 
 const ellipsisSx = {
@@ -43,6 +54,25 @@ const sectionHeadingTextSx = {
   letterSpacing: 0,
   color: "#475569",
 } as const;
+
+function ShowMoreRows({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  return (
+    <AiaBox component="button" type="button" aria-expanded={expanded} onClick={onToggle}
+      sx={{
+        border: "none",
+        background: "transparent",
+        cursor: "pointer",
+        px: 1,
+        py: 0.55,
+        color: "#94A3B8",
+        fontSize: 12,
+        fontWeight: 600,
+        "&:hover": { color: "#64748B" },
+      }}>
+      {expanded ? "See less" : "See more"}
+    </AiaBox>
+  );
+}
 
 function loadPinnedProjectIds(): string[] {
   if (typeof window === "undefined") return [];
@@ -78,15 +108,170 @@ type ChatListItem = {
   session: StoredChatSession;
 };
 
+type ChatActions = {
+  onDeleteSession: (session: StoredChatSession) => void;
+  onPinSession: (session: StoredChatSession) => Promise<void>;
+  onArchiveSession: (session: StoredChatSession) => Promise<void>;
+};
+
+function ChatTreeRow({ session, active, onSelect, actions }: {
+  session: StoredChatSession; active: boolean; onSelect: () => void; actions: ChatActions;
+}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function apply(action: (session: StoredChatSession) => Promise<void>) {
+    setAnchor(null);
+    setError(null);
+    void action(session).catch(failure => {
+      setError(failure instanceof Error ? failure.message : "The chat could not be updated.");
+    });
+  }
+
+  return (
+    <>
+      <AiaBox sx={{
+        display: "flex", alignItems: "center", borderRadius: "6px",
+        backgroundColor: active ? "#E8EEF7" : "transparent",
+        "&:hover, &:focus-within": { backgroundColor: active ? "#E8EEF7" : "#F3F4F6" },
+        "&:hover .chat-actions, &:focus-within .chat-actions": { opacity: 1 },
+        "@media (hover: none)": { "& .chat-actions": { opacity: 1 } },
+      }}>
+        <AiaBox component="button" type="button" title={session.title} onClick={onSelect}
+          sx={{ flex: 1, minWidth: 0, textAlign: "left", border: 0, background: "transparent", cursor: "pointer", px: 1, py: 0.65 }}>
+          <AiaText sx={{ ...ellipsisSx, fontSize: 12.5, lineHeight: 1.35,
+            fontWeight: active ? 600 : 500, color: active ? "#0F172A" : "#475569" }}>
+            {session.title}
+          </AiaText>
+        </AiaBox>
+        <AiaIconButton className="chat-actions" size="small" title="Chat actions"
+          aria-label={`Actions for ${session.title}`} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
+          onClick={event => setAnchor(event.currentTarget)}
+          sx={{ opacity: anchor ? 1 : 0, p: 0.35, flexShrink: 0, color: "#64748b" }}>
+          <MoreHorizIcon sx={{ fontSize: 17 }} />
+        </AiaIconButton>
+      </AiaBox>
+      {error && <AiaText role="alert" sx={{ px: 1, fontSize: 12, color: "error.main" }}>{error}</AiaText>}
+      {anchor && <AiaMenu anchorEl={anchor} open onClose={() => setAnchor(null)}>
+        <AiaMenuItem onClick={() => apply(actions.onPinSession)}>
+          <PushPinOutlinedIcon sx={{ fontSize: 16, mr: 1 }} />{session.pinned ? "Unpin chat" : "Pin chat"}
+        </AiaMenuItem>
+        <AiaMenuItem onClick={() => apply(actions.onArchiveSession)}>
+          <ArchiveOutlinedIcon sx={{ fontSize: 16, mr: 1 }} />Archive chat
+        </AiaMenuItem>
+        <AiaMenuItem onClick={() => {
+          setAnchor(null);
+          actions.onDeleteSession(session);
+        }} sx={{ color: "error.main" }}>Delete chat</AiaMenuItem>
+      </AiaMenu>}
+    </>
+  );
+}
+
+function ChatSearchDialog({ chats, projectLabels, onClose, onSelect }: {
+  chats: ChatListItem[];
+  projectLabels: Map<string, ProjectTreeNode>;
+  onClose: () => void;
+  onSelect: (projectId: string, session: StoredChatSession) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const [archived, setArchived] = useState<ServerAssistantConversation[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const normalized = query.trim().toLocaleLowerCase();
+
+  useEffect(() => {
+    if (!showArchived) return;
+    let cancelled = false;
+    const revision = cacheRevision();
+    const current = () => !cancelled && revision === cacheRevision();
+    setLoading(true);
+    setError(null);
+    void fetchAssistantConversationHistory({ archived: true })
+      .then(items => { if (current()) setArchived(items); })
+      .catch(() => { if (current()) setError("Archived chats could not be loaded."); })
+      .finally(() => { if (current()) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [showArchived]);
+
+  const matches = (title: string, projectId: string) =>
+    `${title} ${projectLabels.get(projectId)?.label ?? ""}`.toLocaleLowerCase().includes(normalized);
+  const visibleChats = showArchived ? [] : chats.filter(({ session, projectId }) => matches(session.title, projectId));
+  const visibleArchived = showArchived && !loading ? archived.filter(item =>
+    matches(item.title, item.project_id ?? GENERAL_PROJECT_VALUE)) : [];
+
+  async function restore(item: ServerAssistantConversation) {
+    setRestoringId(item.conversation_id);
+    setError(null);
+    const revision = cacheRevision();
+    try {
+      await setAssistantConversationArchived(item.conversation_id, false);
+      if (revision !== cacheRevision()) return;
+      setArchived(current => current.filter(chat => chat.conversation_id !== item.conversation_id));
+      window.dispatchEvent(new Event("aia:refresh-assistant-history"));
+    } catch (failure) {
+      if (revision === cacheRevision()) setError(failure instanceof Error ? failure.message : "The chat could not be restored.");
+    } finally {
+      setRestoringId(null);
+    }
+  }
+
+  return (
+    <AiaDialog open onClose={onClose} fullWidth maxWidth="sm">
+      <AiaDialogTitle>Search chats</AiaDialogTitle>
+      <AiaDialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.25, minHeight: 220 }}>
+        <TextField autoFocus fullWidth size="small" label="Search by chat or project name"
+          value={query} onChange={event => setQuery(event.target.value)} />
+        <AiaBox sx={{ display: "flex", gap: 0.75 }}>
+          <AiaButton size="small" aria-pressed={!showArchived} variant={!showArchived ? "outlined" : "text"}
+            onClick={() => { setShowArchived(false); setError(null); }}>Chats</AiaButton>
+          <AiaButton size="small" aria-pressed={showArchived} variant={showArchived ? "outlined" : "text"}
+            onClick={() => setShowArchived(true)}>Archived</AiaButton>
+        </AiaBox>
+        {error && <AiaText role="alert" sx={{ color: "error.main", fontSize: 13 }}>{error}</AiaText>}
+        {showArchived && loading && <AiaText role="status">Loading archived chats…</AiaText>}
+        {!visibleChats.length && !visibleArchived.length && !error && !(showArchived && loading) && (
+          <AiaText sx={{ color: "#64748b", fontSize: 13 }}>No chats found.</AiaText>
+        )}
+        <AiaBox sx={{ maxHeight: "50vh", overflowY: "auto" }}>
+          {visibleChats.map(({ projectId, session }) => (
+            <AiaBox key={session.id} component="button" type="button"
+              onClick={() => { onSelect(projectId, session); onClose(); }}
+              sx={{ width: "100%", textAlign: "left", border: 0, cursor: "pointer", background: "transparent",
+                borderRadius: 1, p: 1, "&:hover": { backgroundColor: "#f3f4f6" } }}>
+              <AiaText sx={{ fontSize: 14, overflowWrap: "anywhere" }}>{session.title}</AiaText>
+              <AiaText sx={{ fontSize: 12, color: "#64748b" }}>{projectLabels.get(projectId)?.label}</AiaText>
+            </AiaBox>
+          ))}
+          {visibleArchived.map(item => (
+            <AiaBox key={item.conversation_id} sx={{ display: "flex", alignItems: "center", gap: 1, p: 1 }}>
+              <AiaText sx={{ flex: 1, minWidth: 0, fontSize: 14, overflowWrap: "anywhere" }}>{item.title}</AiaText>
+              <AiaButton size="small" disabled={Boolean(restoringId)} onClick={() => void restore(item)}>
+                {restoringId === item.conversation_id ? "Restoring…" : "Restore"}
+              </AiaButton>
+            </AiaBox>
+          ))}
+        </AiaBox>
+      </AiaDialogContent>
+    </AiaDialog>
+  );
+}
+
 type AiAgentProjectTreeProps = {
   projects: ProjectRecord[];
+  historyLoading?: boolean;
+  historyError?: string | null;
   sessionsByProjectId: Record<string, StoredChatSession[]>;
+  chatActions: ChatActions;
   selectedProjectId: string;
   activeSessionId: string | null;
   onViewProjectChats: (projectId: string) => void;
   onSelectSession: (projectId: string, session: StoredChatSession) => void;
   onNewProject: () => void;
   onNewChat: () => void;
+  onNewChatUnderProject: (projectId:string) => void;
   onEditProject?: (projectId: string) => void;
 };
 
@@ -98,8 +283,10 @@ function ProjectRow({
   activeSessionId,
   onToggle,
   onTogglePin,
+  onNewChat,
   onViewProjectChats,
   onSelectSession,
+  chatActions,
   onEditProject,
 }: {
   node: ProjectTreeNode;
@@ -109,8 +296,10 @@ function ProjectRow({
   activeSessionId: string | null;
   onToggle: () => void;
   onTogglePin: () => void;
+  onNewChat: () => void;
   onViewProjectChats: () => void;
   onSelectSession: (session: StoredChatSession) => void;
+  chatActions: ChatActions;
   onEditProject?: () => void;
 }) {
   const [detailsAnchor, setDetailsAnchor] = useState<null | HTMLElement>(null);
@@ -193,11 +382,11 @@ function ProjectRow({
         >
           <AiaIconButton
             size="small"
-            aria-label={`View chats in ${node.label}`}
-            title="View chats"
+            aria-label={`New chat in ${node.label}`}
+            title="New chat"
             onClick={(event) => {
               event.stopPropagation();
-              onViewProjectChats();
+              onNewChat();
             }}
             sx={{
               color: "#64748B",
@@ -342,41 +531,10 @@ function ProjectRow({
             </AiaText>
           ) : (
             <>
-              {visibleSessions.map((session) => {
-                const isActive = session.id === activeSessionId;
-                return (
-                  <AiaBox
-                    key={session.id}
-                    component="button"
-                    type="button"
-                    title={session.title}
-                    onClick={() => onSelectSession(session)}
-                    sx={{
-                      width: "100%",
-                      textAlign: "left",
-                      border: "none",
-                      cursor: "pointer",
-                      borderRadius: "6px",
-                      px: 1,
-                      py: 0.55,
-                      backgroundColor: isActive ? "#E8EEF7" : "transparent",
-                      "&:hover": { backgroundColor: isActive ? "#E8EEF7" : "#F3F4F6" },
-                    }}
-                  >
-                    <AiaText
-                      sx={{
-                        fontSize: 12.5,
-                        fontWeight: isActive ? 600 : 500,
-                        color: isActive ? "#0F172A" : "#475569",
-                        lineHeight: 1.35,
-                        ...ellipsisSx,
-                      }}
-                    >
-                      {session.title}
-                    </AiaText>
-                  </AiaBox>
-                );
-              })}
+              {visibleSessions.map(session => (
+                <ChatTreeRow key={session.id} session={session} active={session.id === activeSessionId}
+                  onSelect={() => onSelectSession(session)} actions={chatActions} />
+              ))}
               {!showAllChats && hiddenChatCount > 0 ? (
                 <AiaBox
                   component="button"
@@ -427,16 +585,22 @@ function ProjectRow({
 
 export function AiAgentProjectTree({
   projects,
+  historyLoading = false,
+  historyError = null,
   sessionsByProjectId,
+  chatActions,
   selectedProjectId,
   activeSessionId,
   onViewProjectChats,
   onSelectSession,
   onNewProject,
   onNewChat,
+  onNewChatUnderProject,
   onEditProject,
 }: AiAgentProjectTreeProps) {
   const [showAllProjects, setShowAllProjects] = useState(false);
+  const [showAllRecentChats, setShowAllRecentChats] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [pinnedSectionOpen, setPinnedSectionOpen] = useState(true);
   const [projectsSectionOpen, setProjectsSectionOpen] = useState(true);
   const [chatsSectionOpen, setChatsSectionOpen] = useState(true);
@@ -495,14 +659,11 @@ export function AiAgentProjectTree({
   const hiddenProjectCount = Math.max(0, nodes.length - PROJECT_PREVIEW_LIMIT);
 
   const allChats = useMemo<ChatListItem[]>(() => {
-    const items: ChatListItem[] = [];
-    for (const node of nodes) {
-      for (const session of node.sessions) {
-        items.push({ projectId: node.projectId, session });
-      }
-    }
-    return items.sort((a, b) => b.session.updatedAt - a.session.updatedAt);
-  }, [nodes]);
+    return Object.entries(sessionsByProjectId).flatMap(([projectId, sessions]) =>
+      sessions.map(session => ({ projectId, session })))
+      .sort((a, b) => b.session.updatedAt - a.session.updatedAt);
+  }, [sessionsByProjectId]);
+  const pinnedChats = allChats.filter(({ session }) => session.pinned);
 
   const toggleExpanded = (projectId: string) => {
     setExpandedIds((current) => {
@@ -535,8 +696,13 @@ export function AiAgentProjectTree({
         activeSessionId={activeSessionId}
         onToggle={() => toggleExpanded(node.projectId)}
         onTogglePin={() => togglePinned(node.projectId)}
+        onNewChat={() => {
+          setExpandedIds((current) => new Set(current).add(node.projectId));
+          onNewChatUnderProject(node.projectId);
+        }}
         onViewProjectChats={() => onViewProjectChats(node.projectId)}
         onSelectSession={(session) => onSelectSession(node.projectId, session)}
+        chatActions={chatActions}
         onEditProject={
           node.projectId === GENERAL_PROJECT_VALUE
             ? undefined
@@ -585,13 +751,21 @@ export function AiAgentProjectTree({
               />
             )}
           </AiaBox>
+          <AiaIconButton size="small" onClick={() => setSearchOpen(true)}
+            aria-label="Search chats" title="Search chats" sx={{ p: 0.35, color: "#64748b" }}>
+            <SearchRoundedIcon sx={{ fontSize: 18 }} />
+          </AiaIconButton>
         </AiaBox>
 
         {pinnedSectionOpen ? (
           <AiaBox sx={{ px: 1 }}>
-            {pinnedNodes.length === 0 ? (
+            {pinnedChats.map(({ projectId, session }) => (
+              <ChatTreeRow key={session.id} session={session} active={session.id === activeSessionId}
+                onSelect={() => onSelectSession(projectId, session)} actions={chatActions} />
+            ))}
+            {pinnedNodes.length === 0 && pinnedChats.length === 0 ? (
               <AiaText sx={{ px: 1, py: 0.65, fontSize: 12, color: "#94A3B8" }}>
-                No pinned projects
+                No pinned chats or projects
               </AiaText>
             ) : (
               pinnedNodes.map((node) => renderProjectRow(node, "pinned"))
@@ -658,46 +832,9 @@ export function AiAgentProjectTree({
         {projectsSectionOpen ? (
         <AiaBox sx={{ px: 1 }}>
           {visibleProjects.map((node) => renderProjectRow(node, "projects"))}
-          {!showAllProjects && hiddenProjectCount > 0 ? (
-            <AiaBox
-              component="button"
-              type="button"
-              onClick={() => setShowAllProjects(true)}
-              sx={{
-                border: "none",
-                background: "transparent",
-                cursor: "pointer",
-                px: 1,
-                py: 0.55,
-                color: "#94A3B8",
-                fontSize: 12,
-                fontWeight: 600,
-                "&:hover": { color: "#64748B" },
-              }}
-            >
-              See more
-            </AiaBox>
-          ) : null}
-          {showAllProjects && hiddenProjectCount > 0 ? (
-            <AiaBox
-              component="button"
-              type="button"
-              onClick={() => setShowAllProjects(false)}
-              sx={{
-                border: "none",
-                background: "transparent",
-                cursor: "pointer",
-                px: 1,
-                py: 0.55,
-                color: "#94A3B8",
-                fontSize: 12,
-                fontWeight: 600,
-                "&:hover": { color: "#64748B" },
-              }}
-            >
-              See less
-            </AiaBox>
-          ) : null}
+          {hiddenProjectCount > 0 && (
+            <ShowMoreRows expanded={showAllProjects} onToggle={() => setShowAllProjects(value => !value)} />
+          )}
         </AiaBox>
         ) : null}
 
@@ -761,48 +898,22 @@ export function AiAgentProjectTree({
           <AiaBox sx={{ px: 1 }}>
             {allChats.length === 0 ? (
               <AiaText sx={{ px: 1, py: 0.65, fontSize: 12, color: "#94A3B8" }}>
-                No chats yet
+                {historyLoading ? "Loading chats…" : historyError ?? "No chats yet"}
               </AiaText>
             ) : (
-              allChats.map(({ projectId, session }) => {
-                const isActive = session.id === activeSessionId;
-                return (
-                  <AiaBox
-                    key={`${projectId}:${session.id}`}
-                    component="button"
-                    type="button"
-                    title={session.title}
-                    onClick={() => onSelectSession(projectId, session)}
-                    sx={{
-                      width: "100%",
-                      textAlign: "left",
-                      border: "none",
-                      cursor: "pointer",
-                      borderRadius: "6px",
-                      px: 1,
-                      py: 0.65,
-                      backgroundColor: isActive ? "#E8EEF7" : "transparent",
-                      "&:hover": { backgroundColor: isActive ? "#E8EEF7" : "#F3F4F6" },
-                    }}
-                  >
-                    <AiaText
-                      sx={{
-                        fontSize: 12.5,
-                        fontWeight: isActive ? 600 : 500,
-                        color: isActive ? "#0F172A" : "#475569",
-                        lineHeight: 1.35,
-                        ...ellipsisSx,
-                      }}
-                    >
-                      {session.title}
-                    </AiaText>
-                  </AiaBox>
-                );
-              })
+              (showAllRecentChats ? allChats : allChats.slice(0, RECENT_CHAT_PREVIEW_LIMIT)).map(({ projectId, session }) => (
+                <ChatTreeRow key={`${projectId}:${session.id}`} session={session} active={session.id === activeSessionId}
+                  onSelect={() => onSelectSession(projectId, session)} actions={chatActions} />
+              ))
+            )}
+            {allChats.length > RECENT_CHAT_PREVIEW_LIMIT && (
+              <ShowMoreRows expanded={showAllRecentChats} onToggle={() => setShowAllRecentChats(value => !value)} />
             )}
           </AiaBox>
         ) : null}
       </AiaBox>
+      {searchOpen && <ChatSearchDialog chats={allChats} projectLabels={nodeById}
+        onClose={() => setSearchOpen(false)} onSelect={onSelectSession} />}
     </AiaBox>
   );
 }

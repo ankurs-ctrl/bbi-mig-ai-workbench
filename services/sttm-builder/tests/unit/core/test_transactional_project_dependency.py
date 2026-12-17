@@ -109,7 +109,8 @@ def test_session_slot_released_even_when_client_cleanup_fails(monkeypatch):
     with pytest.raises(RuntimeError, match="close failed"):
         with pool.lease():
             raise ValueError("work failed")
-    assert pool._limit.acquire(blocking=False)
+    import time
+    assert snowflake._acquire_lease_capacity(pool._limit, time.monotonic() + 1)
     pool._limit.release()
 
 

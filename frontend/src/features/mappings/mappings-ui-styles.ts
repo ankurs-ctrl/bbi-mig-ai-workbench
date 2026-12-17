@@ -24,6 +24,8 @@ export const mappingsFilterButtonSx = (active: boolean) => ({
   color: active ? mappingsPrimaryTextColor : '#374151',
   '&:hover': {
     bgcolor: active ? mappingsPrimaryHoverColor : '#F9FAFB',
+    // AiaButton's default hover forces the primary (white) text colour.
+    color: active ? mappingsPrimaryTextColor : '#111827',
     borderColor: active ? mappingsPrimaryHoverColor : '#D1D5DB',
     boxShadow: 'none',
   },

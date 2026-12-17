@@ -1,5 +1,4 @@
 "use client";
-import { APP_FONT_FAMILY } from "@/theme/fonts";
 
 import {
   AiaBox,
@@ -20,7 +19,6 @@ import type { HardcodedAttribute } from "./attributes-data";
 
 type ColumnKey =
   | "select"
-  | "attributeId"
   | "attributeName"
   | "attributeType"
   | "projectName"
@@ -45,12 +43,6 @@ const BASE_COLUMNS: ColumnDef[] = [
     align: "center",
     minWidth: 56,
     fixed: true,
-  },
-  {
-    key: "attributeId",
-    label: "ATTRIBUTE ID",
-    align: "left",
-    minWidth: 150,
   },
   {
     key: "attributeName",
@@ -170,6 +162,8 @@ export type AttributesTableProps = {
   rows: HardcodedAttribute[];
   /** Landing shows actions + imported attribute; import shows checkboxes. */
   variant?: "landing" | "import";
+  /** Landing can also tick rows for a one-click delete. */
+  selectable?: boolean;
   emptyMessage?: string;
   maxHeight?: string | number;
   selectedIds?: string[];
@@ -182,6 +176,7 @@ export type AttributesTableProps = {
 export default function AttributesTable({
   rows,
   variant = "landing",
+  selectable = false,
   emptyMessage = "No firm attributes yet. Create one to get started.",
   maxHeight = "calc(100vh - 240px)",
   selectedIds = [],
@@ -190,8 +185,8 @@ export default function AttributesTable({
   onEdit,
   onDelete,
 }: AttributesTableProps) {
-  const showCheckbox = variant === "import";
-  const showActions = variant === "landing";
+  const showCheckbox = variant === "import" || selectable;
+  const showActions = variant === "landing" && Boolean(onEdit || onDelete);
   const showImportedAttribute = variant === "landing";
 
   const columns = BASE_COLUMNS.filter((column) => {
@@ -285,11 +280,6 @@ export default function AttributesTable({
                       />
                     </AiaTableCellPrimitive>
                   ) : null}
-                  <AiaTableCellPrimitive sx={columnSxByKey.attributeId}>
-                    <AiaText sx={{ ...cellTextSx, fontFamily: APP_FONT_FAMILY, fontSize: 12 }}>
-                      {row.id}
-                    </AiaText>
-                  </AiaTableCellPrimitive>
                   <AiaTableCellPrimitive sx={columnSxByKey.attributeName}>
                     <AiaText sx={{ ...cellTextSx, fontWeight: 700, color: "var(--aia-text-color)" }}>
                       {row.attributeName}

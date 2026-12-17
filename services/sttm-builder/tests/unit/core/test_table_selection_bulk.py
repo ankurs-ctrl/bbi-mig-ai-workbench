@@ -62,7 +62,7 @@ def test_attributes_are_loaded_with_two_set_based_queries_per_database() -> None
     assert result[1].columns[0].column_name == "CUSTOMER_ID"
 
 
-def test_table_browsing_does_not_scan_all_schema_columns() -> None:
+def test_table_browsing_uses_catalog_counts_without_scanning_source_data() -> None:
     service, session = _service()
     table_query = MagicMock()
     table_query.collect.return_value = [
@@ -72,14 +72,19 @@ def test_table_browsing_does_not_scan_all_schema_columns() -> None:
             "comment": "Customer master",
         }
     ]
-    session.sql.return_value = table_query
+    count_query = MagicMock()
+    count_query.collect.return_value = [{"TABLE_NAME": "CUSTOMER", "COLUMN_COUNT": 37}]
+    session.sql.side_effect = [table_query, count_query]
 
     result = service._list_tables_uncached("DB", "SRC")
 
-    assert session.sql.call_count == 1
-    assert "SHOW TABLES" in session.sql.call_args.args[0]
+    assert session.sql.call_count == 2
+    assert "SHOW TABLES" in session.sql.call_args_list[0].args[0]
+    assert "INFORMATION_SCHEMA.COLUMNS" in session.sql.call_args_list[1].args[0]
+    assert session.sql.call_args_list[1].kwargs["params"] == ["SRC"]
     assert result[0].table_name == "CUSTOMER"
-    assert result[0].column_count == 0
+    assert result[0].row_count == 42
+    assert result[0].column_count == 37
 
 
 def test_relationships_use_one_semantic_query_for_large_selection(monkeypatch) -> None:

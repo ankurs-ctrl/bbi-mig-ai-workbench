@@ -16,6 +16,7 @@ from uuid import uuid4
 from snowflake.snowpark import Session
 
 from app.core.config import Settings
+from app.core.learning_subjects import target_column_subject
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,11 @@ class AgentLearning:
     summary: str
     confidence: float
     attributes: dict[str, Any]
+    subject_type: str | None = None
+    subject_key: str | None = None
+    claim_key: str | None = None
+    trust_stage: str = "evidence"
+    evidence_ids: list[str] = field(default_factory=list)
     entity_type: str | None = None
     entity_ids: dict[str, Any] | None = None
     tags: list[str] | None = None
@@ -46,6 +52,11 @@ class AgentLearning:
             "summary": self.summary,
             "confidence": self.confidence,
             "attributes": self.attributes,
+            "subject_type": self.subject_type,
+            "subject_key": self.subject_key,
+            "claim_key": self.claim_key,
+            "trust_stage": self.trust_stage,
+            "evidence_ids": self.evidence_ids,
             "entity_type": self.entity_type,
             "entity_ids": self.entity_ids,
             "tags": self.tags,
@@ -125,6 +136,10 @@ class AgentLearningService:
         agent_type: str,
         target_columns: list[str],
         max_results: int = 10,
+        *,
+        target_table: str | None = None,
+        project_id: str | None = None,
+        linked_project_ids: list[str] | None = None,
     ) -> list[AgentLearning]:
         """Get correction history for specific target columns.
 
@@ -134,6 +149,20 @@ class AgentLearningService:
             return []
 
         target_cols_sql = ", ".join(f"'{self._escape_sql(c)}'" for c in target_columns)
+        allowed_projects = [project_id] if project_id else []
+        allowed_projects.extend(linked_project_ids or [])
+        project_predicate = (
+            "AND ENTITY_IDS:project_id::STRING IN ("
+            + ", ".join(f"'{self._escape_sql(value)}'" for value in sorted(set(allowed_projects)) if value)
+            + ")"
+            if any(allowed_projects)
+            else "AND 1 = 0"
+        )
+        target_predicate = (
+            f"AND UPPER(ATTRIBUTES:target_table::STRING) = UPPER('{self._escape_sql(target_table)}')"
+            if target_table
+            else "AND ATTRIBUTES:target_table IS NOT NULL"
+        )
 
         try:
             rows = self._session.sql(f"""
@@ -142,6 +171,8 @@ class AgentLearningService:
                 WHERE AGENT_TYPE = '{agent_type}'
                   AND LEARNING_TYPE IN ('mapping_correction', 'mapping_edit')
                   AND STATUS = 'active'
+                  {project_predicate}
+                  {target_predicate}
                   AND (
                       ATTRIBUTES:target_column::STRING IN ({target_cols_sql})
                       OR ARRAY_CONTAINS('{self._escape_sql(target_columns[0])}'::VARIANT, ATTRIBUTES:target_columns::ARRAY)
@@ -198,6 +229,11 @@ class AgentLearningService:
         confidence: float = 0.7,
         user_id: str | None = None,
         strict: bool = False,
+        subject_type: str | None = None,
+        subject_key: str | None = None,
+        claim_key: str | None = None,
+        trust_stage: str = "evidence",
+        evidence_ids: list[str] | None = None,
     ) -> str:
         """Record a new learning for an agent.
 
@@ -226,7 +262,7 @@ class AgentLearningService:
             self._invalidate_prepared_learning_contexts()
             return resolved_id
 
-        if self._record_procedure_available is not False:
+        if self._record_procedure_available is not False and not subject_key:
             try:
                 result = self._session.sql(f"""
                     CALL {self._schema}.SP_RECORD_AGENT_LEARNING(
@@ -271,6 +307,11 @@ class AgentLearningService:
             tags,
             confidence,
             user_id,
+            subject_type,
+            subject_key,
+            claim_key,
+            trust_stage,
+            evidence_ids or [],
         )
         self._invalidate_prepared_learning_contexts()
         return resolved_id
@@ -323,6 +364,34 @@ class AgentLearningService:
         except Exception as exc:
             logger.warning("Failed to track learning usage directly: %s", exc)
 
+    def record_validation_outcome(
+        self,
+        learning_ids: list[str],
+        *,
+        passed: bool,
+        evidence_id: str,
+    ) -> None:
+        """Attach validation evidence without turning an unaccepted inference into truth."""
+        for learning_id in sorted(set(value for value in learning_ids if value)):
+            try:
+                self._session.sql(
+                    f"""
+                    UPDATE {self._schema}.TBL_AGENT_LEARNINGS
+                    SET USAGE_COUNT = COALESCE(USAGE_COUNT, 0) + 1,
+                        SUCCESS_COUNT = COALESCE(SUCCESS_COUNT, 0) + ?,
+                        TRUST_STAGE = IFF(? AND TRUST_STAGE = 'outcome', 'validated', TRUST_STAGE),
+                        EVIDENCE_IDS = ARRAY_DISTINCT(ARRAY_CAT(
+                            COALESCE(EVIDENCE_IDS, ARRAY_CONSTRUCT()), ARRAY_CONSTRUCT(?)
+                        )),
+                        LAST_USED_AT = CURRENT_TIMESTAMP()
+                    WHERE LEARNING_ID = ?
+                      AND TRUST_STAGE <> 'superseded'
+                    """,
+                    [1 if passed else 0, passed, evidence_id, learning_id],
+                ).collect()
+            except Exception as exc:
+                logger.warning("Failed to record validation outcome for %s: %s", learning_id, exc)
+
     def record_mapping_acceptance(
         self,
         target_column: str,
@@ -364,11 +433,20 @@ class AgentLearningService:
         if target_table:
             tags.append(f"target_table:{target_table}")
         tags.extend(f"source_table:{table}" for table in (source_tables or []))
+        subject_key = (
+            target_column_subject(target_table, target_column)
+            if target_table
+            else f"mapping_row:{sttm_id}:{target_column.upper()}"
+        )
         return self.record_learning(
             agent_type="SOURCE_MAPPING",
             learning_type="mapping_acceptance",
             summary=summary,
             attributes=attributes,
+            subject_type="target_column" if target_table else "mapping_row",
+            subject_key=subject_key,
+            claim_key="preferred_source_recipe",
+            trust_stage="outcome",
             entity_type="mapping_row",
             entity_ids={"project_id": project_id, "sttm_id": sttm_id},
             tags=tags,
@@ -388,23 +466,51 @@ class AgentLearningService:
         sttm_id: str,
         user_id: str | None = None,
         strict: bool = False,
+        target_table: str | None = None,
     ) -> str:
         """Record a mapping correction to avoid repeating mistakes."""
         summary = f"Correction for {target_column}: avoid {incorrect_source}, use {correct_source}. {prevention_hint}"
 
         attributes = {
             "target_column": target_column,
+            "target_table": target_table,
             "incorrect_source": incorrect_source,
             "correct_source": correct_source,
             "error_category": error_category,
             "prevention_hint": prevention_hint,
         }
 
+        subject_key = (
+            target_column_subject(target_table, target_column)
+            if target_table
+            else f"mapping_row:{sttm_id}:{target_column.upper()}"
+        )
+        # A correction is authoritative negative feedback for the same claim.
+        # Keep history, but remove prior outcomes from future retrieval before
+        # writing the replacement outcome.
+        try:
+            self._session.sql(
+                f"""
+                UPDATE {self._schema}.TBL_AGENT_LEARNINGS
+                SET TRUST_STAGE = 'superseded'
+                WHERE STATUS = 'active'
+                  AND SUBJECT_KEY = '{self._escape_sql(subject_key)}'
+                  AND CLAIM_KEY = 'preferred_source_recipe'
+                  AND TRUST_STAGE IN ('outcome', 'validated')
+                """
+            ).collect()
+        except Exception as exc:
+            logger.warning("Failed to supersede prior mapping outcomes: %s", exc)
+
         return self.record_learning(
             agent_type="SOURCE_MAPPING",
             learning_type="mapping_correction",
             summary=summary,
             attributes=attributes,
+            subject_type="target_column" if target_table else "mapping_row",
+            subject_key=subject_key,
+            claim_key="preferred_source_recipe",
+            trust_stage="outcome",
             entity_type="mapping_row",
             entity_ids={"project_id": project_id, "sttm_id": sttm_id},
             tags=[f"error:{error_category}", f"target:{target_column}"],
@@ -596,6 +702,11 @@ class AgentLearningService:
             summary=str(row.get("SEARCH_TEXT") or row.get("SUMMARY", "")),
             confidence=float(row.get("CONFIDENCE", 0.5)),
             attributes=attributes,
+            subject_type=row.get("SUBJECT_TYPE"),
+            subject_key=row.get("SUBJECT_KEY"),
+            claim_key=row.get("CLAIM_KEY"),
+            trust_stage=str(row.get("TRUST_STAGE") or "evidence"),
+            evidence_ids=list(row.get("EVIDENCE_IDS") or []),
             entity_type=row.get("ENTITY_TYPE"),
             entity_ids=entity_ids,
             tags=tags,
@@ -628,6 +739,11 @@ class AgentLearningService:
         tags: list[str] | None,
         confidence: float,
         user_id: str | None,
+        subject_type: str | None = None,
+        subject_key: str | None = None,
+        claim_key: str | None = None,
+        trust_stage: str = "evidence",
+        evidence_ids: list[str] | None = None,
     ) -> str:
         """Direct deduplicating MERGE when the helper procedure is unavailable."""
         from app.core.learning_evidence import capture_attributes, capture_evidence_ids
@@ -722,7 +838,7 @@ class AgentLearningService:
             return "NULL"
         return f"'{self._escape_sql(value)}'"
 
-    def _json_or_null(self, value: dict | None) -> str:
+    def _json_or_null(self, value: Any | None) -> str:
         """Return PARSE_JSON or NULL."""
         if value is None:
             return "NULL"

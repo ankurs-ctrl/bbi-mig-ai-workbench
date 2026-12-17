@@ -5,7 +5,8 @@ import { AiaBox, AiaTooltip } from "@/components/ui";
 import { AiaButton } from "@/components/ui/aia-button";
 import { AiaChip } from "@/components/ui/aia-chip";
 import { AiaText } from "@/components/ui/aia-text";
-import { textStyleCssVars } from "@/config/typography-tokens";
+import { CAPTION_SX, textStyleCssVars } from "@/config/typography-tokens";
+import { sttmSelectTablesTitleSx } from "@/features/sttm/layout/sttm-sidebar-text-styles";
 import type { JoinConfig, TableMeta } from "@/features/sttm/types/sttm.types";
 import {
   AddIcon,
@@ -47,6 +48,12 @@ type JoinDefinitionsModalProps = {
   cteOriginById?: Record<string, string>;
   /** Splits the list: joins that touch this table are listed under Driving Joins. */
   drivingTableId?: string | null;
+  /**
+   * Render as a section of the page instead of a popup: always shown, with a
+   * section header like the source tables panel (Create Join sits in it) and no
+   * close button, tour button or footer. The steps live in the page tour.
+   */
+  inline?: boolean;
 };
 
 const JOIN_TYPE_COLORS: Record<JoinType, { bg: string; fg: string }> = {
@@ -484,6 +491,7 @@ export function JoinDefinitionsModal({
   onClearFilter,
   cteOriginById,
   drivingTableId,
+  inline = false,
 }: JoinDefinitionsModalProps) {
   const { startTour } = useTour();
   const [selectedTab, setActiveTab] = useState<JoinDefinitionsTab>("driving");
@@ -545,7 +553,7 @@ export function JoinDefinitionsModal({
     return tabJoins.filter((join) => (join.joinType ?? "INNER") === selectedJoinType);
   }, [selectedJoinType, tabJoins]);
 
-  if (!isOpen) return null;
+  if (!isOpen && !inline) return null;
 
   const isJoinListTab = activeTab === "driving" || activeTab === "joins";
   const drivingTableLabel = resolveTableLabel(tables, drivingTableId ?? undefined);
@@ -622,11 +630,80 @@ export function JoinDefinitionsModal({
 
   let recommendationIndex = 0;
 
-  return (
-    <>
-    <div className="join-definitions-overlay">
-      <div className="join-definitions-modal">
-        <AiaBox sx={{ px: 3, pt: 2.5, pb: 0, borderBottom: "1px solid #f1f5f9", flexShrink: 0 }}>
+  const panel = (
+      <div
+        className="join-definitions-modal"
+        data-testid={inline ? "join-definitions-panel" : undefined}
+        data-tour={inline ? TOUR_TARGETS.sttmJoinDefinitions : undefined}
+        style={
+          inline
+            ? {
+                width: "100%",
+                maxWidth: "none",
+                height: "100%",
+                maxHeight: "none",
+                borderRadius: 12,
+                border: "1px solid #e5e7eb",
+                boxShadow: "none",
+              }
+            : undefined
+        }
+      >
+        {inline ? (
+          <AiaBox
+            sx={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 2,
+              px: 2,
+              minHeight: "var(--aia-workspace-section-header-min-height)",
+              borderBottom: "1px solid #e5e7eb",
+              flexShrink: 0,
+            }}
+          >
+            <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+              <AllInclusiveIcon
+                aria-hidden
+                sx={{
+                  fontSize: "calc(var(--aia-card-title-font-size) + 2px)",
+                  color: "var(--aia-card-title-color)",
+                  flexShrink: 0,
+                }}
+              />
+              <AiaText sx={{ ...sttmSelectTablesTitleSx, textTransform: "capitalize" }}>
+                Join Definitions
+              </AiaText>
+              <AiaText sx={{ ...CAPTION_SX, flexShrink: 0 }}>
+                {joins.length === 1 ? "1 join" : `${joins.length} joins`}
+              </AiaText>
+            </AiaBox>
+            <AiaButton
+              data-tour={TOUR_TARGETS.sttmAddJoin}
+              size="small"
+              variant="outlined"
+              startIcon={<AddIcon sx={{ fontSize: 18 }} />}
+              onClick={onCreateJoin}
+              disabled={tables.length === 0}
+              sx={{ minWidth: 0, boxShadow: "none", flexShrink: 0 }}
+              customBorderColor="var(--aia-state-success-color)"
+              customColor="var(--aia-state-success-color)"
+              customHoverBackgroundColor="var(--aia-state-success-hover-bg)"
+            >
+              Create Join
+            </AiaButton>
+          </AiaBox>
+        ) : null}
+        <AiaBox
+          sx={{
+            px: inline ? 0 : 3,
+            pt: inline ? 0 : 2.5,
+            pb: 0,
+            borderBottom: "1px solid #f1f5f9",
+            flexShrink: 0,
+          }}
+        >
+          {inline ? null : (
           <AiaBox sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 2, mb: 2 }}>
             <AiaBox
               sx={{
@@ -691,6 +768,7 @@ export function JoinDefinitionsModal({
             </AiaButton>
           </AiaBox>
           </AiaBox>
+          )}
 
           <AiaBox sx={{ display: "flex", alignItems: "stretch", width: "100%" }}>
             <AiaButton
@@ -724,6 +802,7 @@ export function JoinDefinitionsModal({
         </AiaBox>
 
         <AiaBox
+          data-tour={inline && isJoinListTab ? TOUR_TARGETS.sttmJoinTypeFilter : undefined}
           sx={{
             px: 3,
             py: 1.5,
@@ -748,7 +827,8 @@ export function JoinDefinitionsModal({
                   sx={{ mr: 0.5 }}
                 />
               ) : null}
-              {activeTab === "driving" && drivingTableId ? (
+              {/* The source tables panel already names the driving table on the page. */}
+              {activeTab === "driving" && drivingTableId && !inline ? (
                 <AiaChip
                   label={`Driving: ${drivingTableLabel}`}
                   size="small"
@@ -933,6 +1013,7 @@ export function JoinDefinitionsModal({
           )}
         </AiaBox>
 
+        {inline ? null : (
         <AiaBox
           sx={{
             px: 3,
@@ -963,8 +1044,13 @@ export function JoinDefinitionsModal({
             <AiaBox />
           )}
         </AiaBox>
+        )}
       </div>
-    </div>
+  );
+
+  return (
+    <>
+    {inline ? panel : <div className="join-definitions-overlay">{panel}</div>}
 
     <WorkspaceRemoveConfirmDialog
       open={pendingDeleteJoinId !== null}

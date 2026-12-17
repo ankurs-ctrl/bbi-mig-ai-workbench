@@ -118,7 +118,30 @@ export function splitSourceDisplayLabel(reference: string): { column: string; re
 
 /** Rename only known generated aliases, never physical FQNs, strings or comments. */
 export function readablePreviewSql(sql: string, nodes: Array<{ identity: string; alias: string; displaySeed?: string | null }>): string {
-  const candidates = buildRelationDisplayAliases(nodes);
+  // Match the backend compiler's readable naming: table/CTE stem, then
+  // schema and database only for collisions. Stored binding identities stay stable.
+  const stems = new Map<string, string>();
+  for (const node of nodes) {
+    const match = node.alias.match(/^([a-z_][a-z0-9_]*)_([0-9a-z]{6})$/);
+    if (match && node.alias === relationAliasFor(node.identity, node.displaySeed)) stems.set(node.alias, match[1]);
+  }
+  const counts = new Map<string, number>();
+  for (const node of nodes) {
+    const stem = (stems.get(node.alias) ?? node.alias).toLowerCase();
+    counts.set(stem, (counts.get(stem) ?? 0) + 1);
+  }
+  for (const node of nodes) {
+    const stem = stems.get(node.alias);
+    const parts = node.identity.split('.');
+    if (!stem || counts.get(stem) === 1 || parts.length !== 3 || node.identity.includes(':')) continue;
+    const safe = (value: string) => value.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+    let readable = `${stem}_${safe(parts[1])}`;
+    if (nodes.filter(other => other.identity.split('.').slice(-2).join('.').toLowerCase() === parts.slice(-2).join('.').toLowerCase()).length > 1) {
+      readable += `_${safe(parts[0])}`;
+    }
+    stems.set(node.alias, readable);
+  }
+  const reserved = new Set("account all alter and any as between by case cast check column connect connection constraint create cross current current_date current_time current_timestamp current_user database delete distinct drop else except exists false following for from full grant group gscluster having ilike in increment inner insert intersect into is issue join lateral left like limit localtime localtimestamp minus natural not null of offset on or order organization over partition qualify regexp revoke right rlike row rows sample schema select set some start table tablesample then to top trigger true try_cast union unique update using values view when whenever where window with".split(" "));
   const tokens = /'(?:''|[^'])*'|\$\$[\s\S]*?\$\$|--[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:""|[^"])*"|\b[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)*/g;
   const sqlTokens = sql.match(tokens) ?? [];
   const quoted = new Set(sqlTokens.filter(token => token.startsWith('"'))
@@ -126,12 +149,19 @@ export function readablePreviewSql(sql: string, nodes: Array<{ identity: string;
   const occupied = new Set(sqlTokens
     .filter(token => !/^['"$]|^--|^\/\*/.test(token))
     .map(token => token.split('.')[0].toUpperCase()));
-  const renames = new Map(nodes.flatMap(node => {
-    const label = candidates.get(node.alias.toUpperCase());
-    return label && !occupied.has(label.toUpperCase()) && !quoted.has(label.toUpperCase())
-      && !quoted.has(node.alias.toUpperCase())
-      ? [[node.alias.toUpperCase(), label] as const] : [];
-  }));
+  for (const node of nodes) occupied.add(node.alias.toUpperCase());
+  const renames = new Map<string, string>();
+  for (const [alias, stem] of stems) {
+    // A quoted occurrence needs lexical scope information to rename safely.
+    if (quoted.has(alias.toUpperCase())) continue;
+    let label = stem;
+    for (let suffix = 1; reserved.has(label.toLowerCase()) || occupied.has(label.toUpperCase())
+      || quoted.has(label.toUpperCase()); suffix++) {
+      label = `${stem}_${suffix}`;
+    }
+    occupied.add(label.toUpperCase());
+    renames.set(alias.toUpperCase(), label);
+  }
   return sql.replace(tokens, token => {
     if (/^['"$]|^--|^\/\*/.test(token)) return token;
     const [qualifier, ...parts] = token.split('.');
@@ -199,4 +229,36 @@ export function rewriteLegacyAliasReference(
     (match, qualifier: string | undefined) => qualifier
       ? rewrites.get(qualifier.toUpperCase()) ?? match : match,
   );
+}
+
+
+/** Format diagnostics only: quoted error identifiers are not SQL literals here. */
+export function formatDiagnosticDisplayText(text: string, aliases: Map<string, string>): string {
+  return text.replace(/"(?:""|[^"])*"|\b[A-Za-z_][A-Za-z0-9_$]*/g, token => {
+    const name = token.startsWith('"') ? token.slice(1, -1).replace(/""/g, '"') : token;
+    const label = aliases.get(name.toUpperCase());
+    if (label) return label;
+    const dot = name.indexOf('.');
+    const qualifier = dot >= 0 ? aliases.get(name.slice(0, dot).toUpperCase()) : undefined;
+    return qualifier ? `${qualifier}${name.slice(dot)}` : token;
+  });
+}
+
+
+/** All current bindings may have friendly diagnostic labels, including imported SQL aliases. */
+export function buildRelationDiagnosticAliases(
+  nodes: Array<{ identity: string; alias: string; displaySeed?: string | null }>,
+): Map<string, string> {
+  const labels = nodes.map(node => node.displaySeed || 'Selected source');
+  const counts = new Map<string, number>();
+  labels.forEach(label => counts.set(label, (counts.get(label) ?? 0) + 1));
+  const seen = new Map<string, number>();
+  const result = new Map<string, string>();
+  nodes.forEach((node, index) => {
+    const name = labels[index];
+    const ordinal = (seen.get(name) ?? 0) + 1;
+    seen.set(name, ordinal);
+    result.set(node.alias.toUpperCase(), counts.get(name) === 1 ? name : `${name} (${ordinal})`);
+  });
+  return result;
 }

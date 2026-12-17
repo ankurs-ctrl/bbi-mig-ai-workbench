@@ -8,8 +8,8 @@ export const sttmSqlPreviewTour: TourDefinition = {
   routes: ["/sttm/builder/new/mapping", "/sttm/builder/new/summary"],
   steps: [
     ...([
-      ['sttm-edit-sql', 'Edit SQL', 'Modify the generated query, then compile, validate and synchronize it before continuing.', TOUR_TARGETS.sttmEditSql],
-      ['sttm-compile-validate', 'Compile & Validate', 'Validate the current mappings and query with Snowflake. Review any errors before previewing.', TOUR_TARGETS.sttmCompileValidate],
+      ['sttm-edit-sql', 'Edit SQL', 'Edit the query directly. Select Validate SQL to check and synchronize your changes.', TOUR_TARGETS.sttmEditSql],
+      ['sttm-compile-validate', 'Validate SQL', 'Validate the current mappings and query with Snowflake. Review any errors before previewing.', TOUR_TARGETS.sttmCompileValidate],
       ['sttm-optimize-sql', 'Optimize SQL', 'Request an optimization suggestion. Review and approve any proposed change before using it.', TOUR_TARGETS.sttmOptimizeSql],
       ['sttm-run-preview', 'Run Preview', 'Preview the validated extraction query without loading the target table.', TOUR_TARGETS.sttmRunPreview],
     ] as const).map(([id, title, body, target]) => ({id, title, body, target: tourSelector(target), placement: 'bottom' as const, route: '/sttm/builder/new/mapping'})),
@@ -32,7 +32,7 @@ export const sttmSqlPreviewTour: TourDefinition = {
     {
       id: "sttm-compile-validate",
       screen: "SQL Preview tab",
-      title: "Compile & Validate",
+      title: "Validate SQL",
       body: "Validates the SQL query against the defined source preparation, mappings, joins, and transformation rules. Any validation errors are highlighted for review and correction.",
       target: tourSelector(TOUR_TARGETS.sttmCompileValidate),
       placement: "bottom",

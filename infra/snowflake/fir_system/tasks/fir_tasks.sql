@@ -11,6 +11,7 @@ ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_ENRICH_CONTEXT SUSPEND;
 ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_PROCESS_BATCH SUSPEND;
 ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_PROMOTE_INDEX SUSPEND;
 ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_LEARNING_QUEUE SUSPEND;
+ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_SEMANTIC_PRECOMPUTE SUSPEND;
 ALTER TASK IF EXISTS __STTM_METADATA_NAMESPACE__.TSK_FIR_STREAM_KEEPALIVE SUSPEND;
 
 -- SUSPEND_TASK_AFTER_NUM_FAILURES = 0 on every FIR task: a transient failure
@@ -91,7 +92,13 @@ CALL __STTM_METADATA_NAMESPACE__.SP_FIR_RUN_AGENT_NATIVE(
         )
     )
 ) INTO :fir_response;
-    IF (fir_response:status::VARCHAR IN ('agent_error', 'budget_ledger_unavailable')) THEN
+    IF (COALESCE(fir_response:status::VARCHAR,'failed') NOT IN ('success','no_work','scope_pending','budget_exhausted','concurrency_limit')) THEN
+        RAISE fir_agent_failed;
+    END IF;
+    -- Durable precompute backlog is independent of the upload/project runner.
+    CALL __STTM_METADATA_NAMESPACE__.SP_FIR_PRECOMPUTE_PERMUTATIONS(
+        OBJECT_CONSTRUCT('dispatch_only',TRUE,'max_pairs_per_batch',10)) INTO :fir_response;
+    IF (COALESCE(fir_response:status::VARCHAR,'failed') NOT IN ('success','scope_pending')) THEN
         RAISE fir_agent_failed;
     END IF;
 END;
@@ -213,12 +220,18 @@ WHEN
     SYSTEM$STREAM_HAS_DATA('__STTM_METADATA_NAMESPACE__.STM_FIR_PRECOMPUTE_SEM_COLUMN_VIEWS') OR
     SYSTEM$STREAM_HAS_DATA('__STTM_METADATA_NAMESPACE__.STM_FIR_PRECOMPUTE_SEMANTIC_VERSIONS')
 AS
-CALL __STTM_METADATA_NAMESPACE__.SP_FIR_PRECOMPUTE_PERMUTATIONS(
-    OBJECT_CONSTRUCT(
-        'max_pairs_per_batch', 10,
-        'skip_if_recent_days', 7
-    )
-);
+EXECUTE IMMEDIATE $$
+DECLARE
+    result VARIANT;
+    precompute_failed EXCEPTION (-20002,'Semantic precompute failed; inspect persisted context results.');
+BEGIN
+    CALL __STTM_METADATA_NAMESPACE__.SP_FIR_PRECOMPUTE_PERMUTATIONS(
+        OBJECT_CONSTRUCT('max_pairs_per_batch',10,'skip_if_recent_days',7)) INTO :result;
+    IF (COALESCE(result:status::VARCHAR,'failed') NOT IN ('success','scope_pending')) THEN
+        RAISE precompute_failed;
+    END IF;
+END;
+$$;
 
 
 -- ============================================================

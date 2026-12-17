@@ -9,9 +9,51 @@ import hashlib
 from typing import Any
 
 from sqlglot import exp
+from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
-from sqlglot import parse_one
+from sqlglot import parse, parse_one
+
+
+def bind_existing_cte_definitions(document: dict[str, Any], descriptors: list[dict[str, Any]], sql: str) -> None:
+    """Reuse only outer definitions with an exact, complete structural SQL proof."""
+    roots = {scope["scope_id"] for scope in document.get("query_scopes", []) if not scope.get("parent_scope_id")}
+
+    def identifier_key(value: str) -> str:
+        identifier = parse_one(value, into=exp.Identifier, read="snowflake")
+        return identifier.name if identifier.args.get("quoted") else identifier.name.upper()
+
+    def tree(value: str) -> str:
+        return normalize_identifiers(parse_one(value, read="snowflake"), dialect="snowflake").sql(
+            dialect="snowflake", comments=False,
+        )
+
+    statements = [statement for statement in parse(sql, read="snowflake") if isinstance(statement, exp.Query)]
+    outer_with = statements[-1].args.get("with_") if statements else None
+    renamed_outputs = {identifier_key(cte.args["alias"].this.sql(dialect="snowflake"))
+                       for cte in outer_with.expressions if cte.args["alias"].args.get("columns")} if outer_with else set()
+    for cte in document.get("ctes", []):
+        scope = cte.get("scope_contract") or {}
+        if scope.get("parent_scope_id") not in roots or identifier_key(scope.get("name_sql") or cte["name"]) in renamed_outputs:
+            continue
+        matches = []
+        for source in descriptors:
+            if source.get("definition_relation_id") or not source.get("sql_text"):
+                continue
+            try:
+                name = identifier_key(scope.get("name_sql") or cte["name"])
+                aliases = [source.get("alias")]
+                if source.get("query_scope") and source.get("definition_sql"):
+                    aliases.append(source.get("original_cte_name"))
+                if not any(value and identifier_key(value) == name for value in aliases):
+                    continue
+                previous = tree(source["sql_text"])
+                if any(value and tree(value) == previous for value in (cte.get("definition_sql"), cte.get("sql_text"))):
+                    matches.append(source)
+            except (ValueError, TypeError, KeyError, SqlglotError):
+                continue
+        if len(matches) == 1:
+            cte["existing_relation_id"] = matches[0].get("relation_id") or matches[0].get("id")
 
 
 def _sql(node: exp.Expression | None) -> str | None:

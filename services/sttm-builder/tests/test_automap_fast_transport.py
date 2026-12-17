@@ -494,10 +494,10 @@ def test_failure_archive_unavailable_preserves_original_error_and_deadline(harne
     harness.state.mode = "tool_block"
     model = build(harness)
     archive = model.bundle.archive
-    original_put, original_get = archive.put, archive.get
+    original_put, original_get = archive._put, archive._read_many
     refs = []
 
-    def put(reference, text):
+    def put(session, reference, text):
         if json.loads(text)["value"]["protocol"] == "automap_fast_model_failure_v1":
             refs.append(reference)
             assert archive is model.bundle.archive
@@ -505,14 +505,13 @@ def test_failure_archive_unavailable_preserves_original_error_and_deadline(harne
                 raise RuntimeError("PRIVATE archive credentials")
             if failure == "deadline":
                 archive._deadline = time.monotonic() - 1
-        original_put(reference, text)
+        original_put(session, reference, text)
 
-    def get(reference):
-        if failure == "ack" and reference in refs:
-            return None
-        return original_get(reference)
+    def get(session, references):
+        result = original_get(session, references)
+        return {key: None if failure == 'ack' and key in refs else value for key,value in result.items()}
 
-    archive.put, archive.get = put, get
+    archive._put, archive._read_many = put, get
     archive.with_deadline = Mock(side_effect=AssertionError("Must not extend archive deadline"))
     with pytest.raises(TerminalResponseError) as caught:
         model.run(MESSAGES, 1)
@@ -570,24 +569,34 @@ def test_baseexception_still_stops_and_quarantines_without_retry(harness):
 def test_all_archive_boundaries_report_safe_failure_phase(harness, phase, protocol, readback, posts):
     model = build(harness)
     archive = model.bundle.archive
-    original_put, original_get = archive.put, archive.get
+    original_put, original_get = archive._put_many, archive._read_many
+    original_single = archive._put
     failing = set()
 
-    def put(reference, text):
+    def put(session, items):
+        for reference, text in items.items():
+            if json.loads(text)["value"]["protocol"] == protocol:
+                failing.add(reference)
+                if not readback:
+                    raise RuntimeError("PRIVATE archive failure")
+        return original_put(session, items)
+
+    def get(session, references):
+        result = original_get(session, references)
+        return {key: None if readback and key in failing else value for key,value in result.items()}
+
+    def single(session, reference, text):
         if json.loads(text)["value"]["protocol"] == protocol:
             failing.add(reference)
             if not readback:
                 raise RuntimeError("PRIVATE archive failure")
-        return original_put(reference, text)
+        return original_single(session, reference, text)
 
-    def get(reference):
-        return None if readback and reference in failing else original_get(reference)
-
-    archive.put, archive.get = put, get
+    archive._put_many, archive._read_many, archive._put = put, get, single
     with pytest.raises((RuntimeError, ValueError)):
         model.run(MESSAGES, 1)
     metadata = model.failure_diagnostics
-    assert metadata["runtime_phase"] == phase
+    assert metadata["runtime_phase"] == (phase if phase.startswith("response") else "request_readback" if readback else "snapshot_write")
     assert metadata["thread_post_attempts"] == metadata["model_post_attempts"] == posts
     assert metadata["terminal_responses"] == posts
     assert metadata["archived_responses"] == 0
@@ -672,19 +681,19 @@ def test_stop_diagnostics_distinguish_cancellation_deadline_and_internal_stop(ha
 def test_expired_failure_finalization_skips_archive_acquisition(harness):
     model = build(harness)
     archive = model.bundle.archive
-    original = archive.put
+    original = archive.put_many_verified
     writes = []
 
-    def put(reference, text):
-        writes.append(json.loads(text)["value"]["protocol"])
+    def put(items, **kwargs):
+        writes.extend(json.loads(text)["value"]["protocol"] for text in items.values())
         archive._deadline = time.monotonic() - 1
-        original(reference, text)
+        original(items, **kwargs)
 
-    archive.put = put
+    archive.put_many_verified = put
     archive._factory = Mock(side_effect=AssertionError("expired archive must not acquire a session"))
     with pytest.raises(runtime.ArchiveDeadlineExpired):
         model.run(MESSAGES, 1)
-    assert writes == ["automap_exact_snapshot_v1"]
+    assert writes == ["automap_exact_snapshot_v1", "automap_fast_model_request_v1"]
     assert model.failure_diagnostics["failure_kind"] == "archive_deadline"
     assert model.failure_diagnostics["failure_archive_status"] == "unavailable"
     archive._factory.assert_not_called()
@@ -789,3 +798,80 @@ def test_generic_terminal_reconciliation_requires_original_prompt_not_scan_schem
         assert any(slot["STATE"] == "QUARANTINED" for slot in harness.database.slots)
         if mutation == "wrong_backend":
             assert not any(outgoing.method == "GET" for outgoing in harness.wire)
+
+
+def test_verified_archive_readback_uses_one_exclusive_lease_and_acknowledged_commit(harness):
+    model=build(harness);archive=model.bundle.archive;original=archive._factory;leases=[]
+    @contextmanager
+    def factory():
+        with original() as session:
+            leases.append(session)
+            yield session
+    archive._factory=factory
+    archive.put_verified(model.snapshot_archive_ref,model._snapshot_text)
+    assert len(leases)==1
+    assert archive.get(model.snapshot_archive_ref)==model._snapshot_text
+    assert len(leases)==2
+
+
+def test_completed_trace_does_not_charge_later_work_to_final_check(monkeypatch):
+    from app.core.automap_scan import RuntimeCallTrace, RuntimePhase
+    trace=RuntimeCallTrace();trace.enter(RuntimePhase.FINAL_CHECK);trace.finish()
+    before=trace.snapshot()
+    clock=time.monotonic
+    monkeypatch.setattr(time,'monotonic',lambda:clock()+100)
+    assert trace.snapshot()==before
+
+
+def test_verified_background_receipt_avoids_duplicate_response_archive(harness):
+    from hashlib import sha256
+    model = build(harness)
+    request_digest_seen = []
+    reference = None
+    def committed_receipt(request, text):
+        nonlocal reference
+        request_digest_seen.append(request_digest(request))
+        body = model._archive_text({'protocol': 'automap_background_result_v2',
+            'request_digest': request_digest(request), 'status': 'completed', 'text': text}, request.generation)
+        reference = sha256(body.encode()).hexdigest()
+        model.bundle.archive.put_verified(reference, body)
+        return reference
+    model.bundle.backend.verified_result_receipt = committed_receipt
+    raw, _, payload = model.run(MESSAGES, 1)
+    assert request_digest_seen == [request_digest(model.request_for(1))]
+    assert payload['fast_diagnostics']['response_archive_ref'] == reference
+    assert payload['fast_diagnostics']['archived_responses'] == 1
+    assert not any(item.get('protocol') == 'automap_fast_model_response_v1' for item in values(harness))
+    assert raw == harness.state.answer and len(harness.state.models) == 1
+
+
+def test_background_receipt_is_available_only_after_ack_and_matches_exact_text(harness):
+    from app.core.automap_background_transport import BackgroundRunTransport
+    model = build(harness)
+    model.run(MESSAGES, 1)
+    request = model.request_for(1)
+    backend = BackgroundRunTransport.__new__(BackgroundRunTransport)
+    backend.result_archive = model.bundle.archive
+    backend._admission = model.bundle.admission
+    assert backend.verified_result_receipt(request, 'answer') is None
+    backend.save_result(request, 'answer')
+    assert len(backend.verified_result_receipt(request, 'answer')) == 64
+    assert backend.verified_result_receipt(request, 'different answer') is None
+    assert backend.verified_result_receipt(replace(request, shard_id='different-operation'), 'answer') is None
+
+
+def test_terminal_archive_uses_existing_finalization_reserve_only(harness):
+    from app.core.automap_background_transport import BackgroundRunTransport
+    model = build(harness)
+    model.run(MESSAGES, 1)
+    request = model.request_for(1)
+    backend = BackgroundRunTransport.__new__(BackgroundRunTransport)
+    backend.result_archive = model.bundle.archive
+    backend._admission = model.bundle.admission
+    backend.finalization_archive = model.bundle.archive.with_deadline(time.monotonic() + 5)
+    expired = replace(request, deadline=time.monotonic() - .01)
+    # No model request is made: only a known terminal result is persisted.
+    posts = len(harness.state.models)
+    backend.save_result(expired, 'completed before cutoff')
+    assert backend.verified_result_receipt(expired, 'completed before cutoff')
+    assert len(harness.state.models) == posts

@@ -12,6 +12,7 @@ export function candidatePolicyCompatible(candidate: AutoMapCandidate): boolean 
 
 /** Do not turn the legacy numeric fallback for an unknown score into confidence. */
 export function candidateConfidence(candidate: AutoMapCandidate): number | null {
+  if (candidate.confidence_policy_version === 'evidence-v1') return candidate.confidence_score;
   return candidate.adjusted_confidence_score !== undefined ? candidate.adjusted_confidence_score
     : candidate.original_confidence_score === null ? null : candidate.confidence_score;
 }
@@ -53,8 +54,17 @@ export function refreshCandidateValidation(candidate: AutoMapCandidate, failure?
   if (candidate.scoring_policy_version === DRAFT_SCORING_POLICY) {
     const cap = Math.min(1, ...unique.map(issue => ['source', 'sql', 'value'].includes(issue.category) && issue.severity === 'error'
       ? .49 : issue.category === 'validation' || issue.severity === 'error' ? .69 : .79));
-    updated.adjusted_confidence_score = candidate.original_confidence_score == null ? null : Math.min(candidate.original_confidence_score, cap);
-    updated.confidence_score = updated.adjusted_confidence_score ?? 0;
+    if (candidate.confidence_policy_version === 'evidence-v1') {
+      const provenance = candidate.confidence_provenance ?? {};
+      const base = provenance.score_source === 'model_with_backend_caps' ? provenance.model_score : provenance.evidence_estimate;
+      const score = typeof base === 'number' && Number.isFinite(base) ? base : candidate.confidence_score ?? 0;
+      updated.adjusted_confidence_score = Math.min(score, cap);
+      updated.confidence_score = updated.adjusted_confidence_score;
+      updated.confidence_provenance = {...provenance, cap};
+    } else {
+      updated.adjusted_confidence_score = candidate.original_confidence_score == null ? null : Math.min(candidate.original_confidence_score, cap);
+      updated.confidence_score = updated.adjusted_confidence_score ?? 0;
+    }
   }
   return updated;
 }

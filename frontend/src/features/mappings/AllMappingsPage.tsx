@@ -12,12 +12,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AiaSearchbox } from "@/components/ui/aia-searchbox";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
-  getAllProjectsSummary,
   getCachedProjectsSummary,
+  getMappingsPage,
   subscribeProjectMetadata,
-  type ProjectRecord,
-  type STTMRecord,
-  type ProjectsSummary,
 } from "@/services/projectService";
 import {
   clearOpenSttmNavigation,
@@ -26,16 +23,14 @@ import AllMappingsTable from "./all-mappings-table";
 import {
   SORT_OPTIONS,
   STATUS_FILTERS,
-  buildMappingStatusSummary,
-  filterMappings,
   resolveStatusFilterFromParam,
-  sortMappings,
   type AllMappingListItem,
   type MappingSortOption,
   type MappingStatusFilter,
 } from "./all-mappings-data";
 import { openMappingInBuilder } from "./load-mapping-workspace";
 import MappingsTableFooter from "./mappings-table-footer";
+import { MAPPINGS_DEFAULT_ROWS_PER_PAGE, useMappingsPage } from "./use-mappings-page";
 import {
   PROJECT_FILTER_ALL,
   buildMappingsUrl,
@@ -49,111 +44,9 @@ import {
 import { SECTION_TITLE_SX, SECONDARY_TEXT_SX } from '@/config/typography-tokens';
 import { TOUR_TARGETS } from '@/features/tour/constants/tour-targets';
 
-const DEFAULT_ROWS_PER_PAGE = 5;
 const DEFAULT_PROJECT_FILTER_OPTIONS: ProjectFilterOption[] = [
   { value: PROJECT_FILTER_ALL, label: "All Projects" },
 ];
-
-function initialsFor(name?: string | null) {
-  const value = (name || "AI Workbench").trim();
-  const parts = value.split(/\s+/).filter(Boolean);
-  return (parts.length > 1 ? `${parts[0][0]}${parts[1][0]}` : value.slice(0, 2)).toUpperCase();
-}
-
-function formatCreatedAt(value?: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return `${date.toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  })} · ${date.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  })}`;
-}
-
-function relativeTime(value?: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  const deltaMs = Date.now() - date.getTime();
-  if (Number.isNaN(deltaMs)) return "—";
-  const minutes = Math.max(0, Math.floor(deltaMs / 60000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
-function statusForSttm(record: STTMRecord) {
-  const normalized = record.status?.toUpperCase();
-  if (normalized === "COMPLETE" || normalized === "COMPLETED" || normalized === "PUBLISHED") {
-    return "Complete" as const;
-  }
-  if (normalized === "DRAFT" && !record.mapped_count) {
-    return "Draft" as const;
-  }
-  return "Partial" as const;
-}
-
-function mappingItemFromSttm(
-  record: STTMRecord,
-  project: ProjectRecord,
-  index: number,
-): AllMappingListItem {
-  const metadata = record.metadata ?? {};
-  const sourceSummary =
-    typeof metadata.source_summary === "string" ? metadata.source_summary : null;
-  const description =
-    typeof record.description === "string" && record.description.trim()
-      ? record.description
-      : null;
-  const createdByName =
-    metadata.bootstrap_origin === "project_template" && typeof metadata.created_by_name === "string" && metadata.created_by_name.trim()
-      ? metadata.created_by_name.trim()
-      : typeof metadata.actor_user_id === "string" && metadata.actor_user_id.trim()
-      ? metadata.actor_user_id
-      : typeof metadata.created_by === "string" && metadata.created_by.trim()
-        ? metadata.created_by
-        : null;
-  const target = record.target_table || "Target not selected";
-  const mapped = `${record.mapped_count ?? 0}/${record.mapping_count ?? 0}`;
-
-  return {
-    id: record.sttm_id,
-    index,
-    name: record.sttm_name || target,
-    qualifiedName: target,
-    status: statusForSttm(record),
-    projectId: project.project_id,
-    projectName: project.project_name,
-    aiSummary:
-      sourceSummary ||
-      description ||
-      `STTM draft for ${target}. ${mapped} mapped row${record.mapping_count === 1 ? "" : "s"}; latest semantic bundle ${
-        record.semantic_bundle_id ? "is linked" : "has not been linked yet"
-      }.`,
-    createdBy: {
-      initials: initialsFor(createdByName),
-      name: createdByName || "AI Workbench",
-    },
-    createdAt: formatCreatedAt(record.updated_at ?? record.created_at),
-    relativeTime: relativeTime(record.updated_at ?? record.created_at),
-    logicalTargetKey: typeof metadata.logical_target_table_key === "string" ? metadata.logical_target_table_key : undefined,
-    sourceSystemKey: typeof metadata.source_system_key === "string" ? metadata.source_system_key : undefined,
-  };
-}
-
-function summaryMappingRows({projects,sttms}: ProjectsSummary): AllMappingListItem[] {
-  const projectById=new Map(projects.map(project=>[project.project_id,project]));
-  return sttms.map(record=>({record,project:projectById.get(record.project_id)}))
-    .filter((item): item is {record:STTMRecord;project:ProjectRecord}=>Boolean(item.project))
-    .sort((a,b)=>new Date(b.record.updated_at ?? b.record.created_at ?? 0).getTime()
-      -new Date(a.record.updated_at ?? a.record.created_at ?? 0).getTime())
-    .map(({record,project},index)=>mappingItemFromSttm(record,project,index+1));
-}
 
 export default function AllMappingsPage() {
   const router = useRouter();
@@ -181,79 +74,63 @@ export default function AllMappingsPage() {
   const [sortAnchor, setSortAnchor] = useState<null | HTMLElement>(null);
   const [projectAnchor, setProjectAnchor] = useState<null | HTMLElement>(null);
   const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_ROWS_PER_PAGE);
-  const [initialSummary] = useState(() => getCachedProjectsSummary());
-  const [mappingRows, setMappingRows] = useState<AllMappingListItem[]>(() =>
-    initialSummary ? summaryMappingRows(initialSummary) : []);
-  const [isLoadingMappings, setIsLoadingMappings] = useState(!initialSummary);
-  const [projectOptions, setProjectOptions] =
-    useState<ProjectFilterOption[]>(() => initialSummary ? [
-      {value:PROJECT_FILTER_ALL,label:"All Projects"},
-      ...initialSummary.projects.map(project=>({value:project.project_id,label:project.project_name})),
-    ] : DEFAULT_PROJECT_FILTER_OPTIONS);
+  const [rowsPerPage, setRowsPerPage] = useState(MAPPINGS_DEFAULT_ROWS_PER_PAGE);
+  // Project choices: from the last projects summary until the first page brings the list.
+  const [cachedProjects] = useState(() => getCachedProjectsSummary()?.projects ?? []);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     dispatch(clearOpenSttmNavigation());
   }, [dispatch]);
 
+  // A mapping or project changed elsewhere: load the current page again.
+  useEffect(() => subscribeProjectMetadata(() => setReloadToken((value) => value + 1)), []);
+
+  // The server searches, filters, sorts and pages; only the rows on screen are loaded.
+  const mappings = useMappingsPage({
+    projectId: "all",
+    projectFilter,
+    status: statusFilter,
+    sort: sortBy,
+    search: searchQuery,
+    page,
+    rowsPerPage,
+    setPage,
+    reloadToken,
+  });
+  const isLoadingMappings = mappings.isFirstLoad;
+
+  // Completed mappings offered as examples in New Mapping; asked for when the dialog opens.
+  const [precedentMappings, setPrecedentMappings] = useState<{ id: string; name: string; projectName: string }[]>([]);
   useEffect(() => {
-    let cancelled = false;
+    if (!isNewMappingOpen) return;
+    const controller = new AbortController();
+    getMappingsPage("all", { status: "complete", limit: 200 }, controller.signal)
+      .then((result) =>
+        setPrecedentMappings(
+          result.items.map((item) => ({
+            id: item.sttm_id,
+            name: item.sttm_name || item.target_table || "Target not selected",
+            projectName: item.project_name ?? "",
+          })),
+        ),
+      )
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isNewMappingOpen]);
+  const filteredSummary = mappings.totals;
 
-    async function loadMappingsFromBackend() {
-      const { projects, sttms } = await getAllProjectsSummary();
-      if (cancelled) return;
-
-      setProjectOptions([
-        { value: PROJECT_FILTER_ALL, label: "All Projects" },
-        ...projects.map((project) => ({
-          value: project.project_id,
-          label: project.project_name,
-        })),
-      ]);
-
-      setMappingRows(summaryMappingRows({projects,sttms}));
-      setIsLoadingMappings(false);
-    }
-
-    const unsubscribe = subscribeProjectMetadata(() => { void loadMappingsFromBackend().catch(() => {}); });
-    loadMappingsFromBackend().catch((error) => {
-      if (process.env.NODE_ENV === "development") {
-        console.warn("Project/STTM metadata is unavailable; showing no saved mappings.", error);
-      }
-      if (!cancelled) {
-        setMappingRows([]);
-        setProjectOptions(DEFAULT_PROJECT_FILTER_OPTIONS);
-        setIsLoadingMappings(false);
-      }
-    });
-
-    return () => {
-      cancelled = true; unsubscribe();
-    };
-  }, []);
-
-  const filteredRows = useMemo(() => {
-    const filtered = filterMappings(
-      mappingRows,
-      statusFilter,
-      searchQuery,
-      projectFilter,
-    );
-    return sortMappings(filtered, sortBy);
-  }, [mappingRows, projectFilter, searchQuery, sortBy, statusFilter]);
-
-  const filteredSummary = useMemo(
-    () => buildMappingStatusSummary(filteredRows),
-    [filteredRows],
-  );
-
-  const maxPage = Math.max(0, Math.ceil(filteredRows.length / rowsPerPage) - 1);
-  const visiblePage = Math.min(page, maxPage);
-
-  const paginatedRows = useMemo(() => {
-    const start = visiblePage * rowsPerPage;
-    return filteredRows.slice(start, start + rowsPerPage);
-  }, [filteredRows, rowsPerPage, visiblePage]);
+  const projectOptions = useMemo<ProjectFilterOption[]>(() => {
+    const projects = mappings.projects.length
+      ? mappings.projects
+      : cachedProjects.map((project) => ({ project_id: project.project_id, project_name: project.project_name }));
+    return projects.length
+      ? [
+          { value: PROJECT_FILTER_ALL, label: "All Projects" },
+          ...projects.map((project) => ({ value: project.project_id, label: project.project_name })),
+        ]
+      : DEFAULT_PROJECT_FILTER_OPTIONS;
+  }, [cachedProjects, mappings.projects]);
 
   useEffect(() => {
     if (!isOpening) return;
@@ -447,7 +324,7 @@ export default function AllMappingsPage() {
                   setSearchQuery(value);
                   setPage(0);
                 }}
-                placeholder="Search mappings..."
+                placeholder="Search mappings or #no..."
                 fullWidth
                 sx={{
                   height: 34,
@@ -475,12 +352,23 @@ export default function AllMappingsPage() {
               backgroundColor: "#FFFFFF",
             }}
           >
+            {mappings.failed && (
+              <AiaBox
+                role="alert"
+                sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 2, py: 1.25, borderBottom: "1px solid #FDE68A", bgcolor: "#FFFBEB" }}
+              >
+                <AiaText sx={{ fontSize: 13, color: "#92400E" }}>The mappings could not be loaded.</AiaText>
+                <AiaButton size="small" variant="text" onClick={() => setReloadToken((value) => value + 1)}>
+                  Retry
+                </AiaButton>
+              </AiaBox>
+            )}
             <AllMappingsTable
-              rows={paginatedRows}
+              rows={mappings.rows}
               onOpen={handleOpenMapping}
               onUploadSql={(item) => setMappingUpload({ item, mode: "sql" })}
               onUploadExcel={(item) => setMappingUpload({ item, mode: "excel" })}
-              isLoading={isLoadingMappings}
+              isLoading={mappings.isLoading}
             />
 
             {!isLoadingMappings && <MappingsTableFooter
@@ -488,9 +376,9 @@ export default function AllMappingsPage() {
               complete={filteredSummary.complete}
               partial={filteredSummary.partial}
               draft={filteredSummary.draft}
-              page={visiblePage}
+              page={page}
               rowsPerPage={rowsPerPage}
-              filteredCount={filteredRows.length}
+              filteredCount={mappings.total}
               onPageChange={setPage}
               onRowsPerPageChange={(value) => {
                 setRowsPerPage(value);
@@ -537,13 +425,7 @@ export default function AllMappingsPage() {
         onClose={() => setIsNewMappingOpen(false)}
         projectId={projectFilter !== PROJECT_FILTER_ALL ? projectFilter : undefined}
         projectOptions={projectOptions.filter((option) => option.value !== PROJECT_FILTER_ALL)}
-        precedentMappings={mappingRows
-          .filter((mapping) => mapping.status === "Complete")
-          .map((mapping) => ({
-            id: mapping.id,
-            name: mapping.name,
-            projectName: mapping.projectName,
-          }))}
+        precedentMappings={precedentMappings}
       />
       {mappingUpload ? (
         <NewMappingDialog

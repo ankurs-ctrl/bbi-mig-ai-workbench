@@ -1,0 +1,29 @@
+{
+  "default": "recommended",
+  "rules": [
+    {"category": "source_join_path", "question": "CONTACT_FAMILIES connect to",
+     "answer": "CONTACT_FAMILIES.ID = CONTACT_FAMILY_MEMBERS.FAMILY_ID; CONTACT_FAMILY_MEMBERS.CONTACT_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "CONTACT_FAMILY_MEMBERS connect to",
+     "answer": "CONTACT_FAMILY_MEMBERS.CONTACT_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "ACTIVITIES_CONTACTS connect to",
+     "answer": "ACTIVITIES_CONTACTS.CONTACT_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "\\.ACTIVITIES connect to",
+     "answer": "ACTIVITIES.ID = ACTIVITIES_CONTACTS.ACTIVITY_ID; ACTIVITIES_CONTACTS.CONTACT_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "NOTE_ASSOCIATIONS connect to",
+     "answer": "NOTE_ASSOCIATIONS.NOTEABLE_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "\\.NOTES connect to",
+     "answer": "NOTES.ID = NOTE_ASSOCIATIONS.NOTE_ID; NOTE_ASSOCIATIONS.NOTEABLE_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "ADDRESSES connect to",
+     "answer": "ADDRESSES.ADDRESSABLE_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "CONTACT_IMPORTANT_INFORMATIONS connect to",
+     "answer": "CONTACT_IMPORTANT_INFORMATIONS.CONTACT_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "CONTACT_UDFS connect to",
+     "answer": "CONTACT_UDFS.CONTACT_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "CONTACT_CATEGORIES connect to",
+     "answer": "CONTACTS.CATEGORY_ID = CONTACT_CATEGORIES.ID"},
+    {"category": "source_join_path", "question": "\\.CATEGORIES connect to",
+     "answer": "ACTIVITIES.CATEGORY_ID = CATEGORIES.ID; ACTIVITIES.ID = ACTIVITIES_CONTACTS.ACTIVITY_ID; ACTIVITIES_CONTACTS.CONTACT_ID = CONTACTS.ID"},
+    {"category": "source_join_path", "question": "MAPPER_CONTACT_MASTER connect to",
+     "answer": "MAPPER_CONTACT_MASTER.LEGACY_CRM_ID = CONTACTS.ID"}
+  ]
+}

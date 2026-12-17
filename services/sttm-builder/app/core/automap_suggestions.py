@@ -52,8 +52,32 @@ def reviewed_join(req, recommendation, references=()):
     referenced = known_reference_nodes(req, references)
     if not left and referenced: left = referenced[0]
     if not right: right = next((identity for identity in referenced if identity != left), None)
-    # Conditions/types supplied only by the model are not evidence. Use the
-    # current authorized relationship inventory; otherwise leave them unset.
+    # Model-authored joins are reviewable proposals when every column resolves
+    # to its exact current relation output; saving remains a separate UI action.
+    from sqlglot import parse_one, exp
+    def current_column(value, relation_id):
+        node=nodes.get(relation_id)
+        if node is None:return None
+        try:
+            column=parse_one(value,read='snowflake')
+            if not isinstance(column,exp.Column) or column.is_star:return None
+            if len(column.parts)>1 and known_reference_nodes(req,[value]) != [relation_id]:return None
+            name=column.name if column.this.args.get('quoted') else column.name.upper()
+            matches=[item for item in node.output_columns if str(item.get('name') or item.get('column_name') or '')==name]
+            return str(matches[0].get('name') or matches[0].get('column_name')) if len(matches)==1 else None
+        except Exception:return None
+    proposed=[]
+    for condition in recommendation.conditions:
+        lc=current_column(condition.get('left_column',''),left)
+        rc=current_column(condition.get('right_column',''),right)
+        operator=condition.get('operator','').upper()
+        connector=condition.get('connector','AND').upper()
+        if not lc or not rc or operator not in {'=','<>','!=','<','>','<=','>='} or connector not in {'AND','OR'}:
+            proposed=[];break
+        proposed.append({'left_column':lc,'right_column':rc,'operator':operator,'connector':connector})
+    if proposed and left != right and recommendation.join_type:
+        return JoinRecommendation(left_relation_id=left,right_relation_id=right,join_type=recommendation.join_type,conditions=proposed)
+    # Otherwise use an existing authorized relationship contract if available.
     known = next((edge for edge in (graph.edges if graph else [])
                   if {edge.left_relation_id, edge.right_relation_id} == {left, right}), None) if left and right else None
     if known:
@@ -66,11 +90,9 @@ def reviewed_join(req, recommendation, references=()):
 
 
 def row_suggestions(req, target, mapping, empty_options):
-    result = list(mapping.suggestions)
-    if empty_options or mapping.unmatched_reason:
-        message = mapping.unmatched_reason or 'No complete mapping option was found. Review the source coverage and required business inputs.'
-        result.append(MappingSuggestion(kind=suggestion_kind(message), message=message,
-                      source_references=list(mapping.candidate_source_attributes)))
+    # Only explicit model suggestions are business recommendations. Unmatched
+    # reasons and compiler failures remain diagnostic outcomes, not advice.
+    result = [item.model_copy(update={'origin': item.origin or 'model'}) for item in mapping.suggestions]
     seen = set()
     clean = []
     other_targets = {item.target_attribute.upper() for item in req.data.attributes or []} - {target.upper()}

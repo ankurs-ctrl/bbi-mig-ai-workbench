@@ -198,7 +198,29 @@ const COMPONENTS: Components = {
     const child = React.Children.toArray(children)[0];
     const className = React.isValidElement<{ className?: string }>(child) ? child.props.className ?? '' : '';
     const language = /language-([\w+-]+)/.exec(className)?.[1] ?? '';
-    return <CodeBlock code={textOf(children).replace(/\n$/, '')} language={language} />;
+    const body = textOf(children).replace(/\n$/, '');
+    // Internal envelopes belong to the response/artifact handler, not the transcript.
+    if (/^(json)?$/i.test(language) && body.trim().startsWith('{')) {
+      try {
+        const value = JSON.parse(body);
+        if (value?.contract_version === '1.0' && /^sttm\./.test(value?.operation ?? '')
+            && value?.data && typeof value.data === 'object') {
+          const answer = typeof value.data.message === 'string' ? value.data.message : '';
+          const text = answer && !answer.includes('"contract_version"')
+            ? answer : 'The assistant returned an internal payload without a completed answer. Please retry the request.';
+          return <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>{text}</ReactMarkdown>;
+        }
+      } catch { /* Ordinary code or an incomplete streamed JSON block. */ }
+    }
+
+    // Some responses wrap an explanation in an unlabelled/markdown fence.
+    // Recover only unmistakable prose; SQL and JSON stay in code blocks.
+    if ((!language || /^(markdown|md|text)$/i.test(language))
+        && /^\s*(?:#{1,6} |\*\*[^\n]+\*\*|\|[^\n]+\|\s*\n\|[-: |]+\|)/.test(body)
+        && !/^\s*(?:SELECT|WITH|CREATE|INSERT|UPDATE|MERGE|DELETE)\b/im.test(body)) {
+      return <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>{body}</ReactMarkdown>;
+    }
+    return <CodeBlock code={body} language={language} />;
   },
   code: ({ children }) => (
     <AiaBox component="code" sx={{ px: 0.5, py: 0.1, borderRadius: 0.75, bgcolor: '#eef2f7', color: '#0f172a', fontSize: '0.92em', fontFamily: MONO }}>

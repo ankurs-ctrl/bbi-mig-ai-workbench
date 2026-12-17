@@ -34,6 +34,8 @@ export type SourceMappingType =
   | 'lower'
   | 'trim';
 
+export const CREATE_FIRM_VALUE_OPTION_VALUE = '+create-attribute';
+
 const DIRECT_LIKE_FUNCTION_LABELS: Partial<Record<SourceMappingType, string>> = {
   upper: 'UPPER',
   lower: 'LOWER',
@@ -57,13 +59,20 @@ type MappingSourceColumnsCellProps = {
   mappingType: SourceMappingType;
   value: string | null;
   sourceColumns?: string[] | null;
+  /**
+   * SQL from a saved library rule. Shown on this Custom row only.
+   * Typed custom SQL and other transform rules keep their current source-column text.
+   */
+  librarySql?: string | null;
   /** Firm values used in the custom rule; counted after the source columns. */
   firmValueNames?: string[];
   options: AiaAutocompleteOption[];
   onChange: (value: string) => void;
   attributeName?: string | null;
-  attributeOptions?: Array<{ label: string; value: string }>;
+  attributeOptions?: Array<{ label: string; value: string; hint?: string }>;
   onAttributeChange?: (value: string) => void;
+  onCreateAttribute?: () => void;
+  onEditAttribute?: (attributeName: string) => void;
   onAttributeMenuOpen?: () => void;
   isLoadingAttributeOptions?: boolean;
   onPreProcess?: () => void;
@@ -185,12 +194,15 @@ export const MappingSourceColumnsCell = ({
   displayText,
   value,
   sourceColumns,
+  librarySql,
   firmValueNames = [],
   options,
   onChange,
   attributeName,
   attributeOptions = [],
   onAttributeChange,
+  onCreateAttribute,
+  onEditAttribute,
   onAttributeMenuOpen,
   isLoadingAttributeOptions = false,
   onPreProcess,
@@ -221,7 +233,9 @@ export const MappingSourceColumnsCell = ({
   const customSourceParts = friendlySources.length ? {firstName:friendlySources[0],othersCount:friendlySources.length-1} : formatCustomSourceColumnsParts(value, sourceColumns, firmValueNames);
   const plainTextValue = formatCustomSourceColumnsLabel(value, sourceColumns, firmValueNames);
   const customSourceTooltip = (friendlySources.length ? friendlySources : customSourceNames(value, sourceColumns, firmValueNames)).join(', ');
-  const showCustomPlaceholder = !customSourceParts;
+  const librarySqlText = librarySql?.trim() ?? '';
+  const showLibrarySql = Boolean(librarySqlText);
+  const showCustomPlaceholder = !customSourceParts && !showLibrarySql;
   const directColumnName = value?.trim() ? columnLeafName(value.trim()) : '';
   const directDisplayValue = displayText && value ? displayText(value) : formatDirectLikeSourceDisplay(mappingType, directColumnName);
   const showDirectPlaceholder = !directColumnName;
@@ -241,10 +255,10 @@ export const MappingSourceColumnsCell = ({
           }}
         >
           <AiaTooltip
-            title={customSourceTooltip || 'Use Pre-process to add source columns...'}
+            title={showLibrarySql ? librarySqlText : customSourceTooltip || 'Use Pre-process to add source columns...'}
             arrow
             placement="top"
-            disableHoverListener={!plainTextValue}
+            disableHoverListener={!showLibrarySql && !plainTextValue}
           >
             <AiaText
               component="div"
@@ -252,8 +266,8 @@ export const MappingSourceColumnsCell = ({
                 flex: 1,
                 minWidth: 0,
                 ...MAPPING_TABLE_BODY_TEXT_SX,
-                ...(displayText && value ? {fontFamily:'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'} : {}),
-                color: plainTextValue ? undefined : '#94a3b8',
+                ...(showLibrarySql || (displayText && value) ? {fontFamily:'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'} : {}),
+                color: showLibrarySql || plainTextValue ? undefined : '#94a3b8',
                 lineHeight: 1.45,
                 textAlign: 'left',
                 ...(showCustomPlaceholder
@@ -270,7 +284,9 @@ export const MappingSourceColumnsCell = ({
                     }),
               }}
             >
-              {customSourceParts ? (
+              {showLibrarySql ? (
+                librarySqlText
+              ) : customSourceParts ? (
                 <>
                   {customSourceParts.firstName}
                   {customSourceParts.othersCount > 0 ? (
@@ -331,8 +347,23 @@ export const MappingSourceColumnsCell = ({
             label=""
             fullWidth
             size="small"
+            searchable
+            searchPlaceholder="Search firm values"
+            noResultsMessage="No matching firm values"
+            emptyMessage={
+              isLoadingAttributeOptions ? 'Loading firm values...' : 'No firm values found'
+            }
+            pinnedOptionValue={onCreateAttribute ? CREATE_FIRM_VALUE_OPTION_VALUE : undefined}
+            onEditOption={onEditAttribute}
             value={attributeName ?? ''}
-            options={attributeOptions}
+            options={
+              onCreateAttribute
+                ? [
+                    ...attributeOptions,
+                    { label: 'Create Attribute', value: CREATE_FIRM_VALUE_OPTION_VALUE },
+                  ]
+                : attributeOptions
+            }
             placeholder={
               isLoadingAttributeOptions
                 ? 'Loading firm values...'
@@ -341,9 +372,14 @@ export const MappingSourceColumnsCell = ({
                   : 'Select firm value...'
             }
             onOpen={onAttributeMenuOpen}
-            onChange={(next) => onAttributeChange?.(
-              Array.isArray(next) ? next[0] ?? '' : next,
-            )}
+            onChange={(next) => {
+              const value = Array.isArray(next) ? next[0] ?? '' : next;
+              if (value === CREATE_FIRM_VALUE_OPTION_VALUE) {
+                onCreateAttribute?.();
+                return;
+              }
+              onAttributeChange?.(value);
+            }}
             sx={{
               ...MAPPING_TABLE_SECONDARY_INPUT_SX,
               '& .MuiOutlinedInput-root': {

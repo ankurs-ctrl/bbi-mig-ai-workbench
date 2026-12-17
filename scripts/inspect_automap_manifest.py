@@ -50,6 +50,8 @@ def main():
             value = row["ENVELOPE"]
         if isinstance(value, str):
             value = json.loads(value)
+        from app.core.automap_stored_json import context_storage
+        value = context_storage(value, restore=True)
         req = STTMBuilderEnvelopeRequest.model_validate(value)
         if args.export_review:
             (review_root / "NOT-SENT-saved-request-envelope.json").write_text(

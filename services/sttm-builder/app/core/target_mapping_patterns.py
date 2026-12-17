@@ -109,7 +109,11 @@ def compact_candidate_for_agent(candidate: dict[str, Any]) -> dict[str, Any]:
 
 
 class _FIRWorkDeferred(RuntimeError):
-    """Work remains queued because a feature or daily budget gate is closed."""
+    """Work remains queued because a gate is closed or a batch has more work."""
+
+    def __init__(self, message: str, result: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.result = result
 
 
 class _FIRAgentPackageUnavailable(RuntimeError):
@@ -1014,9 +1018,21 @@ class TargetMappingPatternService:
         project_id: str,
         patterns: list[TargetMappingPatternV2],
         processing_generation: str | None = None,
+        upload_request_id: str | None = None,
         sttm_id: str | None = None,
         publication_version_id: str | None = None,
     ) -> FIRLearningJobResponse:
+        if bool(processing_generation) != bool(upload_request_id):
+            raise ValueError('Upload learning requires both upload_request_id and processing_generation.')
+        if publication_version_id and not sttm_id:
+            raise ValueError('Publication learning requires sttm_id.')
+        if processing_generation and publication_version_id:
+            raise ValueError('Upload and publication learning scopes cannot be combined.')
+        work_scope = {key: str(value).strip() for key, value in {
+            'project_id': project_id, 'sql_asset_id': None if sttm_id else asset_id,
+            'sttm_id': sttm_id, 'publication_version_id': publication_version_id,
+            'upload_request_id': upload_request_id, 'processing_generation': processing_generation,
+        }.items() if value is not None}
         patterns = self._persisted_job_patterns(patterns)
         # A re-upload of identical evidence must resume the same durable job,
         # not create another enrichment pass. Pattern content hashes include
@@ -1028,7 +1044,7 @@ class TargetMappingPatternService:
                 "project_id": project_id,
                 **({"sttm_id": sttm_id, "publication_version_id": publication_version_id} if publication_version_id else {}),
                 "extraction_version": extraction_version,
-                **({'processing_generation': processing_generation} if processing_generation else {}),
+                **({'processing_generation': processing_generation, 'upload_request_id': upload_request_id} if processing_generation else {}),
                 "pattern_content_hashes": sorted(
                     pattern.content_hash for pattern in patterns
                 ),
@@ -1049,7 +1065,7 @@ class TargetMappingPatternService:
             WHEN NOT MATCHED THEN INSERT (
                 LEARNING_JOB_ID, ASSET_ID, PROJECT_ID, STATUS, STAGE,
                 DISCOVERED_PATTERN_COUNT, COMPLETED_PATTERN_COUNT,
-                FAILED_PATTERN_COUNT, CHECKPOINT, CREATED_AT, UPDATED_AT
+                FAILED_PATTERN_COUNT, CHECKPOINT, WORK_SCOPE, CREATED_AT, UPDATED_AT
             ) VALUES (
                 source.LEARNING_JOB_ID, source.ASSET_ID, source.PROJECT_ID,
                 'initializing', 'target_row_extraction', {len(patterns)}, 0, 0,
@@ -1057,6 +1073,7 @@ class TargetMappingPatternService:
                     'extraction_version', {self._quote(extraction_version)},
                     'asset_id', source.ASSET_ID
                 ),
+                PARSE_JSON({self._quote(json.dumps(work_scope))}),
                 CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP()
             )
             """
@@ -1103,7 +1120,7 @@ class TargetMappingPatternService:
                 'identity': identity, 'version': extraction_version})
             documents.append({'WORK_ITEM_ID': f'firitem_{item_hash[:24]}',
                 'LEARNING_JOB_ID': job_id, 'WORK_ITEM_TYPE': item_type,
-                'IDEMPOTENCY_KEY': item_hash, 'PAYLOAD': payload,
+                'IDEMPOTENCY_KEY': item_hash, 'PAYLOAD': {**payload, 'work_scope': work_scope},
                 'STATUS': 'completed' if item_type == 'document_parse' else 'pending'})
         # Bounded metadata batches; no caller/model text is interpolated into SQL.
         work_started = time.perf_counter()
@@ -1294,7 +1311,8 @@ class TargetMappingPatternService:
                     f"""
                     UPDATE {self._items_table}
                     SET STATUS = 'pending',
-                        ATTEMPT_COUNT = GREATEST(ATTEMPT_COUNT - 1, 0),
+                        ATTEMPT_COUNT = {0 if exc.result else 'GREATEST(ATTEMPT_COUNT - 1, 0)'},
+                        RESULT = {('PARSE_JSON(' + self._quote(json.dumps(exc.result, default=str)) + ')') if exc.result else 'RESULT'},
                         ERROR = PARSE_JSON({self._quote(json.dumps({
                             'message': str(exc),
                             'category': 'deferred',
@@ -1534,6 +1552,7 @@ class TargetMappingPatternService:
                 {
                     "task_type": "document_learning",
                     "learning_job_id": job_id,
+                    "precomputation_context": payload.get('work_scope') or {},
                     "batch_size": self._settings.fir_agent_max_patterns_per_batch,
                     "daily_request_limit": self._settings.fir_agent_daily_request_limit,
                     "daily_token_limit": self._settings.fir_agent_daily_token_limit,
@@ -1570,12 +1589,25 @@ class TargetMappingPatternService:
                 raise _FIRWorkDeferred(
                     f"FIR agent work deferred: {status.replace('_', ' ')}."
                 )
-            if status != "success" or not response.get("agent_invoked") or response.get("errors") or response.get("persisted_agent_outcomes_verified") is not True:
-                if self._is_transient_failure(RuntimeError(str(response.get("errors") or ""))):
+            if status != "success" or response.get("errors") or response.get("persisted_agent_outcomes_verified") is not True:
+                if status == "agent_error" or self._is_transient_failure(RuntimeError(str(response.get("errors") or ""))):
                     raise TimeoutError("The native FIR agent encountered a transient dependency failure.")
                 raise RuntimeError(
                     f"FIR agent enrichment failed with status {status or 'unknown'}."
                 )
+            total = response.get("total_evidence_count")
+            remaining = response.get("remaining_evidence_count")
+            verified = response.get("verified_evidence_count")
+            if (type(total) is not int or type(remaining) is not int or type(verified) is not int
+                    or total <= 0 or remaining < 0 or verified + remaining != total
+                    or type(response.get("scope_complete")) is not bool):
+                raise RuntimeError("FIR agent enrichment failed: scoped completion was not verified.")
+            if not response["scope_complete"]:
+                if remaining > 0 and response.get("batch_verified_evidence_count", 0) > 0:
+                    raise _FIRWorkDeferred("Verified batch completed; scoped evidence remains.", response)
+                raise RuntimeError("FIR agent enrichment failed: batch made no verified progress.")
+            if remaining:
+                raise RuntimeError("FIR agent enrichment failed: completed scope still has a backlog.")
             return {
                 "asset_id": payload.get("asset_id"),
                 "status": "agent_response_received",
@@ -1734,7 +1766,7 @@ class TargetMappingPatternService:
             if item_status == "dead_letter":
                 failure = _public_work_failure(item_type, object_value(item.get("ERROR")))
                 failures[(failure.stage, failure.code)] = failure
-            if item_type == "agent_semantic_enrichment" and item_status == "completed":
+            if item_type == "agent_semantic_enrichment":
                 agent_result = object_value(item.get("RESULT"))
             if item_type != "semantic_enrichment":
                 continue
@@ -1774,18 +1806,45 @@ class TargetMappingPatternService:
         readiness = "failed" if status == "failed" or dead_letters else "paused" if status == "paused" else "processing"
         recommendations = None
         visibility = "pending"
-        if status == "completed" and not dead_letters:
-            if agent_result.get("status") == "routine_enrichment_complete":
+        receipt = agent_result.get("agent_result") or agent_result
+        execution_complete = False
+        publication_status = "pending"
+        inventory_complete = all(
+            by_type.get(stage, {}) == {"completed": expected}
+            or (expected == 0 and not by_type.get(stage))
+            for stage, expected in (("document_parse", 1), ("semantic_enrichment", discovered),
+                ("pattern_conflict_analysis", 1), ("agent_semantic_enrichment", 1),
+                ("recommendation_generation", 1), ("search_index_promotion", 1))
+        )
+        if status == "completed" and not dead_letters and inventory_complete:
+            routine = agent_result.get("status") == "routine_enrichment_complete"
+            execution_complete = routine or (
+                receipt.get("status") == "success" and not receipt.get("errors")
+                and receipt.get("persisted_agent_outcomes_verified") is True
+                and receipt.get("scope_complete") is True
+                and type(receipt.get("total_evidence_count")) is int
+                and receipt["total_evidence_count"] > 0
+                and receipt.get("verified_evidence_count") == receipt["total_evidence_count"]
+                and receipt.get("remaining_evidence_count") == 0
+            )
+            if routine:
                 readiness, recommendations, visibility = "ready", 0, "not_applicable"
-            else:
-                if (agent_result.get("agent_result") or agent_result).get("outcome_kind") == "verified_no_change":
+                publication_status = "not_applicable"
+            elif execution_complete:
+                drafts = receipt.get("draft_recommendation_count", 0)
+                active = receipt.get("active_recommendation_count")
+                publication_status = "curation_pending" if drafts else "not_applicable"
+                if active == 0:
                     recommendations, visibility = 0, "not_applicable"
                 elif verify_outputs:
                     recommendations, visibility = self._learning_output_status(
                         data.get("ASSET_ID"), data.get("PROJECT_ID"), target_progress,
-                        run_id=agent_result.get("observability_run_id"),
+                        run_id=agent_result.get("observability_run_id"), job_id=job_id,
                     )
-                readiness = "ready" if visibility in {"verified", "not_applicable"} else "verification_pending"
+                readiness = ("curation_pending" if drafts else
+                             "ready" if visibility in {"verified", "not_applicable"} else "verification_pending")
+            else:
+                readiness = "verification_pending"
 
         completed_stages = 0
         for stage, expected in (("document_parse", 1), ("semantic_enrichment", discovered),
@@ -1811,6 +1870,9 @@ class TargetMappingPatternService:
             pattern_progress=completed / discovered if discovered else 0.0,
             failed_work_item_count=dead_letters,
             readiness=readiness,
+            execution_complete=execution_complete,
+            publication_status=publication_status,
+            remaining_evidence_count=receipt.get("remaining_evidence_count"),
             recommendations_generated=recommendations,
             agent_outcome=("routine_no_change" if agent_result.get("status") == "routine_enrichment_complete"
                            else (agent_result.get("agent_result") or agent_result).get("outcome_kind")),
@@ -1824,9 +1886,10 @@ class TargetMappingPatternService:
         )
 
     def _learning_output_status(self, asset_id: str | None, project_id: str | None,
-                                target_progress: list[dict[str, Any]], *, run_id: str | None) -> tuple[int | None, str]:
-        """Check only recommendations created by this completed invocation."""
-        if not asset_id or not project_id or not run_id:
+                                target_progress: list[dict[str, Any]], *, run_id: str | None,
+                                job_id: str | None = None) -> tuple[int | None, str]:
+        """Check all active recommendations covered by this job, not only its last batch."""
+        if not asset_id or not project_id or not job_id:
             return None, "unverified"
         qualify = self._settings.qualify_metadata_object_name
         try:
@@ -1835,22 +1898,39 @@ class TargetMappingPatternService:
                 FROM {qualify('TBL_FIR_AGENT_RECOMMENDATIONS')} r
                 JOIN {qualify('TBL_FIR_RUN_OUTCOMES')} outcome
                   ON outcome.OUTCOME_ID=r.AGENT_RECOMMENDATION_ID AND outcome.FIR_RECORD_ID=r.FIR_RECORD_ID
-                 AND outcome.OUTCOME_KIND IN ('new_recommendation','reused_recommendation')
+                 AND outcome.OUTCOME_KIND IN ('new_recommendation','reused_recommendation','curation_draft')
+                JOIN {qualify('VW_FIR_VERIFIED_OUTCOMES')} verified
+                  ON verified.RUN_ID=outcome.RUN_ID AND verified.FIR_RECORD_ID=outcome.FIR_RECORD_ID
+                 AND verified.OUTCOME_ID=outcome.OUTCOME_ID
                 JOIN {qualify('TBL_FIR_RUN_EVIDENCE')} admitted
                   ON admitted.RUN_ID=outcome.RUN_ID AND admitted.FIR_RECORD_ID=outcome.FIR_RECORD_ID
-                JOIN {qualify('TBL_FIR_RUN_OBSERVABILITY')} invocation
-                  ON invocation.RUN_ID = outcome.RUN_ID
-                 AND invocation.STATUS = 'success'
-                 AND invocation.ASSET_ID = ? AND invocation.PROJECT_ID = ?
-                 AND invocation.RUN_ID = ?
-                 AND outcome.CREATED_AT BETWEEN invocation.STARTED_AT AND invocation.COMPLETED_AT
+                JOIN {self._jobs_table} job
+                  ON job.LEARNING_JOB_ID=? AND job.PROJECT_ID=? AND job.ASSET_ID=?
+                 AND job.WORK_SCOPE:project_id::VARCHAR=admitted.PROJECT_ID
+                 AND COALESCE(job.WORK_SCOPE:sttm_id::VARCHAR,'')=COALESCE(admitted.STTM_ID,'')
+                 AND COALESCE(job.WORK_SCOPE:publication_version_id::VARCHAR,'')=COALESCE(admitted.PUBLICATION_VERSION_ID,'')
+                 AND COALESCE(job.WORK_SCOPE:sql_asset_id::VARCHAR,'')=COALESCE(admitted.SQL_ASSET_ID,'')
+                 AND COALESCE(job.WORK_SCOPE:upload_request_id::VARCHAR,'')=COALESCE(admitted.UPLOAD_REQUEST_ID,'')
+                 AND COALESCE(job.WORK_SCOPE:processing_generation::VARCHAR,'')=COALESCE(admitted.PROCESSING_GENERATION,'')
+                 AND (job.WORK_SCOPE:context_key IS NULL OR job.WORK_SCOPE:context_key::VARCHAR=admitted.CONTEXT_KEY)
+                JOIN (
+                    SELECT DISTINCT work.LEARNING_JOB_ID,prior.VALUE::VARCHAR AS RUN_ID
+                    FROM {self._items_table} work,
+                         LATERAL FLATTEN(INPUT => COALESCE(work.RESULT:agent_result:verification_run_ids,
+                                                          work.RESULT:verification_run_ids)) prior
+                    WHERE work.WORK_ITEM_TYPE='agent_semantic_enrichment' AND work.STATUS='completed'
+                ) receipt ON receipt.LEARNING_JOB_ID=job.LEARNING_JOB_ID AND receipt.RUN_ID=outcome.RUN_ID
+                JOIN {qualify('TBL_FIR_AGENT_BUDGET_LEDGER')} invocation
+                  ON invocation.RUN_ID=outcome.RUN_ID
+                 AND outcome.CREATED_AT BETWEEN invocation.STARTED_AT
+                     AND LEAST(invocation.EXPIRES_AT,invocation.COMPLETED_AT)
                 LEFT JOIN {qualify('TBL_AGENT_FIR_360')} d ON r.FIR_RECORD_ID = d.FIR_RECORD_ID
                 LEFT JOIN {qualify('VW_FIR_KNOWLEDGE_SEARCH')} v
                   ON v.KNOWLEDGE_ID = r.AGENT_RECOMMENDATION_ID AND v.KNOWLEDGE_TYPE = 'recommendation'
                 WHERE r.STATUS = 'active'
                   AND COALESCE(NULLIF(r.PROJECT_ID, ''), r.APPLICABLE_PROJECTS[0]::VARCHAR, d.PROJECT_ID) = ?
                   AND admitted.PROJECT_ID = ?
-            """, [asset_id, str(project_id), run_id, str(project_id), str(project_id)]).collect(
+            """, [job_id, str(project_id), asset_id, str(project_id), str(project_id)]).collect(
                 statement_params={"STATEMENT_TIMEOUT_IN_SECONDS": 3})
             outcomes = {str(row["KNOWLEDGE_ID"]): str(row["SEARCH_TEXT"] or "") for row in rows}
             generated = len({str(row["KNOWLEDGE_ID"]) for row in rows
@@ -2053,6 +2133,7 @@ class TargetMappingPatternService:
         hard_positive_limit: bool = False,
         allow_incomplete_metadata: bool = False,
         diagnostics: dict[str, Any] | None = None,
+        canonical_target_scope: bool = False,
     ) -> list[TargetMappingPatternCandidate]:
         def excluded(pattern_id, target_column, stage, reason, **details):
             if diagnostics is not None:
@@ -2080,7 +2161,7 @@ class TargetMappingPatternService:
                     eligible_pattern_ids=eligible_pattern_ids,
                     hard_positive_limit=hard_positive_limit,
                     allow_incomplete_metadata=allow_incomplete_metadata,
-                    diagnostics=diagnostics,
+                    diagnostics=diagnostics, canonical_target_scope=canonical_target_scope,
                 ):
                     candidates.setdefault(candidate.pattern.pattern_id, candidate)
             return list(candidates.values())
@@ -2090,6 +2171,12 @@ class TargetMappingPatternService:
             f"UPPER(TARGET_TABLE) = UPPER({self._quote(target_table)})",
             f"UPPER(SPLIT_PART(TARGET_TABLE, '.', -1)) = UPPER({self._quote(target_leaf)})",
         ]
+        from app.core.learning_scope import target_role, canonical_column
+        role = target_role(target_table) if canonical_target_scope else None
+        if role:
+            target_predicates = [target_predicates[0],
+                f"PATTERN_PAYLOAD:target_contract:target_role::STRING = {self._quote(role)}"]
+
         if logical_target_key:
             target_predicates.append(
                 "UPPER(PATTERN_PAYLOAD:target_contract:logical_target_key::STRING) = "
@@ -2120,7 +2207,10 @@ class TargetMappingPatternService:
             values = ", ".join(
                 self._quote(str(item).upper()) for item in target_columns
             )
-            predicates.append(f"UPPER(TARGET_COLUMN) IN ({values})")
+            if role:
+                predicates.append(f"REGEXP_REPLACE(UPPER(TARGET_COLUMN), '^XX', '') IN ({values})")
+            else:
+                predicates.append(f"UPPER(TARGET_COLUMN) IN ({values})")
         linked = [str(value) for value in linked_project_ids or [] if value and str(value) != str(project_id)]
         if project_id:
             # Reusable client recipes cross projects; project overrides do not.
@@ -2233,6 +2323,13 @@ class TargetMappingPatternService:
             identifier = identifier or str(payload.get("pattern_id") or "")
             target_contract = payload.get("target_contract")
             target_column = target_contract.get("target_column") if isinstance(target_contract, dict) else data.get("TARGET_COLUMN")
+            if role and isinstance(target_contract, dict):
+                requested_column = canonical_column(str(target_column or ""), target_columns)
+                if requested_column and requested_column != target_column:
+                    payload["target_contract"] = {**target_contract, "target_column": requested_column,
+                        "learned_target_column": target_column}
+                    target_column = requested_column
+
             # Rows arrive best-first, so a repeated reuse key is a weaker duplicate.
             if hard_positive_limit:
                 from app.core.fir_canonical import canonical_key

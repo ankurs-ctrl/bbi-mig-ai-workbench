@@ -96,3 +96,27 @@ def test_unquoted_relation_alias_case_is_not_a_lineage_gap(alias,reference):
 def test_quoted_case_relation_aliases_remain_distinct():
     parsed=parse_sql_document('WITH a AS (SELECT ID FROM D.S.A), b AS (SELECT ID FROM D.S.B) SELECT "x".ID AS LO, "X".ID AS HI FROM a "x" JOIN b "X" ON "x".ID="X".ID').to_dict()
     assert [row['physical_source_columns']for row in parsed['column_mappings']]==[['D.S.A.ID'],['D.S.B.ID']]
+
+
+def test_simple_cte_star_traces_the_outer_column_and_leaves_ambiguous_stars_unresolved():
+    simple = parse_sql_document(
+        'WITH a AS (SELECT t.* FROM D.S.T t), b AS (SELECT * FROM a) SELECT b."CustomerId" FROM b'
+    ).column_mappings[0]
+    assert simple.physical_source_columns == ['D.S.T."CustomerId"']
+    assert not simple.unresolved_references
+
+    ambiguous = parse_sql_document(
+        'WITH a AS (SELECT * FROM D.S.A a JOIN D.S.B b ON a.ID = b.ID) SELECT a.ID FROM a'
+    ).column_mappings[0]
+    assert not ambiguous.physical_source_columns
+    assert ambiguous.unresolved_references == ["unresolved_cte_output:a.ID"]
+
+
+def test_unused_static_values_can_be_selected_but_object_identifiers_cannot():
+    bindings = parse_sql_document(
+        "SET UnusedPrefix = 'ABC_'; SET TableFqn = 'D.S.T'; SELECT ID FROM IDENTIFIER($TableFqn);"
+    ).variable_bindings
+    assert bindings[0].reference_count == 0
+    assert bindings[0].classification == "declared_unused"
+    assert bindings[0].project_value_candidate
+    assert not bindings[1].project_value_candidate

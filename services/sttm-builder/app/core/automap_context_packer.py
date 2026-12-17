@@ -131,6 +131,8 @@ def cte_card(node):
 
 
 def shared_capsule(context):
+    from app.core.semantic_evidence import missing_semantic_assets
+    missing = missing_semantic_assets(context)
     graph = context.get('relation_graph') or {}
     workspace = context.get('workspace_context') or {}
     intent = context.get('mapping_intent') or {}
@@ -149,7 +151,8 @@ def shared_capsule(context):
         if owner_fqn == target_fqn:
             target_description = table_business_description(record)
             break
-    return {'business_context': {key: deepcopy(workspace[key]) for key in (
+    return {'semantic_evidence_coverage': {'missing_assets': missing, 'status': 'partial' if missing else 'available'},
+            'business_context': {key: deepcopy(workspace[key]) for key in (
                 'project_description', 'sttm_description', 'business_goal', 'description', 'project', 'sttm') if key in workspace},
             'source_system_key': intent.get('source_system_key'),
             'target_table_description': target_description, 'mapping_intent': deepcopy(intent),

@@ -67,6 +67,7 @@ export type WorkbenchSnapshotInput = {
   sourceQueryModifiers?: Record<string, string>;
   sourceFilterGroups?: RuleGroup[];
   mappings?: MappingState[];
+  unassignedSqlExpressions?: MappingState[];
   selectedMappingIds?: string[];
   activeMappingId?: string | null;
   mappingSql?: string | null;
@@ -162,7 +163,7 @@ function selectedColumns(groups: ColumnGroup[] = []): Record<string, string[]> {
   );
 }
 
-function relationshipItems(relationships: JoinConfig[] = []): RelationshipContextItem[] {
+export function relationshipItems(relationships: JoinConfig[] = []): RelationshipContextItem[] {
   return relationships.flatMap((relationship) => {
     const leftTable = tableRefFromQualifiedName(relationship.leftTableId);
     const rightTable = tableRefFromQualifiedName(relationship.rightTableId);
@@ -281,6 +282,65 @@ function relationGraph(
   };
 }
 
+export function serializeWorkspaceMappingRows(rows: MappingState[]) {
+  return rows.map((mapping, targetOrdinal) => ({
+      id: mapping.id,
+      target_column: mapping.targetColumn,
+      target_sql_name: mapping.targetSqlName,
+      imported_projection_sql_name: mapping.importedProjectionSqlName,
+      target_type: mapping.targetType,
+      source_columns: mapping.sourceColumns ?? (mapping.sourceColumn ? [mapping.sourceColumn] : []),
+      source_dependencies: mapping.sourceDependencies ?? [],
+      source_type: mapping.sourceType,
+      mapping_mode: mapping.mappingMode ?? "source",
+      constant_value: mapping.constantValue ?? null,
+      attribute_name: mapping.attributeName ?? null,
+      rule: mapping.rule,
+      expression: mapping.expression,
+      ...(mapping.selectedFirmValueNames
+        ? { selected_firm_value_names: mapping.selectedFirmValueNames }
+        : {}),
+      natural_language_rule: mapping.nlRule,
+      ...(mapping.libraryRuleId
+        ? {
+            library_rule_id: mapping.libraryRuleId,
+            library_rule_name: mapping.libraryRuleName ?? null,
+            library_rule_version: mapping.libraryRuleVersion ?? null,
+          }
+        : {}),
+      description: mapping.description,
+      load_order: mapping.loadOrder,
+      confidence: mapping.confidenceScore,
+      confidence_reason: mapping.confidenceReason,
+      proposed_sql_source: mapping.proposedSqlSource ?? null,
+      draft_issues: mapping.draftIssues ?? [],
+      reconciliation_warnings: mapping.reconciliationWarnings ?? [],
+      description_edited: mapping.descriptionEdited ?? false,
+      unmatched_reason: mapping.unmatchedReason ?? null,
+      candidate_source_attributes: mapping.candidateSourceColumns ?? [],
+      ai_candidates: mapping.aiCandidates ?? [],
+      ai_suggestions: mapping.aiSuggestions ?? [],
+      selected_ai_candidate_id: mapping.selectedAiCandidateId ?? null,
+      ai_review_status: mapping.aiReviewStatus ?? null,
+      ai_undo_snapshot: mapping.aiUndoSnapshot ?? null,
+      ai_generation: mapping.aiGeneration ?? null,
+      validation: mapping.validation ?? null,
+      target_ordinal: mapping.targetOrdinal ?? targetOrdinal,
+      manually_saved: mapping.manuallySaved ?? false,
+      learning_origin: mapping.learningOrigin ?? null,
+      manually_edited_after_auto_map: mapping.manuallyEditedAfterAutoMap ?? false,
+      value_binding_ids: mapping.valueBindingIds ?? [],
+      transformation_classification: mapping.transformationClassification ?? null,
+      precedent_decision: mapping.precedentDecision ?? null,
+      precedent_mapping_id: mapping.precedentMappingId ?? null,
+      override_evidence: mapping.overrideEvidence ?? [],
+      used_inference_ids: mapping.usedInferenceIds ?? [],
+      used_recommendation_ids: mapping.usedRecommendationIds ?? [],
+      used_learning_ids: mapping.usedLearningIds ?? [],
+      status: rowMappingStatus(mapping),
+    }));
+}
+
 export function buildWorkbenchContextSnapshot(
   input: WorkbenchSnapshotInput,
 ): WorkbenchContextSnapshotV2 {
@@ -387,50 +447,8 @@ export function buildWorkbenchContextSnapshot(
       groups: (input.sourceFilterGroups ?? []) as unknown as Array<Record<string, unknown>>,
     },
     mapping_intent: input.mappingIntent ?? null,
-    mapping_rows: (input.mappings ?? []).map((mapping, targetOrdinal) => ({
-      id: mapping.id,
-      target_column: mapping.targetColumn,
-      target_sql_name: mapping.targetSqlName,
-      target_type: mapping.targetType,
-      source_columns: mapping.sourceColumns ?? (mapping.sourceColumn ? [mapping.sourceColumn] : []),
-      source_dependencies: mapping.sourceDependencies ?? [],
-      source_type: mapping.sourceType,
-      mapping_mode: mapping.mappingMode ?? "source",
-      constant_value: mapping.constantValue ?? null,
-      attribute_name: mapping.attributeName ?? null,
-      rule: mapping.rule,
-      expression: mapping.expression,
-      natural_language_rule: mapping.nlRule,
-      description: mapping.description,
-      load_order: mapping.loadOrder,
-      confidence: mapping.confidenceScore,
-      confidence_reason: mapping.confidenceReason,
-      proposed_sql_source: mapping.proposedSqlSource ?? null,
-      draft_issues: mapping.draftIssues ?? [],
-      reconciliation_warnings: mapping.reconciliationWarnings ?? [],
-      description_edited: mapping.descriptionEdited ?? false,
-      unmatched_reason: mapping.unmatchedReason ?? null,
-      candidate_source_attributes: mapping.candidateSourceColumns ?? [],
-      ai_candidates: mapping.aiCandidates ?? [],
-      ai_suggestions: mapping.aiSuggestions ?? [],
-      selected_ai_candidate_id: mapping.selectedAiCandidateId ?? null,
-      ai_review_status: mapping.aiReviewStatus ?? null,
-      ai_undo_snapshot: mapping.aiUndoSnapshot ?? null,
-      validation: mapping.validation ?? null,
-      target_ordinal: mapping.targetOrdinal ?? targetOrdinal,
-      manually_saved: mapping.manuallySaved ?? false,
-      learning_origin: mapping.learningOrigin ?? null,
-      manually_edited_after_auto_map: mapping.manuallyEditedAfterAutoMap ?? false,
-      value_binding_ids: mapping.valueBindingIds ?? [],
-      transformation_classification: mapping.transformationClassification ?? null,
-      precedent_decision: mapping.precedentDecision ?? null,
-      precedent_mapping_id: mapping.precedentMappingId ?? null,
-      override_evidence: mapping.overrideEvidence ?? [],
-      used_inference_ids: mapping.usedInferenceIds ?? [],
-      used_recommendation_ids: mapping.usedRecommendationIds ?? [],
-      used_learning_ids: mapping.usedLearningIds ?? [],
-      status: rowMappingStatus(mapping),
-    })),
+    mapping_rows: serializeWorkspaceMappingRows(input.mappings ?? []),
+    unassigned_sql_expressions: serializeWorkspaceMappingRows(input.unassignedSqlExpressions ?? []),
     checked_mapping_row_ids: input.selectedMappingIds ?? [],
     active_mapping_row_id: input.activeMappingId ?? null,
     mapping_sql: input.mappingSql ?? null,
@@ -439,6 +457,8 @@ export function buildWorkbenchContextSnapshot(
       : null,
     mapping_preview_sql: input.mappingPreviewSql ?? null,
     mapping_sql_variant: input.mappingSqlVariant ?? null,
+    publication_sql_source: input.compiledMappingReady && input.compiledMappingContextHash
+      ? "compiled" : "authored",
     compiled_mapping_sql: input.compiledMappingSql ?? null,
     compiled_mapping_script_sql: input.compiledMappingScriptSql ?? null,
     compiled_mapping_ready: input.compiledMappingReady ?? false,

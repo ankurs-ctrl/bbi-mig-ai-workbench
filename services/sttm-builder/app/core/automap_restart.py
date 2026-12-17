@@ -53,7 +53,7 @@ def authenticated_headers(settings, session_id, owner, role):
     }, session_id=session_id)
 
 
-def register_caller(coordinator, settings, session_id, owner, role):
+def register_caller(coordinator, settings, session_id, owner, role, *, tracking="legacy"):
     """Rebuild only a control runtime; this function cannot submit a model run."""
     from app.core.automap_admission import ScanCallAdmission
     from app.core.automap_durable_admission import DurableRunAdmission
@@ -86,8 +86,11 @@ def register_caller(coordinator, settings, session_id, owner, role):
     factory = _checked_sessions(provider, caller, (), deadline_provider=provider)
     with factory(deadline=time.monotonic()+15):
         pass
-    pool = DurableRunAdmission(session_factory=factory,
-        table=_fqn(settings.automap_parallel_permit_table_fqn, 'permit table'),
+    from app.core.automap_operation_tracking import OperationCallTracking, operation_table
+    pool_type = OperationCallTracking if tracking == 'operations' else DurableRunAdmission
+    table = operation_table(settings) if tracking == 'operations' else settings.automap_parallel_permit_table_fqn
+    pool = pool_type(session_factory=factory,
+        table=_fqn(table, 'permit table'),
         account_namespace=namespace, pool_epoch=settings.automap_parallel_pool_epoch,
         capacity=settings.automap_parallel_pool_capacity,
         recovery_capacity=settings.automap_recovery_capacity)
@@ -113,10 +116,16 @@ def restore_work(coordinator, settings, *, resume_jobs=False):
     if not (settings.automap_durable_runs_v2 and settings.uses_custom_oauth):
         return
     pool = _fqn(settings.automap_parallel_permit_table_fqn, 'permit table')
+    from app.core.automap_operation_tracking import operation_table
+    operations = _fqn(operation_table(settings), 'operation table')
     sessions = _fqn(settings.qualified_oauth_sessions_table, 'OAuth sessions table')
     callers = _rows(settings, f"""
-        SELECT DISTINCT s.SESSION_ID, s.SNOWFLAKE_USER, s.SNOWFLAKE_ROLE
-        FROM {sessions} s JOIN {pool} p ON p.CALLER_ID=s.SNOWFLAKE_USER
+        SELECT DISTINCT s.SESSION_ID, s.SNOWFLAKE_USER, s.SNOWFLAKE_ROLE, p.TRACKING
+        FROM {sessions} s JOIN (
+          SELECT CALLER_ID, ACCOUNT_NAMESPACE, POOL_EPOCH, STATE, 'legacy' AS TRACKING FROM {pool}
+          UNION ALL
+          SELECT CALLER_ID, ACCOUNT_NAMESPACE, POOL_EPOCH, STATE, 'operations' AS TRACKING FROM {operations}
+        ) p ON p.CALLER_ID=s.SNOWFLAKE_USER
         WHERE p.ACCOUNT_NAMESPACE=%s AND p.POOL_EPOCH=%s
           AND p.STATE IN ('HELD','QUARANTINED') AND s.IS_ACTIVE=TRUE
           AND s.SNOWFLAKE_ROLE IS NOT NULL
@@ -125,9 +134,9 @@ def restore_work(coordinator, settings, *, resume_jobs=False):
     for row in callers:
         try:
             register_caller(coordinator, settings, row['SESSION_ID'],
-                            row['SNOWFLAKE_USER'], row['SNOWFLAKE_ROLE'])
+                            row['SNOWFLAKE_USER'], row['SNOWFLAKE_ROLE'], tracking=row.get('TRACKING','legacy'))
         except Exception as exc:
-            logger.warning('Auto-map caller recovery authentication unavailable error_type=%s', type(exc).__name__)
+            logger.warning('Auto-map caller recovery authentication unavailable caller=%s role=%s error_type=%s', row['SNOWFLAKE_USER'], row['SNOWFLAKE_ROLE'], type(exc).__name__)
     if not (resume_jobs and settings.auto_map_pipeline_v2):
         return
     table = _fqn(settings.qualify_metadata_object_name('TBL_AUTO_MAP_JOBS'), 'job table')
@@ -142,7 +151,7 @@ def restore_work(coordinator, settings, *, resume_jobs=False):
         try:
             resume_job(settings, row)
         except Exception as exc:
-            logger.warning('Auto-map durable resume unavailable error_type=%s', type(exc).__name__)
+            logger.warning('Auto-map durable resume unavailable job_id=%s owner=%s error_type=%s', row['JOB_ID'], row['OWNER_ID'], type(exc).__name__)
 
 
 def resume_job(settings, row):

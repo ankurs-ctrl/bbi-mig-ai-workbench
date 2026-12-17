@@ -141,6 +141,10 @@ export function TourProvider({ children }: { children: ReactNode }) {
       }
 
       const tour = getTourById(tourId);
+      // A parent-route tour may match a newly added child page. Automatic
+      // guidance must not navigate the user away from the page they opened.
+      const firstRoute = tour.steps[0]?.route;
+      if (options?.autoLaunch && firstRoute && !isSamePath(pathname, localizeTourRoute(firstRoute, pathname))) return;
       setActiveTour({ id: tour.id, label: tour.label, steps: tour.steps });
       setStepIndex(0);
       setIsOpen(true);

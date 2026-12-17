@@ -1,0 +1,842 @@
+{
+  "status": "passed",
+  "namespace": "FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_OPERATIONS_TEST_EC04C12AC3AF",
+  "models_called": 0,
+  "client_changes": false,
+  "roles_or_grants_changed": false,
+  "concurrent_operations": 6,
+  "legacy_capacity_argument": 1,
+  "control_queries": [
+    {
+      "operation": "SELECT",
+      "seconds": 0.296
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.298
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.299
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.301
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.301
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.302
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.292
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.293
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.3
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.296
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.303
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.283
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.302
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.346
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.332
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.947
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.722
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.727
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.761
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.34
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.339
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.357
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.338
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.386
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.432
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.356
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.411
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.406
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.303
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.283
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.366
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.288
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.406
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.364
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.4
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.366
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.267
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.27
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.282
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.283
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.312
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.372
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.334
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.319
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.332
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.3
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.363
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.301
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.389
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.4
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.415
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.406
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.378
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.451
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.362
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.372
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.367
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.399
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.412
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.41
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.275
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.271
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.315
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.293
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.298
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.345
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.331
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.306
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.291
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.712
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.312
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.349
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.606
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.674
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.642
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.977
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.542
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.498
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.464
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.476
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 1.057
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.407
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.455
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.461
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.892
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 1.235
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 1.958
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 2.079
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 2.303
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 2.847
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.313
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.34
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.313
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.371
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.28
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.331
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.298
+    },
+    {
+      "operation": "ROLLBACK",
+      "seconds": 0.414
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.3
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.3
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.305
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.306
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.307
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.323
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.322
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.329
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.308
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.341
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.342
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.349
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.305
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.312
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.313
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.298
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.318
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.326
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.373
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.297
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.386
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 1.047
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 1.127
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 1.137
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 1.178
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 1.188
+    },
+    {
+      "operation": "ROLLBACK",
+      "seconds": 0.461
+    },
+    {
+      "operation": "ROLLBACK",
+      "seconds": 0.492
+    },
+    {
+      "operation": "ROLLBACK",
+      "seconds": 0.455
+    },
+    {
+      "operation": "ROLLBACK",
+      "seconds": 0.557
+    },
+    {
+      "operation": "ROLLBACK",
+      "seconds": 0.434
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.318
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.328
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.308
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.289
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.556
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.321
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.309
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.314
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.319
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.306
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.308
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.286
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.3
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.443
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.313
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.407
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.365
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.382
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.344
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.36
+    },
+    {
+      "operation": "SELECT",
+      "seconds": 0.297
+    },
+    {
+      "operation": "BEGIN",
+      "seconds": 0.34
+    },
+    {
+      "operation": "INSERT",
+      "seconds": 0.675
+    },
+    {
+      "operation": "UPDATE",
+      "seconds": 0.442
+    },
+    {
+      "operation": "COMMIT",
+      "seconds": 0.808
+    }
+  ],
+  "claims": [
+    {
+      "index": 0,
+      "seconds": 1.975
+    },
+    {
+      "index": 1,
+      "seconds": 1.976
+    },
+    {
+      "index": 5,
+      "seconds": 2.41
+    },
+    {
+      "index": 3,
+      "seconds": 2.432
+    },
+    {
+      "index": 4,
+      "seconds": 2.439
+    },
+    {
+      "index": 2,
+      "seconds": 2.612
+    }
+  ],
+  "errors": [],
+  "runs": [
+    {
+      "index": 0,
+      "preparation_seconds": 1.975,
+      "total_seconds": 6.613,
+      "trace": {
+        "phase_started_at": {
+          "snapshot_write": 1794581253.2195141,
+          "permit_renewal": 1794581255.8322308,
+          "admission_cleanup": 1794581257.215049
+        },
+        "control_session_wait_seconds": 9e-06,
+        "runtime_phase": "admission_cleanup",
+        "runtime_attempts": 1,
+        "runtime_seconds": 6.613275,
+        "phase_seconds": {
+          "snapshot_write": 2.612699,
+          "permit_renewal": 1.382806,
+          "admission_cleanup": 2.617769
+        },
+        "admission_claim_attempts": 1,
+        "admission_contention_count": 0,
+        "admission_backoff_seconds": {},
+        "thread_post_attempts": 0,
+        "model_post_attempts": 0,
+        "terminal_responses": 0,
+        "archived_responses": 0
+      }
+    },
+    {
+      "index": 1,
+      "preparation_seconds": 1.976,
+      "total_seconds": 8.05,
+      "trace": {
+        "phase_started_at": {
+          "snapshot_write": 1794581253.219672,
+          "permit_renewal": 1794581255.832074,
+          "admission_cleanup": 1794581257.205639
+        },
+        "control_session_wait_seconds": 7e-06,
+        "runtime_phase": "admission_cleanup",
+        "runtime_attempts": 1,
+        "runtime_seconds": 8.050399,
+        "phase_seconds": {
+          "snapshot_write": 2.612379,
+          "permit_renewal": 1.373554,
+          "admission_cleanup": 4.064465
+        },
+        "admission_claim_attempts": 1,
+        "admission_contention_count": 0,
+        "admission_backoff_seconds": {},
+        "thread_post_attempts": 0,
+        "model_post_attempts": 0,
+        "terminal_responses": 0,
+        "archived_responses": 0
+      }
+    },
+    {
+      "index": 2,
+      "preparation_seconds": 2.612,
+      "total_seconds": 9.122,
+      "trace": {
+        "phase_started_at": {
+          "snapshot_write": 1794581253.2196538,
+          "permit_renewal": 1794581255.831948,
+          "admission_cleanup": 1794581257.366944
+        },
+        "control_session_wait_seconds": 9e-06,
+        "runtime_phase": "admission_cleanup",
+        "runtime_attempts": 1,
+        "runtime_seconds": 9.121509,
+        "phase_seconds": {
+          "snapshot_write": 2.612271,
+          "permit_renewal": 1.534983,
+          "admission_cleanup": 4.974255
+        },
+        "admission_claim_attempts": 1,
+        "admission_contention_count": 0,
+        "admission_backoff_seconds": {},
+        "thread_post_attempts": 0,
+        "model_post_attempts": 0,
+        "terminal_responses": 0,
+        "archived_responses": 0
+      }
+    },
+    {
+      "index": 3,
+      "preparation_seconds": 2.432,
+      "total_seconds": 7.695,
+      "trace": {
+        "phase_started_at": {
+          "snapshot_write": 1794581253.219612,
+          "permit_renewal": 1794581255.832333,
+          "admission_cleanup": 1794581257.1860569
+        },
+        "control_session_wait_seconds": 8e-06,
+        "runtime_phase": "admission_cleanup",
+        "runtime_attempts": 1,
+        "runtime_seconds": 7.694763,
+        "phase_seconds": {
+          "snapshot_write": 2.612699,
+          "permit_renewal": 1.353714,
+          "admission_cleanup": 3.728351
+        },
+        "admission_claim_attempts": 1,
+        "admission_contention_count": 0,
+        "admission_backoff_seconds": {},
+        "thread_post_attempts": 0,
+        "model_post_attempts": 0,
+        "terminal_responses": 0,
+        "archived_responses": 0
+      }
+    },
+    {
+      "index": 4,
+      "preparation_seconds": 2.439,
+      "total_seconds": 6.96,
+      "trace": {
+        "phase_started_at": {
+          "snapshot_write": 1794581253.2196338,
+          "permit_renewal": 1794581255.8324502,
+          "admission_cleanup": 1794581257.254782
+        },
+        "control_session_wait_seconds": 1e-05,
+        "runtime_phase": "admission_cleanup",
+        "runtime_attempts": 1,
+        "runtime_seconds": 6.959841,
+        "phase_seconds": {
+          "snapshot_write": 2.612794,
+          "permit_renewal": 1.42232,
+          "admission_cleanup": 2.924727
+        },
+        "admission_claim_attempts": 1,
+        "admission_contention_count": 0,
+        "admission_backoff_seconds": {},
+        "thread_post_attempts": 0,
+        "model_post_attempts": 0,
+        "terminal_responses": 0,
+        "archived_responses": 0
+      }
+    },
+    {
+      "index": 5,
+      "preparation_seconds": 2.41,
+      "total_seconds": 8.403,
+      "trace": {
+        "phase_started_at": {
+          "snapshot_write": 1794581253.219577,
+          "permit_renewal": 1794581255.8321438,
+          "admission_cleanup": 1794581257.261557
+        },
+        "control_session_wait_seconds": 1e-05,
+        "runtime_phase": "admission_cleanup",
+        "runtime_attempts": 1,
+        "runtime_seconds": 8.403429,
+        "phase_seconds": {
+          "snapshot_write": 2.612546,
+          "permit_renewal": 1.429401,
+          "admission_cleanup": 4.361482
+        },
+        "admission_claim_attempts": 1,
+        "admission_contention_count": 0,
+        "admission_backoff_seconds": {},
+        "thread_post_attempts": 0,
+        "model_post_attempts": 0,
+        "terminal_responses": 0,
+        "archived_responses": 0
+      }
+    }
+  ],
+  "health": {
+    "shared_capacity_limit": false,
+    "capacity": null,
+    "execution_capacity": null,
+    "execution_free": null,
+    "recovery_capacity": null,
+    "outstanding_ceiling": null,
+    "held": 0,
+    "quarantined": 0,
+    "free": 0,
+    "completed": 6,
+    "expired_held": 0,
+    "oldest_quarantine_seconds": null
+  },
+  "concurrent_duplicate_attempts": 6,
+  "concurrent_duplicate_owners": 1,
+  "elapsed_fixture_scope": "Session initialization excluded from per-call preparation; no model execution.",
+  "bootstrap_enforced_constraints_verified": true
+}

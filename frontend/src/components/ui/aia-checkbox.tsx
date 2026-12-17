@@ -12,6 +12,8 @@ interface AiaCheckboxProps {
   checkedColor?: string;
   checkHandler?: (checked: boolean) => void;
   onChange?: (event: React.ChangeEvent<HTMLInputElement>, checked: boolean) => void;
+  /** Accessible name when no visible label is attached to the checkbox. */
+  ariaLabel?: string;
   sx?: SxProps<Theme>;
 }
 
@@ -24,6 +26,7 @@ const AiaCheckbox = ({
   checkedColor,
   checkHandler,
   onChange,
+  ariaLabel,
   sx,
 }: AiaCheckboxProps) => {
   const resolvedCheckedColor = checkedColor ?? uncheckedColor;
@@ -39,6 +42,7 @@ const AiaCheckbox = ({
         checkHandler?.(isChecked);
       }}
       onClick={(event) => event.stopPropagation()}
+      slotProps={ariaLabel ? { input: { 'aria-label': ariaLabel } } : undefined}
       sx={{
         color: uncheckedColor,
         '&.Mui-checked': { color: resolvedCheckedColor },

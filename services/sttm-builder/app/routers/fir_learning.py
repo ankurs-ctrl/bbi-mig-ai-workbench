@@ -432,6 +432,88 @@ def get_target_mapping_patterns(
     )
 
 
+@router.get("/patterns/browse")
+def browse_target_mapping_patterns(
+    request: Request,
+    client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    scope: str | None = None,
+    vendor: str | None = None,
+    target: str | None = None,
+    project_id: str | None = None,
+    status: Literal["active", "inactive"] = "active",
+    limit: int = Query(default=200, ge=1, le=1000),
+) -> ApiResponseEnvelope[dict]:
+    get_current_principal(request)
+    items = TargetMappingPatternService(client.session, settings).browse_patterns(
+        scope=scope, vendor=vendor, target=target, project_id=project_id, status=status, limit=limit,
+    )
+    return build_response_envelope(
+        operation="fir.target_mapping_patterns.browse", request=request,
+        data={"items": items, "count": len(items)},
+    )
+
+
+@router.get("/patterns/promotion-candidates")
+def target_mapping_pattern_promotion_candidates(
+    request: Request,
+    client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    min_projects: int = Query(default=2, ge=2, le=20),
+) -> ApiResponseEnvelope[dict]:
+    get_current_principal(request)
+    items = TargetMappingPatternService(client.session, settings).promotion_candidates(min_projects=min_projects)
+    return build_response_envelope(
+        operation="fir.target_mapping_patterns.promotion_candidates", request=request,
+        data={"items": items, "count": len(items)},
+    )
+
+
+class TargetPatternScopeRequest(BaseModel):
+    scope: Literal["project", "source_system", "target_standard"]
+    reason: str | None = None
+
+
+class TargetPatternRetireRequest(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/patterns/{pattern_id}/scope")
+def set_target_mapping_pattern_scope(
+    request: Request,
+    pattern_id: str,
+    body: TargetPatternScopeRequest,
+    client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ApiResponseEnvelope[dict]:
+    principal = _require_admin(request)
+    TargetMappingPatternService(client.session, settings).set_pattern_scope(
+        pattern_id, body.scope, actor=str(principal.user_id), reason=body.reason,
+    )
+    return build_response_envelope(
+        operation="fir.target_mapping_patterns.scope", request=request,
+        data={"pattern_id": pattern_id, "scope": body.scope},
+    )
+
+
+@router.post("/patterns/{pattern_id}/retire")
+def retire_target_mapping_pattern(
+    request: Request,
+    pattern_id: str,
+    body: TargetPatternRetireRequest,
+    client: Annotated[SnowflakeClient, Depends(get_snowflake_client)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ApiResponseEnvelope[dict]:
+    principal = _require_admin(request)
+    TargetMappingPatternService(client.session, settings).retire_pattern(
+        pattern_id, actor=str(principal.user_id), reason=body.reason,
+    )
+    return build_response_envelope(
+        operation="fir.target_mapping_patterns.retire", request=request,
+        data={"pattern_id": pattern_id, "status": "inactive"},
+    )
+
+
 @router.post("/patterns/search")
 def search_target_mapping_patterns(
     request: Request,

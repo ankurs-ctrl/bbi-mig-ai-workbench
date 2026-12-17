@@ -67,8 +67,38 @@ import json
 import re
 import uuid
 from datetime import datetime
+from functools import wraps
+from inspect import signature
 
 
+def _atomic_write(handler):
+    @wraps(handler)
+    def transaction(session, *args, **kwargs):
+        session.sql('BEGIN TRANSACTION').collect()
+        try:
+            token = signature(handler).bind(session, *args, **kwargs).arguments.get('fir_run_id')
+            # Serialize tool work with terminal closure, then recheck after any lock wait.
+            session.sql('UPDATE __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER '
+                        'SET STARTED_AT=STARTED_AT WHERE RUN_ID=?', [token]).collect()
+            def active():
+                return bool(session.sql('SELECT RUN_ID FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE '
+                                        'WHERE RUN_ID=? LIMIT 1', [token]).collect())
+            if not active():
+                session.sql('ROLLBACK').collect()
+                return {'status': 'rejected', 'error': 'Expired, terminal, orphaned or invalid FIR scope.'}
+            result = handler(session, *args, **kwargs)
+            if not active():
+                session.sql('ROLLBACK').collect()
+                return {'status': 'rejected', 'error': 'FIR invocation expired during tool execution.'}
+            session.sql('COMMIT').collect()
+            return result
+        except Exception:
+            session.sql('ROLLBACK').collect()
+            raise
+    return transaction
+
+
+@_atomic_write
 def store_recommendation(
     session,
     fir_record_id: str,
@@ -167,8 +197,7 @@ def store_recommendation(
         FROM __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 f
         LEFT JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_CONTEXT_EVIDENCE e
           ON e.EVIDENCE_CONTEXT_ID = f.EVIDENCE_CONTEXT_ID
-        WHERE (f.FIR_RECORD_ID = ? OR f.FIR_RECORD_KEY = ?) AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
-              JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+        WHERE (f.FIR_RECORD_ID = ? OR f.FIR_RECORD_KEY = ?) AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
               WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=f.FIR_RECORD_ID)
         LIMIT 1
     """, [fir_record_id, fir_record_id, fir_run_id]).collect() if fir_record_id else []
@@ -181,6 +210,11 @@ def store_recommendation(
 
     lineage = lineage_rows[0]
     fir_record_id = _clean_identifier(lineage['FIR_RECORD_ID'])
+    # Serialize duplicate tool calls before the receipt existence check.
+    session.sql("""
+        UPDATE __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360
+        SET UPDATED_AT=UPDATED_AT WHERE FIR_RECORD_ID=?
+    """, [fir_record_id]).collect()
     if supersedes_recommendation_id:
         prior = session.sql("""
             SELECT AGENT_RECOMMENDATION_ID
@@ -194,7 +228,12 @@ def store_recommendation(
         _clean_identifier(lineage['CONTEXT_KEY'])
         or _clean_identifier(lineage['FIR_RECORD_KEY'])
     )
-    if authoritative_context_key and authoritative_context_key.startswith('ctx_'):
+    if context_key and context_key != authoritative_context_key:
+        return {'status': 'rejected', 'error': 'Context differs from admitted evidence.'}
+    projects_parsed = [] if lineage['PROJECT_ID'] is None else [str(lineage['PROJECT_ID'])]
+    if applicable_projects is not None and _parse_json_safe(applicable_projects) != projects_parsed:
+        return {'status': 'rejected', 'error': 'Project differs from admitted evidence.'}
+    if authoritative_context_key and (authoritative_context_key.startswith('ctx_') or lineage['PROJECT_ID'] is None):
         context_key = authoritative_context_key
     else:
         context_key = None
@@ -245,8 +284,45 @@ def store_recommendation(
         or (payload_parsed.get('bundle_curation') or {}).get('bundle_version_id')
         or ''
     ).strip()
+    precompute = None
+    if lineage['PROJECT_ID'] is None:
+        admitted = session.sql('''SELECT a.PRECOMPUTE_ID,a.SEMANTIC_HASH,e.EVIDENCE_PAYLOAD:readable_evidence_ids AS EVIDENCE_IDS
+            FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
+            JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_CONTEXT_EVIDENCE e ON e.EVIDENCE_CONTEXT_ID=a.EVIDENCE_CONTEXT_ID
+            WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=? AND a.PRECOMPUTE_ID IS NOT NULL''', [fir_run_id, fir_record_id]).collect()
+        if len(admitted) != 1:
+            return {'status': 'rejected', 'error': 'Missing trusted precompute identity.'}
+        precompute = admitted[0]
+        allowed_ids = _parse_json_safe(precompute['EVIDENCE_IDS']) or []
+        supplied_ids = _parse_json_safe(evidence_ids) or []
+        if not isinstance(supplied_ids, list) or not supplied_ids or any(item not in allowed_ids for item in supplied_ids):
+            return {'status': 'rejected', 'error': 'Recommendation requires pinned precompute evidence IDs.'}
+        payload_parsed['precompute_id'] = precompute['PRECOMPUTE_ID']
+        payload_parsed['semantic_hash'] = precompute['SEMANTIC_HASH']
+        # A global recommendation is a reviewable semantic draft, not an
+        # automatically published project recommendation.
+        bundle_version_id = 'prebundle_' + precompute['PRECOMPUTE_ID']
+        session.sql('''INSERT INTO __STTM_METADATA_NAMESPACE__.TBL_SEMANTIC_BUNDLE_VERSIONS
+            (BUNDLE_VERSION_ID,WORKSPACE_CONTEXT_KEY,WORKSPACE_CONTEXT_HASH,EVIDENCE_IDS,STATUS,CREATED_BY)
+            SELECT ?,?,?,PARSE_JSON(?),'draft','AGT_FIR_SYSTEM'
+            WHERE NOT EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_SEMANTIC_BUNDLE_VERSIONS WHERE BUNDLE_VERSION_ID=?)''',
+            [bundle_version_id, context_key, precompute['SEMANTIC_HASH'],
+             json.dumps(_parse_json_safe(evidence_ids) or []), bundle_version_id]).collect()
+    if bundle_version_id:
+        bundles = session.sql("""
+            SELECT b.BUNDLE_VERSION_ID
+            FROM __STTM_METADATA_NAMESPACE__.TBL_SEMANTIC_BUNDLE_VERSIONS b
+            JOIN __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
+              ON (b.PROJECT_ID=a.PROJECT_ID OR (a.PRECOMPUTE_ID IS NOT NULL AND b.PROJECT_ID IS NULL
+                  AND b.WORKSPACE_CONTEXT_KEY=a.CONTEXT_KEY AND b.WORKSPACE_CONTEXT_HASH=a.SEMANTIC_HASH))
+             AND COALESCE(b.SQL_ASSET_ID,'')=COALESCE(a.SQL_ASSET_ID,'')
+             AND COALESCE(b.STTM_ID,'')=COALESCE(a.STTM_ID,'')
+            WHERE a.RUN_ID=? AND a.FIR_RECORD_ID=? AND b.BUNDLE_VERSION_ID=?
+              AND b.STATUS IN ('draft','active')
+        """, [fir_run_id, fir_record_id, bundle_version_id]).collect()
+        if not bundles:
+            return {'status': 'rejected', 'error': 'Curation bundle is outside the admitted evidence.'}
     options_parsed = _parse_json_safe(display_options)
-    projects_parsed = [str(lineage['PROJECT_ID'])]
     payload_parsed.pop('fir_run_id', None)
     payload_parsed['fir_run_id'] = fir_run_id
     tables_parsed = _parse_json_safe(applicable_tables)
@@ -377,6 +453,17 @@ def store_recommendation(
             ).encode('utf-8')
         ).hexdigest()
 
+    recommendation_id = str(uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(
+        [fir_run_id, fir_record_id, group_key, bundle_version_id, payload_parsed],
+        sort_keys=True, default=str)))
+    existing = session.sql("""
+        SELECT OUTCOME_ID FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_OUTCOMES
+        WHERE RUN_ID=? AND FIR_RECORD_ID=? AND OUTCOME_ID=?
+          AND OUTCOME_KIND IN ('new_recommendation','curation_draft')
+    """, [fir_run_id, fir_record_id, recommendation_id]).collect()
+    if existing:
+        return {'status': 'success', 'recommendation_id': recommendation_id, 'fir_record_id': fir_record_id}
+
     if not action_contract_parsed and isinstance(options_parsed, list):
         action_contract_parsed = []
         for index, option in enumerate(options_parsed):
@@ -403,7 +490,7 @@ def store_recommendation(
 
     # INSERT into TBL_FIR_AGENT_RECOMMENDATIONS (explicit column list to match table order)
     options_json = json.dumps(options_parsed) if options_parsed else ''
-    projects_json = json.dumps(projects_parsed) if projects_parsed else ''
+    projects_json = json.dumps(projects_parsed)
     tables_json = json.dumps(tables_parsed) if tables_parsed else ''
     columns_json = json.dumps(columns_parsed) if columns_parsed else ''
     schemas_json = json.dumps(schemas_parsed) if schemas_parsed else ''
@@ -460,8 +547,10 @@ def store_recommendation(
     session.sql("""
         INSERT INTO __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_OUTCOMES
             (RUN_ID,FIR_RECORD_ID,OUTCOME_KIND,OUTCOME_ID)
-        SELECT ?,?, 'new_recommendation', ?
-    """, [fir_run_id, fir_record_id, recommendation_id]).collect()
+        SELECT ?,?, ?, ?
+    """, [fir_run_id, fir_record_id,
+          'curation_draft' if recommendation_status == 'draft' else 'new_recommendation',
+          recommendation_id]).collect()
     return {
         'status': 'success',
         'recommendation_id': recommendation_id,

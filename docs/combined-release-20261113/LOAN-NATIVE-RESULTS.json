@@ -1,0 +1,851 @@
+{
+  "case": "real Loan Income target with assistant-generated CTE",
+  "status": "passed",
+  "targets": 33,
+  "valid_proposals": 32,
+  "missing_dependency_targets": [
+    "INCOME_REVIEW_DOCUMENT"
+  ],
+  "elapsed_seconds": 202.31,
+  "source_batches": [
+    6,
+    7,
+    6,
+    7,
+    7
+  ],
+  "actual_model_post_attempts": 7,
+  "actual_rule_model_posts": 2,
+  "custom_rules_completed": 4,
+  "failed_batches": [],
+  "execution_occupied_after": 0,
+  "existing_semantic_records": 3,
+  "fixture_fir_injected": false,
+  "cte_value_check": {
+    "CHECKED_IDENTITIES": 3,
+    "MISSING_ROWS": 0,
+    "DUPLICATE_IDENTITIES": 0,
+    "MNI_ERRORS": 0,
+    "AMOUNT_ERRORS": 0,
+    "sample_limit": 25
+  },
+  "combined_mapping_sql_check": {
+    "proposals": 32,
+    "unresolved": {
+      "INCOME_REVIEW_DOCUMENT": "The ir_document column referenced in the business rule is not available in the current income_cte CTE output. The column may not have been included in the CTE definition, or it may be named differently. To resolve this mapping, the income_cte must be extended to include ir_document from the base LOAN_INCOME_AMOUNT_CALCULATION table, or a direct source from BBI_STTM_TEST_DB.DL_AMOUNT.LOAN_INCOME_AMOUNT_CALCULATION must be admitted and joined. Current admissions do not support a valid binding. Decision coverage is non-exhaustive and limited to supplied evidence."
+    },
+    "business_approval": false,
+    "preview_rows": 3,
+    "explicit_preview_limit": 5,
+    "compiled": true
+  },
+  "business_approval": false,
+  "mappings": {
+    "LOAN_INCOME_AMOUNT_CALCULATION_UUID": {
+      "source_attributes": [
+        "income_cte.LOAN_INCOME_AMOUNT_CALCULATION_UUID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Direct exact-name match in income_cte output. CTE column verified_income_id is mapped to LOAN_INCOME_AMOUNT_CALCULATION_UUID with matching type VARCHAR(36) and business meaning: identifier for verified income record.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "CREATED_TIME": {
+      "source_attributes": [
+        "income_cte.CREATED_TIME"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": "CAST(CONVERT_TIMEZONE('UTC', 'America/Chicago', TRY_TO_TIMESTAMP_NTZ(income_cte.CREATED_TIME)) AS TIMESTAMP_NTZ(9))",
+      "preprocessing_rule_type": "Custom",
+      "confidence_score": 0.6,
+      "confidence_reason": "Column exists in compiled income_cte with exact name match. Business rule specifies timezone correction to CST, but current timezone state in source CTE is noted as unconfirmed per business guidance. The semantic alignment is strong, and the column is available; however, the timezone transformation requirement and its correctness in the draft CTE introduce moderate uncertainty.",
+      "rule_stage": "rule_complete",
+      "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+      "unmatched_reason": null
+    },
+    "UPDATED_TIME": {
+      "source_attributes": [
+        "income_cte.UPDATED_TIME"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.79,
+      "confidence_reason": "Source column exists directly in income_cte with exact semantic match. Business meaning confirmed: CST timestamp for verified_income record update. Target rule specifies timezone correction to CST; source column is already included in CTE output without explicit timezone conversion visible in CTE SQL, requiring validation that income_cte.UPDATED_TIME is in the correct CST timezone as sourced from BBI_STTM_TEST_DB.DL_AMOUNT.LOAN_INCOME_AMOUNT_CALCULATION.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "AUTO_CALCULATED": {
+      "source_attributes": [
+        "income_cte.AUTO_CALCULATED"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Direct column match. Source AUTO_CALCULATED exists in income_cte with identical name and VARCHAR(10) type. No transformation rule specified. Semantic meaning confirmed: flag indicating whether calculated income was auto-calculated.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "CALCULATION_TYPE": {
+      "source_attributes": [
+        "income_cte.CALCULATION_TYPE"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Source column CALCULATION_TYPE is directly available in income_cte. The CTE pre-computes this field using a CASE expression based on portal_user_id and verification_task_name. Business meaning matches: 'Indicates which MNI workflow resulted in the creation of the VI object.'",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "CALCULATED_MNI_AMOUNT": {
+      "source_attributes": [
+        "income_cte.CALCULATED_MNI_AMOUNT"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.79,
+      "confidence_reason": "Source column available in income_cte. Transformation rule 'divide total_amount_cents by 100 to convert to dollars' is already applied within the CTE definition: 'total_amount_cents / 100.0 AS calculated_mni_amount'. Target receives the pre-computed FLOAT result. Type match: FLOAT.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "CUSTOMER_CLAIMED_INCOME_AMOUNT": {
+      "source_attributes": [
+        "income_cte.CUSTOMER_CLAIMED_INCOME_AMOUNT"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Direct column available in income_cte with exact semantic match. CTE definition shows: 'claimed_income AS customer_claimed_income_amount'. Type match: NUMBER(10,2). Business meaning confirmed: income claimed by applicant.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "DATA": {
+      "source_attributes": [
+        "income_cte.DATA"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.79,
+      "confidence_reason": "Direct column match. Source DATA exists in income_cte with identical name and VARCHAR(5000) type. No transformation rule specified. Semantic match: contains input data for income verification.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "OUTCOME": {
+      "source_attributes": [
+        "income_cte.OUTCOME"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.79,
+      "confidence_reason": "Exact semantic and column name match. Source field 'outcome' from bbi.prod.dl.amount.loan_income_amount_calculation is directly available as income_cte.OUTCOME with matching VARCHAR(100) type. No transformation required.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "REJECTED_FLAG": {
+      "source_attributes": [
+        "income_cte.REJECTED_FLAG"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Source column REJECTED_FLAG is directly available in income_cte as a BOOLEAN field. Business meaning matches: 'If the outcome is rejected.' Direct pass-through type and semantics.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "ORIGINAL_APR_PERCENTAGE": {
+      "source_attributes": [
+        "income_cte.ORIGINAL_APR_PERCENTAGE"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.79,
+      "confidence_reason": "Exact semantic and column name match. Source field 'original_apr_percentage' is directly available as income_cte.ORIGINAL_APR_PERCENTAGE with matching NUMBER(10,4) type. No transformation required.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "ORIGINAL_LOAN_AMOUNT": {
+      "source_attributes": [
+        "income_cte.ORIGINAL_LOAN_AMOUNT"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Source column available in income_cte. Transformation rule 'divide by 100 to convert from cents to dollars' is pre-computed in CTE: 'original_loan_amount_pennies / 100.0 AS original_loan_amount'. Target receives final NUMBER(15,2) value. Semantic match: original loan amount associated with verified income record.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "ORIGINAL_TERM": {
+      "source_attributes": [
+        "income_cte.ORIGINAL_TERM"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Direct exact-name match in income_cte output. Source column carries original loan term numeric value with matching type NUMBER(38,0) and business meaning.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "PARTNER": {
+      "source_attributes": [
+        "income_cte.PARTNER"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Exact column name and type match (VARCHAR(100)) from income_cte. Target description confirms direct source mapping from partner field. Semantically aligned: partner identifier for application/object association.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "PORTAL_USER_ID": {
+      "source_attributes": [
+        "income_cte.PORTAL_USER_ID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": "TRY_TO_NUMBER(TO_VARCHAR(income_cte.PORTAL_USER_ID), 38, 0)",
+      "preprocessing_rule_type": "Custom",
+      "confidence_score": 0.72,
+      "confidence_reason": "The income_cte has already materialized PORTAL_USER_ID through an enrichment join with PORTAL_USER_HISTORY table, filtering by partner and using portal_user_uuid. The join logic and historical snapshot filtering (is_active=TRUE, row_number by effective_to DESC) are embedded in the CTE. However, the business guidance notes that 'portal historical snapshot assumptions remain unconfirmed,' introducing moderate uncertainty about the snapshot logic correctness.",
+      "rule_stage": "rule_complete",
+      "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+      "unmatched_reason": null
+    },
+    "AGENT_EMAIL": {
+      "source_attributes": [
+        "income_cte.AGENT_EMAIL"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.9,
+      "confidence_reason": "Source available in income_cte output derived from portal_user_history enrichment. CTE joins portal_user_history via partner and portal_user_uuid to retrieve email of admin user. Type VARCHAR(255) matches target contract. Business logic for selecting active portal user (row_number partition) is already implemented in CTE.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": "Portal user history snapshot assumptions and timezone handling in effective_to field remain unconfirmed business inputs; source is available and valid in current CTE but requires stakeholder review of lookback logic."
+    },
+    "LOAN_UUID": {
+      "source_attributes": [
+        "income_cte.LOAN_UUID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Exact column name and type match (VARCHAR(36)) from income_cte. Target description confirms direct source mapping from loan_uuid field. Unique identifier semantic alignment.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "LOAN_ID": {
+      "source_attributes": [
+        "income_cte.LOAN_ID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Exact column name and type match (NUMBER(20,0)) from income_cte. Target description confirms direct source mapping from loan_id field.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "LOAN_CUSTOMER_APPLICATION_UUID": {
+      "source_attributes": [
+        "income_cte.CUSTOMER_APPLICATION_UUID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Direct match in income_cte output. Source column customer_application_uuid carries the unique identifier for the loan application with matching type VARCHAR(36). Business meaning: application UUID associated with income verification.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "LOAN_CUSTOMER_APPLICATION_ID": {
+      "source_attributes": [
+        "income_cte.CUSTOMER_APPLICATION_ID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.9,
+      "confidence_reason": "Source income_cte.CUSTOMER_APPLICATION_ID (NUMBER(20,0)) maps to target via rename transformation as documented in target rule. Type and semantic domain match: customer application identifier. CTE provides pre-computed value.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "CUSTOMER_UUID": {
+      "source_attributes": [
+        "income_cte.CUSTOMER_UUID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Source column CUSTOMER_UUID is directly available in income_cte as VARCHAR(36). Business meaning matches: 'Unique identifier for the customer the verified income record is for.' No transformation required.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "CUSTOMER_ID": {
+      "source_attributes": [
+        "income_cte.CUSTOMER_ID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Source column CUSTOMER_ID is directly available in income_cte as NUMBER(20,0). Business meaning matches: 'See definition in income_amount_calculations section.' Direct numeric identifier mapping.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "REVIEWED_BY_CALCULATION_ID": {
+      "source_attributes": [
+        "income_cte.REVIEWED_BY_CALC_ID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.9,
+      "confidence_reason": "Source column REVIEWED_BY_CALC_ID is directly available in income_cte as VARCHAR(50). Business meaning matches: 'Verified income identifier of the calculation that reviewed the calculation of the verified_income_id object. This will only be populated for calculation_type = specialist_calculation.' Column is nullable; confidence slightly reduced due to conditional population semantics not enforced at mapping level.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "REVIEWED_CALCULATION_ID": {
+      "source_attributes": [
+        "income_cte.REVIEWED_CALC_ID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.9,
+      "confidence_reason": "Source column REVIEWED_CALC_ID is directly available in income_cte as VARCHAR(50). Business meaning matches: 'Verified income identifier of the calculation that this calculation reviewed. This will only be populated for calculation_type = tl_review.' Column is nullable; confidence slightly reduced due to conditional population semantics not enforced at mapping level.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "ERROR_REASON_FLAG": {
+      "source_attributes": [
+        "income_cte.ERROR_REASON_FLAG"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.79,
+      "confidence_reason": "Exact semantic and column name match. Source field 'error_reason_flag' is directly available as income_cte.ERROR_REASON_FLAG with matching BOOLEAN type. No transformation required; flag is already computed in source.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "ERROR_REASON": {
+      "source_attributes": [
+        "income_cte.ERROR_REASON"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Direct exact-name match in income_cte output. Source column ERROR_REASON carries varchar(500) reason for MNI calculation discrepancy, matching target type and business meaning precisely.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "DOC_ERROR_FLAG": {
+      "source_attributes": [
+        "income_cte.DOCUMENTATION_ERROR_FLAG"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.94,
+      "confidence_reason": "Source column DOCUMENTATION_ERROR_FLAG available in income_cte. CTE pre-computes the boolean flag using the rule 'CASE WHEN fden.note_id IS NOT NULL THEN TRUE ELSE FALSE END AS documentation_error_flag'. Semantic match confirmed: flags presence of documentation-error note for unacceptable documents. Depends on NOTE_ID to derive the flag within CTE logic.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "DOCUMENTATION_ERROR_NOTE": {
+      "source_attributes": [
+        "income_cte.DOCUMENTATION_ERROR_NOTE",
+        "income_cte.NOTE_ID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": "CASE WHEN income_cte.NOTE_ID IS NOT NULL THEN LEFT(income_cte.DOCUMENTATION_ERROR_NOTE, 2000) ELSE NULL END",
+      "preprocessing_rule_type": "Custom",
+      "confidence_score": 0.68,
+      "confidence_reason": "The income_cte contains DOCUMENTATION_ERROR_NOTE materialized through a multi-step join to the NOTE table with complex filtering criteria (notable_type='Loan', note_type='Verifications', activity LIKE '%Doc%', temporal constraints using created_time and next_liac_created_time window). The logic is semantically correct per the business rule and is available in the CTE. However, the business guidance explicitly flags that 'note population assumptions remain unconfirmed,' and the join logic depends on accurate NOTE table filtering and the temporal window calculation. Low-medium confidence reflects these unvalidated assumptions.",
+      "rule_stage": "rule_complete",
+      "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+      "unmatched_reason": "Note population and temporal window assumptions in the CTE are flagged as unconfirmed. The join logic is complex; confirm that the filtering criteria, temporal boundaries, and row-number selection correctly capture the intended documentation error note for each income record."
+    },
+    "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE": {
+      "source_attributes": [
+        "income_cte.TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": "CAST(income_cte.TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE AS VARCHAR(2000))",
+      "preprocessing_rule_type": "Custom",
+      "confidence_score": 0.8,
+      "confidence_reason": "Income_cte pre-computes the team lead error note via documented rule: joining to NOTE table on loan_id=notable_id with criteria (notable_type='Loan', note_type='Verifications', activity='Team Lead Identify Income Calculation Error', created_time ordering). CTE subquery first_team_lead_error_note encapsulates the complex logic; output column is available and pre-calculated. Confidence discounted due to unconfirmed portal historical snapshot assumptions noted in business guidance, but transformation logic is explicit and implemented.",
+      "rule_stage": "rule_complete",
+      "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+      "unmatched_reason": null
+    },
+    "SIMULATED_TERMS_FLAG": {
+      "source_attributes": [
+        "income_cte.SIMULATED_TERMS_FLAG"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Exact column name and type match (BOOLEAN) from income_cte. Target description confirms direct source mapping from simulated_terms_flag field. Boolean semantic alignment: flag indicating simulated terms from MNI calculation.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "SIMULATED_TERMS_TABLE": {
+      "source_attributes": [
+        "income_cte.SIMULATED_TERMS_TABLE"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.95,
+      "confidence_reason": "Source column SIMULATED_TERMS_TABLE is directly available in income_cte as VARIANT. Business meaning matches: 'Simulated product term options based on customer and application inputs.' Complex VARIANT type passes through without transformation.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": null
+    },
+    "INCOME_REVIEW_DOCUMENT": {
+      "source_attributes": [],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": null,
+      "confidence_score": 0.0,
+      "confidence_reason": "The target INCOME_REVIEW_DOCUMENT (VARCHAR(500)) is mapped to source field 'ir_document' from bbi.prod.dl.amount.loan_income_amount_calculation per the business rule. However, this column is not present in the compiled income_cte output. The CTE definition provided does not include an 'ir_document' or 'INCOME_REVIEW_DOCUMENT' column in its SELECT output, and it is not available in the selectable_sources list. A direct source from BBI_STTM_TEST_DB.DL_AMOUNT.LOAN_INCOME_AMOUNT_CALCULATION could not be verified in the current admission roster.",
+      "rule_stage": "missing_dependency",
+      "rule_stage_reason": "No supported binding or executable Value definition is available.",
+      "unmatched_reason": "The ir_document column referenced in the business rule is not available in the current income_cte CTE output. The column may not have been included in the CTE definition, or it may be named differently. To resolve this mapping, the income_cte must be extended to include ir_document from the base LOAN_INCOME_AMOUNT_CALCULATION table, or a direct source from BBI_STTM_TEST_DB.DL_AMOUNT.LOAN_INCOME_AMOUNT_CALCULATION must be admitted and joined. Current admissions do not support a valid binding. Decision coverage is non-exhaustive and limited to supplied evidence."
+    },
+    "NOTE_ID": {
+      "source_attributes": [
+        "income_cte.NOTE_ID"
+      ],
+      "mapping_mode": "source",
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Direct",
+      "confidence_score": 0.75,
+      "confidence_reason": "Source available in income_cte via complex left join to NOTE table with multi-criterion filtering (notable_type='Loan', type='Verifications', activity matches 'Doc' pattern, created_time windowed constraints, row ranking). Type NUMBER(20,0) matches target. Complex business logic is encapsulated in CTE; source is valid in prepared graph. Confidence reduced due to unconfirmed note population assumptions, temporal filtering logic, and note ranking criteria requiring stakeholder validation.",
+      "rule_stage": "direct",
+      "rule_stage_reason": "One source column with no custom-rule intent.",
+      "unmatched_reason": "Note population criteria (Verifications type, documentation activity text patterns, and temporal window relative to next income calculation for same loan) remain unconfirmed business assumptions. Source is available in CTE but business rule interpretation requires review."
+    }
+  },
+  "runtime_calls": [
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "CALCULATION_TYPE",
+        "CUSTOMER_ID",
+        "CUSTOMER_UUID",
+        "REJECTED_FLAG",
+        "REVIEWED_BY_CALCULATION_ID",
+        "REVIEWED_CALCULATION_ID",
+        "SIMULATED_TERMS_TABLE"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794538650.728618,
+        "snapshot_readback": 1794538658.9936671,
+        "request_write": 1794538663.209981,
+        "request_readback": 1794538671.3802,
+        "admission_wait": 1794538690.361654,
+        "permit_renewal": 1794538705.916498,
+        "lifecycle_bind": 1794538705.916536,
+        "thread_create": 1794538705.916575,
+        "thread_persist": 1794538706.215093,
+        "model_run": 1794538712.812255,
+        "admission_cleanup": 1794538736.03457,
+        "response_write": 1794538736.0348952,
+        "response_readback": 1794538743.577785,
+        "final_check": 1794538745.102628
+      },
+      "control_session_wait_seconds": 12.833553,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 94.373548,
+      "phase_seconds": {
+        "snapshot_write": 8.264988,
+        "snapshot_readback": 4.216304,
+        "request_write": 8.170168,
+        "request_readback": 18.981352,
+        "admission_wait": 15.554735,
+        "permit_renewal": 6.3e-05,
+        "lifecycle_bind": 3.9e-05,
+        "thread_create": 0.298508,
+        "thread_persist": 6.597131,
+        "model_run": 23.222184,
+        "admission_cleanup": 0.00033,
+        "response_write": 7.54284,
+        "response_readback": 1.524836,
+        "final_check": 7.1e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "AUTO_CALCULATED",
+        "CALCULATED_MNI_AMOUNT",
+        "CUSTOMER_CLAIMED_INCOME_AMOUNT",
+        "DATA",
+        "DOC_ERROR_FLAG",
+        "ORIGINAL_LOAN_AMOUNT",
+        "UPDATED_TIME"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794538649.23305,
+        "snapshot_readback": 1794538653.3718112,
+        "request_write": 1794538656.246293,
+        "request_readback": 1794538666.085752,
+        "admission_wait": 1794538681.97139,
+        "permit_renewal": 1794538696.984608,
+        "lifecycle_bind": 1794538696.984639,
+        "thread_create": 1794538696.984669,
+        "thread_persist": 1794538697.821271,
+        "model_run": 1794538706.38061,
+        "admission_cleanup": 1794538740.654855,
+        "response_write": 1794538740.6558452,
+        "response_readback": 1794538748.045973,
+        "final_check": 1794538750.831075
+      },
+      "control_session_wait_seconds": 16.770241,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 101.597503,
+      "phase_seconds": {
+        "snapshot_write": 4.138734,
+        "snapshot_readback": 2.874467,
+        "request_write": 9.8394,
+        "request_readback": 15.88555,
+        "admission_wait": 15.013142,
+        "permit_renewal": 3.2e-05,
+        "lifecycle_bind": 3e-05,
+        "thread_create": 0.836581,
+        "thread_persist": 8.5593,
+        "model_run": 34.274045,
+        "admission_cleanup": 0.001004,
+        "response_write": 7.39008,
+        "response_readback": 2.785086,
+        "final_check": 5.2e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "AGENT_EMAIL",
+        "ERROR_REASON",
+        "LOAN_CUSTOMER_APPLICATION_UUID",
+        "LOAN_INCOME_AMOUNT_CALCULATION_UUID",
+        "NOTE_ID",
+        "ORIGINAL_TERM"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794538650.730071,
+        "snapshot_readback": 1794538660.923103,
+        "request_write": 1794538664.30645,
+        "request_readback": 1794538674.6964118,
+        "admission_wait": 1794538691.772398,
+        "permit_renewal": 1794538707.292184,
+        "lifecycle_bind": 1794538707.292237,
+        "thread_create": 1794538707.292264,
+        "thread_persist": 1794538708.0729191,
+        "model_run": 1794538716.217789,
+        "admission_cleanup": 1794538746.0501928,
+        "response_write": 1794538746.1576362,
+        "response_readback": 1794538754.57795,
+        "final_check": 1794538756.128974
+      },
+      "control_session_wait_seconds": 21.351246,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 105.398337,
+      "phase_seconds": {
+        "snapshot_write": 10.192971,
+        "snapshot_readback": 3.383329,
+        "request_write": 10.389899,
+        "request_readback": 17.075858,
+        "admission_wait": 15.519735,
+        "permit_renewal": 5.7e-05,
+        "lifecycle_bind": 2.8e-05,
+        "thread_create": 0.780643,
+        "thread_persist": 8.14482,
+        "model_run": 29.832244,
+        "admission_cleanup": 0.107437,
+        "response_write": 8.420269,
+        "response_readback": 1.55102,
+        "final_check": 2.6e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "LOAN_CUSTOMER_APPLICATION_ID",
+        "LOAN_ID",
+        "LOAN_UUID",
+        "PARTNER",
+        "SIMULATED_TERMS_FLAG",
+        "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794538649.5059478,
+        "snapshot_readback": 1794538654.476674,
+        "request_write": 1794538658.343201,
+        "request_readback": 1794538670.5407438,
+        "admission_wait": 1794538686.95084,
+        "permit_renewal": 1794538702.991884,
+        "lifecycle_bind": 1794538702.991931,
+        "thread_create": 1794538702.991969,
+        "thread_persist": 1794538703.3185291,
+        "model_run": 1794538709.489551,
+        "admission_cleanup": 1794538761.409046,
+        "response_write": 1794538761.4096088,
+        "response_readback": 1794538767.121768,
+        "final_check": 1794538769.635107
+      },
+      "control_session_wait_seconds": 17.012637,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 120.12854,
+      "phase_seconds": {
+        "snapshot_write": 4.970694,
+        "snapshot_readback": 3.866505,
+        "request_write": 12.197475,
+        "request_readback": 16.410009,
+        "admission_wait": 16.040946,
+        "permit_renewal": 6.1e-05,
+        "lifecycle_bind": 3.8e-05,
+        "thread_create": 0.326553,
+        "thread_persist": 6.170987,
+        "model_run": 51.919199,
+        "admission_cleanup": 0.000572,
+        "response_write": 5.712119,
+        "response_readback": 2.513322,
+        "final_check": 6.1e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 2,
+      "stage": "transformation_rule",
+      "target_ids": [
+        "LOAN_CUSTOMER_APPLICATION_ID",
+        "LOAN_ID",
+        "LOAN_UUID",
+        "PARTNER",
+        "SIMULATED_TERMS_FLAG",
+        "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794538769.7648299,
+        "request_write": 1794538769.7651699,
+        "request_readback": 1794538773.329406,
+        "admission_wait": 1794538780.933012,
+        "permit_renewal": 1794538787.799413,
+        "lifecycle_bind": 1794538787.7994921,
+        "thread_create": 1794538787.799562,
+        "thread_persist": 1794538788.147507,
+        "model_run": 1794538791.601898,
+        "admission_cleanup": 1794538815.874932,
+        "response_write": 1794538815.875127,
+        "response_readback": 1794538818.462125,
+        "final_check": 1794538820.095365
+      },
+      "control_session_wait_seconds": 4.379538,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 50.330299,
+      "phase_seconds": {
+        "snapshot_write": 0.000341,
+        "request_write": 3.564204,
+        "request_readback": 7.603563,
+        "admission_wait": 6.86637,
+        "permit_renewal": 8.2e-05,
+        "lifecycle_bind": 7.1e-05,
+        "thread_create": 0.347932,
+        "thread_persist": 3.454371,
+        "model_run": 24.272909,
+        "admission_cleanup": 0.000195,
+        "response_write": 2.586969,
+        "response_readback": 1.633237,
+        "final_check": 5.5e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "CREATED_TIME",
+        "DOCUMENTATION_ERROR_NOTE",
+        "ERROR_REASON_FLAG",
+        "INCOME_REVIEW_DOCUMENT",
+        "ORIGINAL_APR_PERCENTAGE",
+        "OUTCOME",
+        "PORTAL_USER_ID"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794538651.993938,
+        "snapshot_readback": 1794538665.931071,
+        "request_write": 1794538669.624507,
+        "request_readback": 1794538678.463781,
+        "admission_wait": 1794538693.667076,
+        "permit_renewal": 1794538710.937942,
+        "lifecycle_bind": 1794538710.938003,
+        "thread_create": 1794538710.9380312,
+        "thread_persist": 1794538711.2707598,
+        "model_run": 1794538719.483184,
+        "admission_cleanup": 1794538765.86553,
+        "response_write": 1794538765.866219,
+        "response_readback": 1794538770.754126,
+        "final_check": 1794538773.5498738
+      },
+      "control_session_wait_seconds": 21.767239,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 121.555296,
+      "phase_seconds": {
+        "snapshot_write": 13.937035,
+        "snapshot_readback": 3.69343,
+        "request_write": 8.839213,
+        "request_readback": 15.203229,
+        "admission_wait": 17.270736,
+        "permit_renewal": 9.2e-05,
+        "lifecycle_bind": 2.9e-05,
+        "thread_create": 0.332717,
+        "thread_persist": 8.212381,
+        "model_run": 46.382076,
+        "admission_cleanup": 0.000705,
+        "response_write": 4.887871,
+        "response_readback": 2.795737,
+        "final_check": 4.4e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 2,
+      "stage": "transformation_rule",
+      "target_ids": [
+        "CREATED_TIME",
+        "DOCUMENTATION_ERROR_NOTE",
+        "ERROR_REASON_FLAG",
+        "INCOME_REVIEW_DOCUMENT",
+        "ORIGINAL_APR_PERCENTAGE",
+        "OUTCOME",
+        "PORTAL_USER_ID"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794538773.762827,
+        "request_write": 1794538773.763277,
+        "request_readback": 1794538777.13485,
+        "admission_wait": 1794538787.797576,
+        "permit_renewal": 1794538795.511948,
+        "lifecycle_bind": 1794538795.511978,
+        "thread_create": 1794538795.512007,
+        "thread_persist": 1794538795.837641,
+        "model_run": 1794538799.737802,
+        "admission_cleanup": 1794538825.9187489,
+        "response_write": 1794538825.918967,
+        "response_readback": 1794538827.942486,
+        "final_check": 1794538829.834232
+      },
+      "control_session_wait_seconds": 6.179706,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 56.071126,
+      "phase_seconds": {
+        "snapshot_write": 0.000453,
+        "request_write": 3.371537,
+        "request_readback": 10.662654,
+        "admission_wait": 7.714351,
+        "permit_renewal": 3.6e-05,
+        "lifecycle_bind": 2.9e-05,
+        "thread_create": 0.325628,
+        "thread_persist": 3.900139,
+        "model_run": 26.180803,
+        "admission_cleanup": 0.000222,
+        "response_write": 2.023494,
+        "response_readback": 1.891745,
+        "final_check": 3.6e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    }
+  ],
+  "focused_missing_input_check": {
+    "sources": 6,
+    "semantic_records": 4,
+    "actual_posts": 1,
+    "unresolved": {
+      "INCOME_REVIEW_DOCUMENT": "All three candidates represent artifacts created or populated during the review workflow, not the source document that initiated the income calculation. NOTE_ID and DOCUMENTATION_ERROR_NOTE are derived from LEFT JOINs to the NOTE table filtered for note_type='Verifications' and activity patterns; they capture reviewer findings, not input documents. DATA is a JSON column from the base LOAN_INCOME_AMOUNT_CALCULATION table but its content and schema are not documented in the evidence provided. To close this gap, confirm whether: (1) DATA column contains document metadata or references; (2) a document ID field exists in the base LOAN_INCOME_AMOUNT_CALCULATION table and should be added to the CTE outputs; (3) the target actually requires error note references rather than input document identity. Decision coverage is non-exhaustive and limited to supplied evidence."
+    },
+    "runner_status": "failed",
+    "interpretation": "The generic runner requires a positive proposal and reports failed for this intentionally unresolved-only case. The expected negative-case assertion passed: one model submission, explicit missing input, confidence 0, no failed batches, no occupied execution slots."
+  },
+  "standard_local_path": "Client timed out after 360 seconds; provider outcome uncertain, not replayed. Local default fast-path switches were disabled. This is not relabeled as a successful standard-path acceptance.",
+  "deployment": "Fast scheduler and workers ran locally against real Snowflake agents with isolated execution controls, not a newly deployed SPCS service."
+}

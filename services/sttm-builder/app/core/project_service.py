@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import zlib
 import json
 import logging
 import math
@@ -27,6 +28,11 @@ from app.core.target_mapping_patterns import TargetMappingPatternService
 from app.core.mapping_contracts import column_identity, optional_identifier, semantic_column_profiles, published_expression
 from app.schema.common import TableRef
 from app.schema.project import (
+    ProjectAttributeUsages,
+    ProjectOption,
+    STTMListItem,
+    STTMPageResponse,
+    STTMPageTotals,
     MappingPrecedentLinkInput,
     MappingPrecedentLinkRecord,
     MappingPrecedentLinksUpdate,
@@ -45,6 +51,7 @@ from app.schema.project import (
     ProjectPrecedentLinkRecord,
     ProjectPrecedentLinksUpdate,
     ProjectRecord,
+    SqlImportRecoveryPreview,
     STTMAutosaveRequest,
     STTMAutosaveResponse,
     STTMCreateRequest,
@@ -398,17 +405,33 @@ class ProjectService:
 
     def _actor_column_values(self, table_name: str, user_id: str | None) -> dict[str, str]:
         """Persist string identities without breaking older numeric metadata schemas."""
-        actor = str(user_id or "")
-        actor_type = self._column_type(table_name, "LAST_MODIFIED_BY")
-        is_numeric_column = actor_type.startswith(("NUMBER", "DECIMAL", "NUMERIC", "INT"))
-        is_numeric_actor = actor.lstrip("+-").isdigit()
         values = {
-            "LAST_MODIFIED_BY": (
-                self._quote_literal(actor) if not is_numeric_column or is_numeric_actor else "NULL"
-            ),
-            "ACTOR_USER_ID": self._quote_literal(actor),
+            "LAST_MODIFIED_BY": self._sql_for_actor_column(table_name, "LAST_MODIFIED_BY", user_id),
+            "ACTOR_USER_ID": self._quote_literal(str(user_id or "")),
         }
         return self._existing_column_exprs(table_name, values)
+
+    def _sql_for_actor_column(
+        self,
+        table_name: str,
+        column: str,
+        user_id: str | None,
+        numeric_user_id: str | None = None,
+    ) -> str:
+        """Write a username into text columns and a user id into numeric columns."""
+        column_type = self._column_type(table_name, column)
+        is_numeric = column_type.startswith(("NUMBER", "DECIMAL", "NUMERIC", "INT"))
+        candidates = (numeric_user_id, user_id) if is_numeric else (user_id, numeric_user_id)
+        for candidate in candidates:
+            actor = str(candidate or "").strip()
+            if not actor:
+                continue
+            if is_numeric:
+                if actor.lstrip("+-").isdigit():
+                    return actor
+                continue
+            return self._quote_text_for_column(table_name, column, actor)
+        return "NULL" if is_numeric else self._quote_literal("")
 
     def _existing_column_exprs(self, table_name: str, values: dict[str, str]) -> dict[str, str]:
         columns = self._table_columns(table_name)
@@ -602,7 +625,9 @@ class ProjectService:
             self._sttm_table, user_id
         ).items():
             assignments.append(f"{column} = {expression}")
-        if self._has_column(self._sttm_table, "LAST_MODIFIED_DATETIME"):
+        # An unchanged save is not an edit, so it must not move the mapping to
+        # the top of the "latest first" mappings list.
+        if not preserve_status and self._has_column(self._sttm_table, "LAST_MODIFIED_DATETIME"):
             assignments.append("LAST_MODIFIED_DATETIME = CURRENT_TIMESTAMP()")
         bind("DRAFT_PAYLOAD", "PARSE_JSON(?)", snapshot_json)
         # The dashboard reads TARGET_TABLE from the STTM row. Keep it in step
@@ -867,6 +892,11 @@ class ProjectService:
         # id there and keep the human-readable name in metadata across schemas.
         created_by_value = user_id or ""
         project_metadata = dict(payload.metadata)
+        migration_run_id = str(project_metadata.get("created_by_migration_run") or "").strip()
+        agent_external_key = str(project_metadata.get("agent_external_key") or "").strip()
+        if migration_run_id and not agent_external_key:
+            agent_external_key = f"agent-run:{migration_run_id}:project"
+            project_metadata["agent_external_key"] = agent_external_key
         if display_name:
             project_metadata["created_by_name"] = display_name
         self.ensure_storage_exists()
@@ -879,14 +909,21 @@ class ProjectService:
                 "CREATED_BY": self._quote_literal(created_by_value),
                 "CREATED_BY_NAME": self._quote_literal(display_name or ""),
                 "PROJECT_METADATA": f"PARSE_JSON({self._json_literal(project_metadata)})",
+                "AGENT_EXTERNAL_KEY": self._quote_literal(agent_external_key),
             },
         )
+        bootstrap_key = str(payload.metadata.get('bootstrap_idempotency_key') or '')
+        bootstrap_predicate = (f"AND PROJECT_METADATA:bootstrap_idempotency_key::STRING = {self._quote_literal(bootstrap_key)}"
+                               if bootstrap_key else '')
+        if agent_external_key and self._has_column(self._projects_table, "AGENT_EXTERNAL_KEY"):
+            bootstrap_predicate += f" AND AGENT_EXTERNAL_KEY = {self._quote_literal(agent_external_key)}"
         project = self._session.sql(
             f"""
             SELECT *
             FROM {self._projects_table}
             WHERE PROJECT_NAME = {self._quote_literal(payload.project_name.strip())}
               AND COALESCE(TO_VARCHAR(CREATED_BY), '') = {self._quote_literal(created_by_value)}
+              {bootstrap_predicate}
             ORDER BY {self._order_by_expr(self._projects_table, ["CREATED_DATETIME", "PROJECT_ID"], "PROJECT_ID")} DESC
             LIMIT 1
             """
@@ -1119,22 +1156,37 @@ class ProjectService:
         display_name: str | None = None,
     ) -> ProjectBootstrapResponse:
         self.ensure_storage_exists()
+        # Resolve table metadata/DDL before taking transaction ownership.
+        snapshot_columns = self._table_columns(self._snapshots_table)
+        if not {'SNAPSHOT_ID', 'SNAPSHOT_PAYLOAD', 'STTM_ID'} <= snapshot_columns:
+            raise AppValidationError('Workspace snapshot storage must be provisioned before creating projects.')
+        started = time.perf_counter()
         self._session.sql("BEGIN").collect()
         try:
+            try:
+                locked = self._session.sql(f"UPDATE {self._qualified_name('TBL_PROJECT_BOOTSTRAP_LOCK')} SET FENCE = FENCE + 1 WHERE LOCK_KEY = 'project-bootstrap'").collect()
+            except Exception:
+                raise AppValidationError('Project initialization requires the project-bootstrap-lock.sql deployment step and caller SELECT/UPDATE grants.') from None
+            changed = locked[0].as_dict() if locked and hasattr(locked[0], 'as_dict') else dict(locked[0]) if locked else {}
+            if sum(int(value) for value in changed.values() if isinstance(value, (int, float))) != 1:
+                raise AppValidationError('Project bootstrap lock is not initialized. Run the deployment SQL before creating projects.')
             result = self._create_project_from_template(
                 payload,
                 user_id=user_id,
                 display_name=display_name,
             )
             self._session.sql("COMMIT").collect()
+            from app.core.read_cache import invalidate_read_cache
+            invalidate_read_cache('projects:', 'recommendations:')
             logger.info(
                 "project_template_bootstrap completed project_id=%s template=%s "
-                "source_system=%s mappings=%s idempotency_key=%s",
+                "source_system=%s mappings=%s idempotency_key=%s elapsed_ms=%.1f",
                 result.project.project_id,
                 result.template.template_id,
                 payload.source_system_key,
                 len(result.mappings),
                 payload.idempotency_key,
+                (time.perf_counter() - started) * 1000,
             )
             return result
         except Exception:
@@ -1143,6 +1195,10 @@ class ProjectService:
             except Exception:
                 logger.exception("Project-template bootstrap rollback failed")
             raise
+
+    def _initialize_blank_mappings(self, project, payloads, *, user_id, display_name):
+        from app.core.project_bootstrap import initialize_blank_mappings
+        return initialize_blank_mappings(self, project, payloads, user_id=user_id, display_name=display_name)
 
     def _create_project_from_template(
         self,
@@ -1178,15 +1234,21 @@ class ProjectService:
             raise AppValidationError(
                 f"Unsupported source CRM {payload.source_system_key!r}."
             )
-        existing_project = next(
-            (
-                item
-                for item in self.list_projects()
-                if str(item.metadata.get("bootstrap_idempotency_key") or "")
-                == payload.idempotency_key
-            ),
-            None,
-        )
+        existing_rows = self._session.sql(f"SELECT * FROM {self._projects_table} WHERE PROJECT_METADATA:bootstrap_idempotency_key::STRING = ?",
+            params=[payload.idempotency_key]).collect()
+        if len(existing_rows) > 1:
+            raise AppValidationError('This request has duplicate legacy projects; an administrator must review them. No records were changed.')
+        existing_project = self._project_from_row(existing_rows[0].as_dict(), counts={}) if existing_rows else None
+        request_contract = payload.model_dump(mode='json', exclude={'idempotency_key'})
+        if request_contract.get('selected_target_tables') is not None:
+            request_contract['selected_target_tables'] = sorted(request_contract['selected_target_tables'])
+        request_hash = self._snapshot_hash(request_contract)
+        if existing_project and (existing_project.status in {'ARCHIVED', 'DELETED'}
+                or str(existing_project.created_by or '') != str(user_id or '')
+                or existing_project.project_name != payload.project_name
+                or existing_project.metadata.get('source_system_key') != source_system
+                or existing_project.metadata.get('bootstrap_request_hash', request_hash) != request_hash):
+            raise AppValidationError('This request was already used with different project details or has been removed. Start a new request.')
         if existing_project and (
             existing_project.metadata.get('target_database') != template.target_database
             or existing_project.metadata.get('target_schema') != template.target_schema
@@ -1196,6 +1258,7 @@ class ProjectService:
         ):
             raise AppValidationError('This project creation request was already used with different targets. Start a new project request.')
         metadata = {
+            **(existing_project.metadata if existing_project else {}),
             **payload.metadata,
             "project_template_id": template.template_id,
             "project_template_version": template.template_version,
@@ -1206,8 +1269,9 @@ class ProjectService:
             "target_schema": template.target_schema,
             "selected_target_tables": [target.table_name for target in selected_targets] if payload.bootstrap_mode == "AUTO" else [],
             "bootstrap_mode": payload.bootstrap_mode,
-            "bootstrap_status": "COMPLETE",
+            "bootstrap_status": "INITIALIZING",
             "bootstrap_idempotency_key": payload.idempotency_key,
+            "bootstrap_request_hash": request_hash,
             "agent_external_key": f"project-template:{payload.idempotency_key}",
         }
         project = existing_project or self.create_project(
@@ -1227,6 +1291,7 @@ class ProjectService:
             str(item.metadata.get("logical_target_table_key") or "").upper()
             for item in mappings
         }
+        bootstrap_items = []
         if payload.bootstrap_mode == "AUTO":
             for target in selected_targets:
                 if target.logical_target_key.upper() in existing_target_keys:
@@ -1236,9 +1301,7 @@ class ProjectService:
                     schema=template.target_schema,
                     table=target.table_name,
                 )
-                mappings.append(
-                    self.create_sttm(
-                        project.project_id,
+                bootstrap_items.append(
                         STTMCreateRequest(
                             sttm_name=f"{source_system.title()} → {target.table_name.title()}",
                             description=f"Template mapping for {target.logical_target_key}",
@@ -1288,14 +1351,26 @@ class ProjectService:
                                     f"{target.logical_target_key.upper()}"
                                 ),
                             },
-                        ),
-                        user_id=user_id,
-                        session_id=None,
-                        thread_id=None,
-                        display_name=display_name,
-                        emit_fir=False,
-                    )
+                        )
                 )
+        if existing_project:
+            for mapping in mappings:
+                expected_columns = next((len(target.columns) for target in selected_targets if target.logical_target_key.upper() == str(mapping.metadata.get('logical_target_table_key') or '').upper()), 0)
+                if not mapping.last_snapshot_id or mapping.mapping_count < expected_columns:
+                    raise AppValidationError('An existing template mapping is incomplete. Review it before retrying; existing work was preserved.')
+        if existing_project and existing_project.metadata.get('bootstrap_status') == 'COMPLETE' and not bootstrap_items:
+            # Idempotent recovery of a lost response must not overwrite later
+            # project metadata or any mapping edits with the initial request.
+            return ProjectBootstrapResponse(project=existing_project, mappings=mappings, template=template,
+                bootstrap_status='COMPLETE', unavailable_target_tables=[item.table_name for item in template.missing_targets])
+        mappings.extend(self._initialize_blank_mappings(project, bootstrap_items, user_id=user_id, display_name=display_name))
+        metadata['bootstrap_status'] = 'COMPLETE'
+        self._session.sql(f"UPDATE {self._projects_table} SET PROJECT_METADATA = PARSE_JSON(?) WHERE TO_VARCHAR(PROJECT_ID) = ?",
+            params=[json.dumps(metadata), project.project_id]).collect()
+        project = project.model_copy(update={'metadata': metadata, 'sttm_count': len(mappings),
+            'draft_count': sum(item.status == 'DRAFT' for item in mappings),
+            'total_mappings': sum(item.mapping_count for item in mappings),
+            'mapped_count': sum(item.mapped_count for item in mappings)})
         return ProjectBootstrapResponse(
             project=project,
             mappings=mappings,
@@ -1304,34 +1379,123 @@ class ProjectService:
             unavailable_target_tables=[item.table_name for item in template.missing_targets],
         )
 
-    def list_projects(self) -> list[ProjectRecord]:
+    def list_projects(self, query: str = "") -> list[ProjectRecord]:
+        """Active projects with counts; ``query`` keeps those whose name or description contains it."""
         self.ensure_storage_exists()
         order_by = self._order_by_expr(
             self._projects_table,
             ["LAST_MODIFIED_DATETIME", "CREATED_DATETIME", "PROJECT_ID"],
             "PROJECT_ID",
         )
-        projects = [
-            row.as_dict()
-            for row in self._session.sql(
-                f"SELECT * FROM {self._projects_table} "
-                "WHERE COALESCE(STATUS, 'ACTIVE') <> 'ARCHIVED' "
-                f"ORDER BY {order_by} DESC"
-            ).collect()
-        ]
+        query = (query or "").strip()
+        search_sql = ""
+        params: list[str] | None = None
+        if query:
+            searchable = ["PROJECT_NAME"]
+            columns = self._table_columns(self._projects_table)
+            if not columns or "DESCRIPTION" in columns:
+                searchable.append("DESCRIPTION")
+            search_sql = "AND (" + " OR ".join(
+                f"POSITION(LOWER(?) IN LOWER(COALESCE(TO_VARCHAR({column}), ''))) > 0" for column in searchable
+            ) + ") "
+            params = [query] * len(searchable)
+        sql = (
+            f"SELECT * FROM {self._projects_table} "
+            "WHERE COALESCE(STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED') "
+            f"{search_sql}"
+            f"ORDER BY {order_by} DESC"
+        )
+        result = self._session.sql(sql, params=params) if params else self._session.sql(sql)
+        projects = [row.as_dict() for row in result.collect()]
+        if query and not projects:
+            return []
         counts = self._project_counts()
-        return [self._project_from_row(row, counts=counts.get(str(row.get("PROJECT_ID")), {})) for row in projects]
+        extra = self._project_list_counts()
+        return [
+            self._project_from_row(
+                row,
+                counts={
+                    **counts.get(str(row.get("PROJECT_ID")), {}),
+                    **extra.get(str(row.get("PROJECT_ID")), {}),
+                },
+            )
+            for row in projects
+        ]
 
-    def get_project(self, project_id: str) -> ProjectRecord | None:
+    def page_projects(
+        self, query: str = "", offset: int = 0, limit: int | None = None
+    ) -> tuple[list[ProjectRecord], int, dict[str, int]]:
+        """One page of the projects matching ``query``, the match count, and totals over all matches.
+
+        Every project carries its mapping, firm value and SQL upload counts.
+        """
+        query = (query or "").strip()
+        # Counts are worked out per project, so matching runs on the finished records.
+        matches = [p for p in self.list_projects() if not query or _project_matches(p, query)]
+        totals = {
+            "project_count": len(matches),
+            # Mappings (STTMs), the same unit as ``complete`` and ``in_progress``;
+            # a project's ``total_mappings`` counts target-column rows instead.
+            "total_mappings": sum(p.sttm_count for p in matches),
+            "complete": sum(p.complete_count for p in matches),
+            "in_progress": sum(p.partial_count + p.draft_count for p in matches),
+        }
+        start = max(0, offset)
+        page = matches[start:] if limit is None else matches[start:start + limit]
+        return page, len(matches), totals
+
+    def _project_list_counts(self) -> dict[str, dict[str, Any]]:
+        """Firm value and SQL upload counts per project for the projects list.
+
+        Each count is read on its own; if one is unavailable the list still
+        loads and that count shows as zero.
+        """
+        result: dict[str, dict[str, Any]] = {}
+        queries = {
+            "FIRM_VALUE_COUNT": f"""
+                SELECT TO_VARCHAR(PROJECT_ID) AS PROJECT_ID, COUNT(*) AS N
+                FROM {self._project_attributes_table}
+                WHERE COALESCE(STATUS, 'ACTIVE') = 'ACTIVE'
+                GROUP BY 1
+            """,
+            "SQL_UPLOAD_COUNT": f"""
+                SELECT TO_VARCHAR(PROJECT_ID) AS PROJECT_ID,
+                       COUNT(DISTINCT RESULT_PAYLOAD:asset_id::STRING) AS N
+                FROM {self._settings.qualify_metadata_object_name('TBL_SQL_UPLOAD_REQUESTS')}
+                WHERE RESULT_PAYLOAD:asset_id::STRING IS NOT NULL
+                GROUP BY 1
+            """,
+        }
+        for key, sql in queries.items():
+            try:
+                for row in self._session.sql(sql).collect():
+                    data = row.as_dict()
+                    result.setdefault(str(data.get("PROJECT_ID")), {})[key] = int(data.get("N") or 0)
+            except Exception as exc:
+                logger.warning("Project %s unavailable; showing zero: %s", key.lower(), exc)
+        return result
+
+    def find_projects(self, query: str = '', limit: int = 25, offset: int = 0) -> list[ProjectRecord]:
+        """Bounded project-identity lookup without account-wide mapping counts."""
+        self.ensure_storage_exists()
+        limit=max(1,min(int(limit),101));offset=max(0,int(offset));query=query.strip()
+        rows=self._session.sql(f"SELECT * FROM {self._projects_table} "
+            "WHERE COALESCE(STATUS,'ACTIVE') NOT IN ('ARCHIVED','DELETED') "
+            "AND (? = '' OR POSITION(LOWER(?) IN LOWER(PROJECT_NAME)) > 0) "
+            "ORDER BY CASE WHEN LOWER(PROJECT_NAME)=LOWER(?) THEN 0 ELSE 1 END, PROJECT_NAME, PROJECT_ID LIMIT ? OFFSET ?",
+            params=[query,query,query,limit,offset]).collect()
+        return [self._project_from_row(row.as_dict(),counts={}) for row in rows]
+
+    def get_project(self, project_id: str, *, include_counts: bool = True) -> ProjectRecord | None:
         self.ensure_storage_exists()
         rows = self._session.sql(
             f"SELECT * FROM {self._projects_table} "
             f"WHERE PROJECT_ID = {self._quote_literal(project_id)} "
-            "AND COALESCE(STATUS, 'ACTIVE') <> 'ARCHIVED'"
+            "AND COALESCE(STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED')"
         ).collect()
         if not rows:
             return None
-        return self._project_from_row(rows[0].as_dict(), counts=self._project_counts().get(project_id, {}))
+        return self._project_from_row(rows[0].as_dict(), counts=self._project_counts().get(project_id, {}) if include_counts else {})
 
     def list_project_attributes(self, project_id: str) -> list[ProjectAttributeRecord]:
         self.ensure_storage_exists()
@@ -1513,19 +1677,38 @@ class ProjectService:
                 str(values.get("ATTRIBUTE_TYPE") or "").upper(),
                 str(values.get("ATTRIBUTE_VALUE") or ""),
             )
-        conflicts = [
-            value["attribute_name"]
-            for key, value in normalized.items()
-            if key in existing
+        conflicts = {
+            key for key, value in normalized.items() if key in existing
             and existing[key] != (value["attribute_type"], value["attribute_value"])
-        ]
-        if conflicts:
+        }
+        if conflicts and payload.on_conflict == "review":
+            self._session.sql("ROLLBACK").collect()
+            return ProjectAttributeBatchUpsertResponse(
+                conflicting_names=[value["attribute_name"] for key, value in normalized.items() if key in conflicts],
+            )
+        if conflicts and payload.on_conflict == "error":
+            first = next(value["attribute_name"] for key, value in normalized.items() if key in conflicts)
             raise AppValidationError(
-                message=f"Project value {conflicts[0]} already exists with a different value.",
+                message=f"Project value {first} already exists with a different value.",
                 details=[{"field": "attributes", "message": "Existing project values are not overwritten."}],
             )
+        replacing = conflicts if payload.on_conflict == "replace" else set()
+        if payload.on_conflict == "keep":
+            for key in conflicts:
+                normalized[key]["attribute_type"], normalized[key]["attribute_value"] = existing[key]
         pending = [value for key, value in normalized.items() if key not in existing]
-        if pending:
+        updates = [
+            {**value, "previous_type": existing[key][0], "previous_value": existing[key][1]}
+            for key, value in normalized.items() if key in replacing
+        ]
+        if pending or updates:
+            update_sql = f"""
+                WHEN MATCHED AND UPPER(target.ATTRIBUTE_TYPE) = source.PREVIOUS_TYPE
+                    AND COALESCE(target.ATTRIBUTE_VALUE, '') = source.PREVIOUS_VALUE
+                THEN UPDATE SET ATTRIBUTE_TYPE = source.ATTRIBUTE_TYPE,
+                    ATTRIBUTE_VALUE = source.ATTRIBUTE_VALUE,
+                    UPDATED_BY = {self._quote_literal(user_id or '')}, UPDATED_AT = CURRENT_TIMESTAMP()
+            """ if updates else ""
             self._session.sql(
                 f"""
                 MERGE INTO {self._project_attributes_table} target
@@ -1535,13 +1718,16 @@ class ProjectService:
                         {self._quote_literal(project_id)} AS PROJECT_ID,
                         value:attribute_name::STRING AS ATTRIBUTE_NAME,
                         value:attribute_type::STRING AS ATTRIBUTE_TYPE,
-                        value:attribute_value::STRING AS ATTRIBUTE_VALUE
+                        value:attribute_value::STRING AS ATTRIBUTE_VALUE,
+                        value:previous_type::STRING AS PREVIOUS_TYPE,
+                        value:previous_value::STRING AS PREVIOUS_VALUE
                     FROM TABLE(FLATTEN(INPUT => PARSE_JSON(?)))
                 ) source
                 ON TO_VARCHAR(target.PROJECT_ID) = source.PROJECT_ID
                    AND UPPER(target.ATTRIBUTE_NAME) = UPPER(source.ATTRIBUTE_NAME)
                    AND COALESCE(target.STATUS, 'ACTIVE') = 'ACTIVE'
-                WHEN NOT MATCHED THEN INSERT (
+                {update_sql}
+                WHEN NOT MATCHED AND source.PREVIOUS_TYPE IS NULL THEN INSERT (
                     ATTRIBUTE_ID, PROJECT_ID, ATTRIBUTE_NAME, ATTRIBUTE_TYPE,
                     ATTRIBUTE_VALUE, STATUS, CREATED_BY, UPDATED_BY
                 ) VALUES (
@@ -1551,7 +1737,7 @@ class ProjectService:
                     {self._quote_literal(user_id or '')}
                 )
                 """,
-                [json.dumps(pending)],
+                [json.dumps([*pending, *updates])],
             ).collect()
         names = set(normalized)
         try:
@@ -1595,7 +1781,8 @@ class ProjectService:
         response = ProjectAttributeBatchUpsertResponse(
             attributes=list(returned_by_name.values()),
             created_count=len(pending),
-            unchanged_count=len(normalized) - len(pending),
+            unchanged_count=len(normalized) - len(pending) - len(updates),
+            updated_count=len(updates),
         )
         self._session.sql("COMMIT").collect()
         return response
@@ -1658,8 +1845,123 @@ class ProjectService:
             return current.model_copy(update={"status": payload.status or current.status})
         return updated[0]
 
+    @staticmethod
+    def _firm_value_placeholder_pattern(name: str) -> str:
+        token = re.escape(str(name or "").strip().lstrip("$"))
+        return rf"(^|[^A-Za-z0-9_$])\${token}([^A-Za-z0-9_$]|$)"
+
+    def _firm_value_usage_names(self, project_id: str, attribute_name: str) -> list[str]:
+        """Mappings and custom rules in this project that still use this firm value by name."""
+        mappings, rules = self._firm_value_usage_entries(project_id, attribute_name, limit=5)
+        return (mappings + [f"custom rule {rule}" for rule in rules])[:5]
+
+    def project_attribute_usages(self, project_id: str, attribute_id: str) -> ProjectAttributeUsages | None:
+        """Every mapping and custom rule in the project that uses this firm value by name."""
+        self.ensure_storage_exists()
+        current = next(
+            (item for item in self.list_project_attributes(project_id) if item.attribute_id == attribute_id),
+            None,
+        )
+        if current is None:
+            return None
+        mappings, rules = self._firm_value_usage_entries(project_id, current.attribute_name, limit=None)
+        return ProjectAttributeUsages(
+            attribute_id=current.attribute_id,
+            attribute_name=current.attribute_name,
+            mappings=mappings,
+            custom_rules=rules,
+        )
+
+    def _firm_value_usage_entries(
+        self, project_id: str, attribute_name: str, *, limit: int | None
+    ) -> tuple[list[str], list[str]]:
+        """Mapping names and custom rule names that use this firm value, up to ``limit`` in total."""
+        name = str(attribute_name or "").strip()
+        if not name:
+            return [], []
+        found: list[str] = []
+        rules_found: list[str] = []
+        pattern = self._firm_value_placeholder_pattern(name)
+        mapping_rows = self._session.sql(
+            f"""
+            SELECT COALESCE(s.STTM_NAME, TO_VARCHAR(s.STTM_ID)) AS STTM_NAME,
+                   COALESCE(r.value:mapping_mode::STRING, r.value:mappingMode::STRING) AS MAPPING_MODE,
+                   COALESCE(r.value:attribute_name::STRING, r.value:attributeName::STRING) AS ATTRIBUTE_NAME,
+                   COALESCE(r.value:expression::STRING, r.value:EXPRESSION::STRING) AS EXPRESSION,
+                   COALESCE(
+                       r.value:natural_language_rule::STRING,
+                       r.value:nl_rule::STRING,
+                       r.value:nlRule::STRING
+                   ) AS NL_RULE,
+                   COALESCE(r.value:constant_value::STRING, r.value:constantValue::STRING) AS CONSTANT_VALUE
+            FROM {self._sttm_table} s,
+                 LATERAL FLATTEN(INPUT => COALESCE(s.DRAFT_PAYLOAD:mapping_rows, PARSE_JSON('[]'))) r
+            WHERE TO_VARCHAR(s.PROJECT_ID) = {self._quote_literal(project_id)}
+              AND COALESCE(s.RUNTIME_SUPPRESSED, FALSE) = FALSE
+              AND COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED', 'DELETED')
+            """
+        ).collect()
+        for row in mapping_rows:
+            values = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+            sttm_name = str(values.get("STTM_NAME") or "").strip() or "a mapping"
+            mode = str(values.get("MAPPING_MODE") or "").strip().lower()
+            attribute = str(values.get("ATTRIBUTE_NAME") or "").strip()
+            expression = str(values.get("EXPRESSION") or "")
+            nl_rule = str(values.get("NL_RULE") or "")
+            constant_value = str(values.get("CONSTANT_VALUE") or "")
+            uses_attribute = mode == "attribute" and attribute.upper() == name.upper()
+            uses_placeholder = bool(
+                re.search(pattern, expression, flags=re.IGNORECASE)
+                or re.search(pattern, nl_rule, flags=re.IGNORECASE)
+                or re.search(pattern, constant_value, flags=re.IGNORECASE)
+            )
+            if uses_attribute or uses_placeholder:
+                if sttm_name not in found:
+                    found.append(sttm_name)
+            if limit is not None and len(found) >= limit:
+                break
+        try:
+            rules_table = self._qualified_name(self._settings.snowflake_project_custom_rules_table)
+            rule_rows = self._session.sql(
+                f"""
+                SELECT RULE_NAME, EXPRESSION
+                FROM {rules_table}
+                WHERE TO_VARCHAR(PROJECT_ID) = {self._quote_literal(project_id)}
+                  AND COALESCE(STATUS, 'ACTIVE') = 'ACTIVE'
+                  AND COALESCE(IS_LATEST, TRUE)
+                """
+            ).collect()
+            for row in rule_rows:
+                values = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+                expression = str(values.get("EXPRESSION") or "")
+                if re.search(pattern, expression, flags=re.IGNORECASE):
+                    rule_name = str(values.get("RULE_NAME") or "").strip() or "a custom rule"
+                    if rule_name not in rules_found:
+                        rules_found.append(rule_name)
+                if limit is not None and len(found) + len(rules_found) >= limit:
+                    break
+        except Exception:
+            pass
+        return found, rules_found
+
     def delete_project_attribute(self, project_id: str, attribute_id: str, *, user_id: str | None) -> None:
         self.ensure_storage_exists()
+        current = next(
+            (item for item in self.list_project_attributes(project_id) if item.attribute_id == attribute_id),
+            None,
+        )
+        if current is not None:
+            used_in = self._firm_value_usage_names(project_id, current.attribute_name)
+            if used_in:
+                listed = ", ".join(used_in)
+                message = (
+                    f"{current.attribute_name} is used in {listed}. "
+                    "Remove it from those mappings or custom rules before deleting it."
+                )
+                raise AppValidationError(
+                    message=message,
+                    details=[{"field": "attribute_id", "message": message}],
+                )
         self._session.sql(
             f"""
             UPDATE {self._project_attributes_table}
@@ -1756,6 +2058,11 @@ class ProjectService:
         }
         if display_name and payload.metadata.get("bootstrap_origin") == "project_template":
             sttm_metadata["created_by_name"] = display_name.strip()
+        migration_run_id = str(payload.metadata.get("migration_run_id") or "").strip()
+        agent_external_key = str(payload.metadata.get("agent_external_key") or "").strip()
+        if migration_run_id and not agent_external_key:
+            agent_external_key = f"agent-run:{migration_run_id}:target:{str(target_fqn or sttm_name).upper()}"
+            sttm_metadata["agent_external_key"] = agent_external_key
         is_historical_import = str(payload.metadata.get("source") or "").lower() == "historical_import"
         snapshot_json = json.dumps(
             self._normalize_json_value(snapshot), default=str, allow_nan=False
@@ -1779,13 +2086,19 @@ class ProjectService:
                 "SEMANTIC_BUNDLE_ID": self._quote_literal(semantic_bundle_id or ""),
                 "SEMANTIC_BUNDLE_HASH": self._quote_literal(semantic_bundle_hash or ""),
                 "STTM_METADATA": ("PARSE_JSON(?)", [sttm_metadata_json]),
+                "AGENT_EXTERNAL_KEY": self._quote_literal(agent_external_key),
             },
+        )
+        identity_predicate = (
+            f"AGENT_EXTERNAL_KEY = {self._quote_literal(agent_external_key)}"
+            if agent_external_key and self._has_column(self._sttm_table, "AGENT_EXTERNAL_KEY")
+            else f"PROJECT_ID = {self._quote_literal(project_id)}"
         )
         sttm_row = self._session.sql(
             f"""
             SELECT *
             FROM {self._sttm_table}
-            WHERE PROJECT_ID = {self._quote_literal(project_id)}
+            WHERE {identity_predicate}
             ORDER BY {self._order_by_expr(self._sttm_table, ["CREATED_DATETIME", "STTM_ID"], "STTM_ID")} DESC
             LIMIT 1
             """
@@ -2063,7 +2376,8 @@ class ProjectService:
             SELECT *
             FROM {self._sttm_table}
             WHERE PROJECT_ID = {self._quote_literal(project_id)}
-              AND COALESCE(STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED')
+              AND COALESCE(RUNTIME_SUPPRESSED, FALSE) = FALSE
+              AND COALESCE(STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED', 'DELETED')
             ORDER BY {order_by} DESC
             """
         ).collect()
@@ -2090,11 +2404,11 @@ class ProjectService:
             f"""
             SELECT *
             FROM {self._sttm_table}
-            WHERE COALESCE(STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED')
+            WHERE COALESCE(STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED', 'DELETED')
               AND TO_VARCHAR(PROJECT_ID) IN (
                   SELECT TO_VARCHAR(PROJECT_ID)
                   FROM {self._projects_table}
-                  WHERE COALESCE(STATUS, 'ACTIVE') <> 'ARCHIVED'
+                  WHERE COALESCE(STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED')
               )
             ORDER BY {order_by} DESC
             """
@@ -2106,14 +2420,103 @@ class ProjectService:
         ]
         return projects, self._with_template_creator_names(sttms)
 
+    def page_sttms(
+        self,
+        project_id: str,
+        *,
+        query: str = "",
+        status: str = "all",
+        sort: str = "latest-first",
+        offset: int = 0,
+        limit: int | None = None,
+        project_filter: str = "",
+    ) -> STTMPageResponse:
+        """One page of mappings for a project (or ``all`` projects), searched, filtered and sorted.
+
+        Mapping numbers follow creation order across the listed set, so they stay
+        the same on every page and while searching.
+        """
+        self.ensure_storage_exists()
+        options: list[ProjectOption] = []
+        if project_id == "all":
+            project_rows = self._session.sql(
+                f"SELECT PROJECT_ID, PROJECT_NAME FROM {self._projects_table} "
+                "WHERE COALESCE(STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED') "
+                "ORDER BY PROJECT_NAME"
+            ).collect()
+            names: dict[str, str] = {}
+            for row in project_rows:
+                data = row.as_dict()
+                names[str(data.get("PROJECT_ID"))] = str(data.get("PROJECT_NAME") or "")
+            options = [ProjectOption(project_id=pid, project_name=name) for pid, name in names.items()]
+            records = [r for r in self._all_active_sttms() if str(r.project_id) in names]
+        else:
+            project = self.get_project(project_id, include_counts=False)
+            names = {str(project_id): project.project_name if project else ""}
+            records = self.list_sttms(project_id)
+
+        serials = _serials_by_creation(records)
+        items = [
+            STTMListItem(**r.model_dump(), serial=serials.get(r.sttm_id, 0), project_name=names.get(str(r.project_id), ""))
+            for r in records
+        ]
+        if project_filter and project_filter != "all":
+            items = [i for i in items if str(i.project_id) == project_filter]
+        if status and status != "all":
+            if status == "in-progress":
+                items = [i for i in items if _mapping_status(i) != "Complete"]
+            else:
+                items = [i for i in items if _mapping_status(i).lower() == status]
+        query = (query or "").strip().lower()
+        if query:
+            items = [i for i in items if _mapping_matches(i, query)]
+        items = _sort_mappings(items, sort)
+        totals = STTMPageTotals(
+            total=len(items),
+            complete=sum(1 for i in items if _mapping_status(i) == "Complete"),
+            partial=sum(1 for i in items if _mapping_status(i) == "Partial"),
+            draft=sum(1 for i in items if _mapping_status(i) == "Draft"),
+        )
+        start = max(0, offset)
+        page = items[start:] if limit is None else items[start:start + limit]
+        return STTMPageResponse(items=page, total=len(items), totals=totals, projects=options)
+
+    def _all_active_sttms(self) -> list[STTMRecord]:
+        """Every active mapping in an active project (the same set the projects summary lists)."""
+        order_by = self._order_by_expr(
+            self._sttm_table,
+            ["LAST_MODIFIED_DATETIME", "CREATED_DATETIME", "STTM_ID"],
+            "STTM_ID",
+        )
+        rows = self._session.sql(
+            f"""
+            SELECT *
+            FROM {self._sttm_table}
+            WHERE COALESCE(STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED', 'DELETED')
+              AND TO_VARCHAR(PROJECT_ID) IN (
+                  SELECT TO_VARCHAR(PROJECT_ID)
+                  FROM {self._projects_table}
+                  WHERE COALESCE(STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED')
+              )
+            ORDER BY {order_by} DESC
+            """
+        ).collect()
+        counts = self._mapping_counts_by_sttm()
+        sttms = [
+            self._sttm_from_row(row.as_dict(), mapping_counts=counts.get(str(row.as_dict().get("STTM_ID")), {}))
+            for row in rows
+        ]
+        return self._with_template_creator_names(sttms)
+
     def get_sttm_record(self, sttm_id: str, *, include_counts: bool = True) -> STTMRecord | None:
         self.ensure_storage_exists()
         rows = self._session.sql(
             f"SELECT s.* FROM {self._sttm_table} s "
             f"JOIN {self._projects_table} p ON TO_VARCHAR(p.PROJECT_ID) = TO_VARCHAR(s.PROJECT_ID) "
             f"WHERE s.STTM_ID = {self._quote_literal(sttm_id)} "
-            "AND COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED') "
-            "AND COALESCE(p.STATUS, 'ACTIVE') <> 'ARCHIVED'"
+            "AND COALESCE(s.RUNTIME_SUPPRESSED, FALSE) = FALSE "
+            "AND COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED', 'DELETED') "
+            "AND COALESCE(p.STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED')"
         ).collect()
         if not rows:
             return None
@@ -2158,6 +2561,81 @@ class ProjectService:
             mapping_rows=self._list_mapping_rows(sttm_id),
             versions=self._list_versions(sttm_id) if include_history else [],
             agent_artifacts=self._list_artifacts(sttm_id) if include_history else [],
+        )
+
+    @staticmethod
+    def _missing_import_expressions(current: dict, imported: dict) -> list[dict]:
+        known_ids = {
+            row.get("id")
+            for key in ("mapping_rows", "unassigned_sql_expressions")
+            for row in current.get(key) or []
+            if isinstance(row, dict)
+        }
+        known_aliases = {
+            row.get("imported_projection_sql_name")
+            for row in current.get("mapping_rows") or []
+            if isinstance(row, dict) and row.get("imported_projection_sql_name")
+        }
+        missing = []
+        for key in ("mapping_rows", "unassigned_sql_expressions"):
+            for row in imported.get(key) or []:
+                if not isinstance(row, dict):
+                    continue
+                row_id = row.get("id")
+                alias = row.get("imported_projection_sql_name") or row.get("target_sql_name") or row.get("target_column")
+                if (not isinstance(row_id, str) or not row_id.startswith("upload:")
+                        or row_id in known_ids or not alias or alias in known_aliases):
+                    continue
+                if not (
+                    row.get("expression") or row.get("source_columns") or row.get("attribute_name")
+                    or row.get("constant_value") is not None
+                ):
+                    continue
+                missing.append(row)
+                known_ids.add(row_id)
+        return missing
+
+    def _sql_import_recovery(self, sttm: STTMRecord, current: dict) -> tuple[str, list[dict]] | None:
+        raw_sql = current.get("raw_mapping_sql") or current.get("mapping_sql")
+        if not raw_sql or not current.get("snapshot_id") or not self._table_ref_to_fqn(current.get("target_table")):
+            return None
+        rows = self._session.sql(
+            f"""
+            SELECT SNAPSHOT_ID, SNAPSHOT_PAYLOAD
+            FROM {self._snapshots_table}
+            WHERE TO_VARCHAR(STTM_ID) = ? AND TO_VARCHAR(PROJECT_ID) = ?
+              AND COALESCE(RUNTIME_SUPPRESSED, FALSE) = FALSE
+              AND (LOWER(ACTION) = 'import.completed'
+                   OR (LOWER(ACTION) = 'sttm.created' AND LOWER(SNAPSHOT_PAYLOAD:action::STRING) = 'import.completed'))
+              AND SHA2(RAW_MAPPING_SQL, 256) = ?
+            ORDER BY CREATED_AT DESC, SNAPSHOT_ID DESC LIMIT 1
+            """,
+            params=[sttm.sttm_id, sttm.project_id, hashlib.sha256(raw_sql.encode("utf-8")).hexdigest()],
+        ).collect()
+        if not rows:
+            return None
+        candidate = rows[0].as_dict()
+        imported = self._coerce_json(candidate.get("SNAPSHOT_PAYLOAD"), {})
+        # An import before target selection legitimately has no target.
+        previous_target = self._table_ref_to_fqn(imported.get("target_table"))
+        if previous_target and previous_target != self._table_ref_to_fqn(current.get("target_table")):
+            return None
+        missing = self._missing_import_expressions(current, imported)
+        return (str(candidate["SNAPSHOT_ID"]), missing) if missing else None
+
+    def preview_sql_import_recovery(self, sttm_id: str) -> SqlImportRecoveryPreview | None:
+        sttm = self.get_sttm_record(sttm_id, include_counts=False)
+        if not sttm or not sttm.last_snapshot_id:
+            return None
+        current = self._latest_snapshot(sttm_id, snapshot_id=sttm.last_snapshot_id)
+        recovery = self._sql_import_recovery(sttm, current) if current else None
+        if not recovery:
+            return None
+        snapshot_id, missing = recovery
+        return SqlImportRecoveryPreview(
+            current_snapshot_id=sttm.last_snapshot_id, import_snapshot_id=snapshot_id,
+            aliases=[str(row.get("imported_projection_sql_name") or row.get("target_sql_name")
+                         or row["target_column"]) for row in missing],
         )
 
     @_serialize_autosave
@@ -2212,7 +2690,20 @@ class ProjectService:
         sttm = self.get_sttm_record(sttm_id, include_counts=False)
         if sttm is None:
             raise SnowflakeQueryError(f"STTM {sttm_id} was not found.")
-        snapshot = self._snapshot_to_dict(payload.workspace_snapshot)
+        if payload.sql_import_recovery:
+            selection = payload.sql_import_recovery
+            if sttm.last_snapshot_id != selection.current_snapshot_id:
+                raise ConflictError("The mapping changed after the recovery preview. Review the current mapping and try again.")
+            current = self._latest_snapshot(sttm_id, snapshot_id=selection.current_snapshot_id)
+            recovery = self._sql_import_recovery(sttm, current) if current else None
+            if not recovery or recovery[0] != selection.import_snapshot_id:
+                raise ConflictError("The saved upload is no longer available for this mapping. Refresh the recovery preview.")
+            snapshot = {**current, "unassigned_sql_expressions": [
+                *(current.get("unassigned_sql_expressions") or []), *recovery[1],
+            ]}
+            snapshot.pop("snapshot_id", None)
+        else:
+            snapshot = self._snapshot_to_dict(payload.workspace_snapshot)
         locked_target = str(sttm.metadata.get("physical_target_fqn") or "").strip()
         snapshot_target = self._table_ref_to_fqn(snapshot.get("target_table"))
         if locked_target and snapshot_target and (
@@ -2272,6 +2763,7 @@ class ProjectService:
                 semantic_bundle_id=semantic_bundle_id,
                 semantic_bundle_hash=semantic_bundle_hash,
                 has_unpublished_draft=bool(sttm.has_unpublished_draft),
+                content_changed=False,
                 post_save_job_id=(captured_job or {}).get("JOB_ID"),
                 post_save_job_status=(captured_job or {}).get("STATUS"),
             )
@@ -2330,6 +2822,7 @@ class ProjectService:
                 semantic_bundle_id=semantic_bundle_id,
                 semantic_bundle_hash=semantic_bundle_hash,
                 has_unpublished_draft=bool(sttm.has_unpublished_draft),
+                content_changed=False,
             )
         saved_source_count = self._replace_sources(sttm_id, snapshot, user_id=user_id)
         saved_mapping_row_count = self._replace_mapping_rows(
@@ -2384,7 +2877,8 @@ class ProjectService:
             snapshot, previous_snapshot, project_id=sttm.project_id,
             sttm_id=sttm_id, actor_id=user_id,
         )
-        if normalized_action == "sttm.publish_autosave" or not needs_learning:
+        needs_artifacts = bool(payload.agent_artifacts or snapshot.get("mapping_artifacts"))
+        if normalized_action == "sttm.publish_autosave" or not (needs_learning or needs_artifacts):
             # Publication captures its own immutable outbox job; do not learn
             # from an intermediate draft before that capture commits.
             pass
@@ -2443,9 +2937,9 @@ class ProjectService:
             projection_payload.get("saved_mapping_row_count") or 0
         )
         from app.core.learning_evidence import requires_learning_projection
-        if not requires_learning_projection(snapshot, previous_snapshot, project_id=project_id,
-                                            sttm_id=sttm_id, actor_id=user_id):
-            # Also drain older queued draft-only jobs without creating learning.
+        needs_learning = requires_learning_projection(snapshot, previous_snapshot, project_id=project_id,
+                                                     sttm_id=sttm_id, actor_id=user_id)
+        if not needs_learning and not (payload.agent_artifacts or snapshot.get("mapping_artifacts")):
             return 0, 0
         artifact_count = self._record_agent_artifacts(
             project_id=project_id,
@@ -2456,6 +2950,10 @@ class ProjectService:
             semantic_bundle_id=semantic_bundle_id,
             semantic_bundle_hash=semantic_bundle_hash,
         )
+        if not needs_learning:
+            # Draft provenance is durable without turning generated output into
+            # approved feedback or learning.
+            return artifact_count, 0
         if renew_lease:
             renew_lease()
         fir_count = self._record_autosave_fir_events(
@@ -2671,6 +3169,8 @@ class ProjectService:
         self,
         project_id: str,
         snapshot: dict[str, Any],
+        *,
+        include_unresolved: bool = False,
     ) -> None:
         """Strict interface retained for creation/execution/publication callers."""
         issues = [issue for _, row_issues in self._project_value_issues(project_id, snapshot)
@@ -2693,6 +3193,7 @@ class ProjectService:
             # Preserve authored placeholder text, and capture the exact resolved SQL
             # actually checked against current Values for historical reproducibility.
             snapshot["_publication_validation"] = validated
+            snapshot["published_mapping_sql"] = validated["display_sql"]
         except ValueError as exc:
             raise AppValidationError(message=str(exc)) from exc
         except Exception as exc:
@@ -2704,12 +3205,18 @@ class ProjectService:
             details = sql_failure_details(exc)
             query_id = details.get('query_id')
             code = details.get('sql_error_code')
-            message = 'Snowflake could not compile the publication SQL. Check its sources, target columns and current firm values.'
+            message = 'Snowflake could not compile the publication SELECT. Check source bindings and current firm values.'
+            permission_failure = str(details.get('sql_state') or '') == '42501' or str(code or '').lstrip('0') == '3001'
+            if permission_failure:
+                message = 'Publication validates read-only SQL. The current role cannot read a required source or metadata object. Target INSERT permission is not required.'
             if code:
                 message += f' SQL error: {code}.'
             if query_id:
                 message += f' Query ID: {query_id}.'
             logger.warning('Publication SQL validation failed metadata=%s', details)
+            if permission_failure:
+                from app.core.exceptions import AuthorizationError
+                raise AuthorizationError(message, details=[{'field': 'mapping_sql', 'message': message}]) from None
             raise AppValidationError(message=message, details=[{'field': 'mapping_sql', 'message': message}]) from None
 
     def publish_sttm(
@@ -2718,7 +3225,11 @@ class ProjectService:
         payload: STTMPublishRequest,
         *,
         user_id: str | None,
+        actor_user_id: str | None = None,
+        actor_type: str = "user",
     ) -> STTMPublishResponse:
+        if actor_type != "user":
+            raise PermissionError("Publication requires an authenticated human user")
         self.ensure_storage_exists()
         sttm = self.get_sttm_record(sttm_id)
         if sttm is None:
@@ -2786,7 +3297,8 @@ class ProjectService:
         )
         artifact_ids_json = json.dumps(artifact_ids, default=str, allow_nan=False)
         raw_mapping_sql = str(
-            snapshot_payload.get("raw_mapping_sql")
+            snapshot_payload.get("published_mapping_sql")
+            or snapshot_payload.get("raw_mapping_sql")
             or snapshot_payload.get("mapping_sql")
             or snapshot_payload.get("compiled_mapping_sql")
             or ""
@@ -2799,14 +3311,16 @@ class ProjectService:
             claimed = self._session.sql(
                 f"UPDATE {self._sttm_table} SET CURRENT_VERSION = ? "
                 "WHERE TO_VARCHAR(STTM_ID) = ? AND COALESCE(CURRENT_VERSION, 0) = ? "
-                "AND LAST_SNAPSHOT_ID = ?",
+                "AND LAST_SNAPSHOT_ID = ? AND COALESCE(RUNTIME_SUPPRESSED, FALSE) = FALSE "
+                "AND COALESCE(STATUS, 'DRAFT') NOT IN ('ARCHIVED', 'DELETED')",
                 params=[next_version, sttm_id, next_version - 1, snapshot_id],
             ).collect()
             changed = claimed[0].as_dict() if claimed and hasattr(claimed[0], "as_dict") else dict(claimed[0]) if claimed else {}
             if sum(int(value) for value in changed.values() if isinstance(value, (int, float))) != 1:
                 raise ConflictError("The draft or published version changed during publication. Reload before publishing.")
             version_id, learning_job_id, learning_status = self._capture_publication(
-                sttm=sttm, payload=payload, user_id=user_id, snapshot_payload=snapshot_payload,
+                sttm=sttm, payload=payload, user_id=user_id, actor_user_id=actor_user_id,
+                snapshot_payload=snapshot_payload,
                 snapshot_id=snapshot_id, next_version=next_version,
                 semantic_bundle_id=semantic_bundle_id, semantic_bundle_hash=semantic_bundle_hash,
                 artifact_ids_json=artifact_ids_json, version_payload_json=version_payload_json,
@@ -2847,6 +3361,7 @@ class ProjectService:
 
     def _capture_publication(
         self, *, sttm: STTMRecord, payload: STTMPublishRequest, user_id: str | None,
+        actor_user_id: str | None = None,
         snapshot_payload: dict[str, Any], snapshot_id: str, next_version: int,
         semantic_bundle_id: str | None, semantic_bundle_hash: str | None,
         artifact_ids_json: str, version_payload_json: str, parsed_mapping_json: str, raw_mapping_sql: str,
@@ -2859,7 +3374,9 @@ class ProjectService:
                 "STTM_ID": self._quote_literal(sttm_id),
                 "VERSION_NUMBER": str(next_version),
                 "REVISION_NOTE": self._quote_literal(payload.revision_note or ""),
-                "PUBLISHED_BY": self._quote_literal(user_id or ""),
+                "PUBLISHED_BY": self._sql_for_actor_column(
+                    self._versions_table, "PUBLISHED_BY", user_id, actor_user_id,
+                ),
                 "SNAPSHOT_ID": self._quote_literal(snapshot_id or sttm.last_snapshot_id or ""),
                 "VERSION_PAYLOAD": ("PARSE_JSON(?)", [version_payload_json]),
                 "RAW_MAPPING_SQL": ("?", [raw_mapping_sql]),
@@ -3069,8 +3586,9 @@ class ProjectService:
                     FROM {self._projects_table} p
                     LEFT JOIN {self._sttm_table} s
                       ON TO_VARCHAR(p.PROJECT_ID) = TO_VARCHAR(s.PROJECT_ID)
-                     AND COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED')
-                    WHERE COALESCE(p.STATUS, 'ACTIVE') <> 'ARCHIVED'
+                     AND COALESCE(s.RUNTIME_SUPPRESSED, FALSE) = FALSE
+                 AND COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED', 'DELETED')
+                    WHERE COALESCE(p.STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED')
                     GROUP BY p.PROJECT_ID
                     """
                 ).collect()
@@ -3148,9 +3666,10 @@ class ProjectService:
                 FROM {self._projects_table} p
                 LEFT JOIN {self._sttm_table} s
                   ON TO_VARCHAR(p.PROJECT_ID) = TO_VARCHAR(s.PROJECT_ID)
-                 AND COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED')
+                 AND COALESCE(s.RUNTIME_SUPPRESSED, FALSE) = FALSE
+                 AND COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED', 'DELETED')
                 LEFT JOIN CURRENT_ATTRIBUTES a ON TO_VARCHAR(s.STTM_ID) = TO_VARCHAR(a.STTM_ID)
-                WHERE COALESCE(p.STATUS, 'ACTIVE') <> 'ARCHIVED'
+                WHERE COALESCE(p.STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED')
                 GROUP BY p.PROJECT_ID
                 """
             ).collect()
@@ -3226,6 +3745,37 @@ class ProjectService:
             logger.warning("STTM attribute counts unavailable; returning zero counts: %s", exc)
             return {}
 
+    def _project_creator_names(self, rows: list[dict[str, Any]]) -> dict[str, str]:
+        """Resolve legacy numeric creator IDs without changing ownership records."""
+        ids = {
+            str(row.get("CREATED_BY"))
+            for row in rows
+            if row.get("CREATED_BY") is not None and str(row.get("CREATED_BY")).isdigit()
+        }
+        if not ids:
+            return {}
+        names: dict[str, str] = {}
+        try:
+            literals = ", ".join(self._quote_literal(value) for value in sorted(ids))
+            user_rows = self._session.sql(
+                f"SELECT TO_VARCHAR(USER_ID) AS USER_ID, DISPLAY_NAME "
+                f"FROM {self._settings.qualified_users_table} "
+                f"WHERE TO_VARCHAR(USER_ID) IN ({literals})"
+            ).collect()
+            names = {
+                str(user.as_dict()["USER_ID"]): str(user.as_dict()["DISPLAY_NAME"])
+                for user in user_rows
+                if user.as_dict().get("DISPLAY_NAME")
+            }
+        except Exception:
+            logger.warning("Project creator display names could not be read from the user directory", exc_info=True)
+        local_user = str(self._settings.snowflake_user or "").strip()
+        if local_user:
+            legacy_id = str(zlib.crc32(local_user.encode("utf-8")))
+            if legacy_id in ids:
+                names.setdefault(legacy_id, local_user)
+        return names
+
     def _project_from_row(self, row: dict[str, Any], *, counts: dict[str, Any]) -> ProjectRecord:
         total = int(counts.get("TOTAL_MAPPINGS") or 0)
         mapped = int(counts.get("MAPPED_COUNT") or 0)
@@ -3250,6 +3800,8 @@ class ProjectService:
             total_mappings=total,
             mapped_count=mapped,
             coverage_percent=round((mapped / total) * 100, 2) if total else 0,
+            firm_value_count=int(counts.get("FIRM_VALUE_COUNT") or 0),
+            sql_upload_count=int(counts.get("SQL_UPLOAD_COUNT") or 0),
             metadata=metadata,
         )
 
@@ -3531,7 +4083,8 @@ class ProjectService:
         fields = (
             "expression", "target_sql_name", "target_ordinal", "source_type", "source_dependencies",
             "value_binding_ids", "manually_saved", "manually_edited_after_auto_map", "description_edited",
-            "learning_origin", "draft_issues", "reconciliation_warnings", "proposed_sql_source",
+            "learning_origin", "library_rule_id", "library_rule_name", "library_rule_version",
+            "draft_issues", "reconciliation_warnings", "proposed_sql_source",
             "unmatched_reason", "candidate_source_attributes", "transformation_classification",
             "precedent_decision", "precedent_mapping_id", "override_evidence",
             "used_inference_ids", "used_recommendation_ids", "used_learning_ids",
@@ -4592,3 +5145,393 @@ class ProjectService:
         except Exception as exc:
             logger.warning("Agent artifacts unavailable for STTM %s: %s", sttm_id, exc)
             return []
+
+    def _reviewed_mapping_predicate(self, alias: str) -> str:
+        """SQL predicate excluding unreviewed Deep Agent drafts from precedent evidence.
+
+        A run-owned draft is the agent's own proposal. Until a person publishes
+        it, reusing it as a precedent would let the agent learn from its own
+        unverified output.
+        """
+        if not self._has_column(self._sttm_table, "AGENT_EXTERNAL_KEY"):
+            return "TRUE"
+        return (f"(COALESCE({alias}.AGENT_EXTERNAL_KEY, '') NOT LIKE 'deep-draft:%' "
+                f"OR UPPER(COALESCE({alias}.STATUS, '')) IN ('PUBLISHED', 'COMPLETE'))")
+
+
+    def find_output_equivalent_mappings(
+        self, *, target_columns: list[str], limit: int = 5, min_share: float = 0.5,
+    ) -> list[dict[str, Any]]:
+        """Earlier mappings whose SQL produces most of these target columns, whatever their target table.
+
+        Target tables were often not recorded on older mappings; the columns a
+        mapping's SQL outputs identify what it built. Counts a column when its
+        name appears quoted or as an ``AS`` alias in the saved SQL.
+        """
+        columns = sorted({str(value).strip('"').upper() for value in target_columns if str(value or "").strip()})
+        if not columns:
+            return []
+        rows = self._session.sql(
+            f"""WITH cols AS (SELECT VALUE::STRING C FROM TABLE(FLATTEN(INPUT => PARSE_JSON(?)))),
+                     sttm AS (SELECT s.STTM_ID, TO_VARCHAR(s.PROJECT_ID) PROJECT_ID, s.STTM_NAME,
+                                     UPPER(COALESCE(s.STATUS, '')) STATUS, UPPER(s.RAW_MAPPING_SQL) SQL_TEXT
+                              FROM {self._sttm_table} s
+                              WHERE LENGTH(TRIM(COALESCE(s.RAW_MAPPING_SQL, ''))) > 0
+                                AND {self._reviewed_mapping_predicate('s')}
+                                AND COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED'))
+                SELECT sttm.STTM_ID, sttm.PROJECT_ID, sttm.STTM_NAME, sttm.STATUS, COUNT(*) COVERED
+                FROM sttm JOIN cols ON CONTAINS(sttm.SQL_TEXT, '"' || cols.C || '"')
+                                    OR CONTAINS(sttm.SQL_TEXT, ' AS ' || cols.C)
+                GROUP BY 1, 2, 3, 4
+                HAVING COUNT(*) >= ?
+                ORDER BY COVERED DESC, IFF(sttm.STATUS IN ('PUBLISHED', 'COMPLETE'), 0, 1), sttm.STTM_ID DESC
+                LIMIT ?""",
+            [json.dumps(columns), max(1, int(len(columns) * min_share)), max(1, min(int(limit), 20))],
+        ).collect()
+        return [{"sttm_id": str(data["STTM_ID"]), "project_id": str(data["PROJECT_ID"]),
+                 "sttm_name": data.get("STTM_NAME"), "status": data.get("STATUS"),
+                 "covered_target_columns": int(data.get("COVERED") or 0), "target_column_count": len(columns)}
+                for data in (row.as_dict() if hasattr(row, "as_dict") else dict(row) for row in rows)]
+
+
+    def find_precedent_projects(
+        self, *, target_tables: list[str], source_tables: list[str], terms: list[str], limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Rank earlier projects by how much of the current migration they already cover.
+
+        Signals, strongest first: an exact target table, a target with the same
+        name in another schema, source tables with the same names (a copy of
+        the same source system for another client), and project name or
+        description words. Only caller-visible metadata rows are read; the
+        returned reasons say which signal matched.
+        """
+        def leaves(values: list[str]) -> list[str]:
+            return sorted({str(value).strip('"').rsplit(".", 1)[-1].upper() for value in values if str(value or "").strip()})
+
+        targets = sorted({str(value).strip('"').upper() for value in target_tables if str(value or "").strip()})
+        words = sorted({str(value).strip().upper() for value in terms if len(str(value or "").strip()) >= 3})[:24]
+        if not targets and not source_tables and not words:
+            return []
+        rows = self._session.sql(
+            f"""WITH sttm AS (
+                    SELECT TO_VARCHAR(s.PROJECT_ID) PROJECT_ID, s.STTM_ID, UPPER(COALESCE(s.TARGET_TABLE, '')) TARGET,
+                           UPPER(COALESCE(s.STATUS, '')) STATUS,
+                           IFF(LENGTH(TRIM(COALESCE(s.RAW_MAPPING_SQL, ''))) > 0, 1, 0) HAS_SQL
+                    FROM {self._sttm_table} s
+                    WHERE COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED')
+                      AND {self._reviewed_mapping_predicate('s')}),
+                sources AS (
+                    SELECT DISTINCT so.STTM_ID, UPPER(so.TABLE_NAME) LEAF FROM {self._sources_table} so
+                    WHERE ARRAY_CONTAINS(TO_VARIANT(UPPER(so.TABLE_NAME)), PARSE_JSON(?))),
+                scored AS (
+                    SELECT sttm.PROJECT_ID,
+                           MAX(IFF(ARRAY_CONTAINS(TO_VARIANT(sttm.TARGET), PARSE_JSON(?)), 1, 0)) EXACT_TARGET,
+                           MAX(IFF(ARRAY_CONTAINS(TO_VARIANT(SPLIT_PART(sttm.TARGET, '.', -1)), PARSE_JSON(?)), 1, 0)) SAME_TARGET_NAME,
+                           COUNT(DISTINCT sources.LEAF) SHARED_SOURCES,
+                           MAX(IFF(sttm.STATUS IN ('PUBLISHED', 'COMPLETE'), 1, 0)) PUBLISHED,
+                           SUM(sttm.HAS_SQL) MAPPINGS_WITH_SQL,
+                           COUNT(DISTINCT sttm.STTM_ID) MAPPINGS
+                    FROM sttm LEFT JOIN sources ON sources.STTM_ID = sttm.STTM_ID
+                    GROUP BY sttm.PROJECT_ID),
+                projects AS (
+                    SELECT TO_VARCHAR(p.PROJECT_ID) PROJECT_ID, p.PROJECT_NAME,
+                           UPPER(COALESCE(p.PROJECT_NAME, '') || ' ' || COALESCE(p.DESCRIPTION, '')) TEXT
+                    FROM {self._projects_table} p WHERE COALESCE(p.STATUS, 'ACTIVE') <> 'ARCHIVED'),
+                text_hits AS (
+                    SELECT projects.PROJECT_ID, COUNT(*) TEXT_HITS
+                    FROM projects, TABLE(FLATTEN(INPUT => PARSE_JSON(?))) w
+                    WHERE CONTAINS(projects.TEXT, w.VALUE::STRING) GROUP BY projects.PROJECT_ID)
+                SELECT scored.*, projects.PROJECT_NAME, COALESCE(text_hits.TEXT_HITS, 0) TEXT_HITS
+                FROM scored JOIN projects ON projects.PROJECT_ID = scored.PROJECT_ID
+                LEFT JOIN text_hits ON text_hits.PROJECT_ID = scored.PROJECT_ID
+                WHERE scored.EXACT_TARGET + scored.SAME_TARGET_NAME + scored.SHARED_SOURCES
+                      + COALESCE(text_hits.TEXT_HITS, 0) > 0
+                -- Many historical projects are unfinished experiments: among equal
+                -- structural matches, completed work (published or with SQL) ranks first.
+                ORDER BY EXACT_TARGET DESC, SAME_TARGET_NAME DESC, SHARED_SOURCES DESC, PUBLISHED DESC,
+                         MAPPINGS_WITH_SQL DESC, TEXT_HITS DESC, scored.PROJECT_ID DESC
+                LIMIT ?""",
+            [json.dumps(leaves(source_tables)), json.dumps(targets), json.dumps(leaves(targets)), json.dumps(words),
+             max(1, min(int(limit), 50))],
+        ).collect()
+        ranked = []
+        for row in rows:
+            data = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+            reasons = [reason for reason, present in (
+                ("exact target table", data.get("EXACT_TARGET")),
+                ("same target table name in another schema", data.get("SAME_TARGET_NAME")),
+                (f"{data.get('SHARED_SOURCES')} source table(s) with the same names", data.get("SHARED_SOURCES")),
+                (f"{data.get('TEXT_HITS')} request word(s) in the project name or description", data.get("TEXT_HITS")),
+                ("has published mappings", data.get("PUBLISHED")),
+                (f"{data.get('MAPPINGS_WITH_SQL')} mapping(s) with executable SQL", data.get("MAPPINGS_WITH_SQL")),
+            ) if present]
+            ranked.append({"project_id": str(data["PROJECT_ID"]), "project_name": data.get("PROJECT_NAME"),
+                           "mapping_count": int(data.get("MAPPINGS") or 0),
+                           "mappings_with_sql": int(data.get("MAPPINGS_WITH_SQL") or 0),
+                           "published": bool(data.get("PUBLISHED")),
+                           "exact_target": bool(data.get("EXACT_TARGET")),
+                           "shared_source_tables": int(data.get("SHARED_SOURCES") or 0),
+                           "reasons": reasons})
+        return ranked
+
+
+    def find_target_mapping_designs(self, target_table: str, *, limit: int = 4) -> list[dict[str, Any]]:
+        """Read a bounded exact-target shortlist through the caller's session.
+
+        Project reads follow delegated Snowflake visibility, not write ownership.
+        Return only source-design fields, never full snapshots or saved SQL.
+        """
+        from app.core.upload_reference_status import identifier_parts
+
+        target_parts = identifier_parts(target_table)
+        if len(target_parts) != 3:
+            raise ValueError("Expected one exact fully qualified target table identifier")
+
+        patterns = []
+        for part in target_parts:
+            quoted = re.escape(self._quote_identifier(part))
+            if re.fullmatch(r"[A-Z_][A-Z0-9_$]*", part):
+                # Unquoted names fold to uppercase; quoted names remain exact.
+                unquoted = "".join(
+                    f"[{char}{char.lower()}]" if "A" <= char <= "Z" else re.escape(char)
+                    for char in part
+                )
+                patterns.append(f"({quoted}|{unquoted})")
+            else:
+                patterns.append(quoted)
+        target_pattern = r"\s*" + r"\s*[.]\s*".join(patterns) + r"\s*"
+        visible = [self._reviewed_mapping_predicate("s")]
+        for alias, table in (("s", self._sttm_table), ("p", self._projects_table)):
+            if self._has_column(table, "RUNTIME_SUPPRESSED"):
+                visible.append(f"NOT COALESCE({alias}.RUNTIME_SUPPRESSED, FALSE)")
+        rows = self._session.sql(
+            f"""SELECT TO_VARCHAR(s.PROJECT_ID) PROJECT_ID, TO_VARCHAR(s.STTM_ID) STTM_ID,
+                       p.PROJECT_NAME, s.STATUS, s.TARGET_TABLE,
+                       s.DRAFT_PAYLOAD:source_tables SOURCES, s.DRAFT_PAYLOAD:driving_table DRIVER
+                FROM {self._sttm_table} s
+                JOIN {self._projects_table} p ON TO_VARCHAR(s.PROJECT_ID) = TO_VARCHAR(p.PROJECT_ID)
+                WHERE REGEXP_LIKE(s.TARGET_TABLE, ?)
+                  AND UPPER(COALESCE(p.STATUS, 'ACTIVE')) NOT IN ('ARCHIVED', 'DELETED')
+                  AND UPPER(COALESCE(s.STATUS, 'DRAFT')) NOT IN
+                      ('ARCHIVED', 'DELETED', 'IMPORTING', 'IMPORT_FAILED', 'SUPERSEDED')
+                  AND {' AND '.join(visible)}
+                  AND IS_ARRAY(s.DRAFT_PAYLOAD:source_tables)
+                  AND COALESCE(ARRAY_SIZE(s.DRAFT_PAYLOAD:source_tables), 0) > 0
+                ORDER BY CASE WHEN UPPER(s.STATUS) IN ('PUBLISHED', 'COMPLETE') THEN 0 ELSE 1 END,
+                         CASE WHEN COALESCE(LENGTH(s.DRAFT_PAYLOAD:compiled_mapping_sql::STRING), 0)
+                                 + COALESCE(LENGTH(s.DRAFT_PAYLOAD:mapping_sql::STRING), 0)
+                                 + COALESCE(LENGTH(s.RAW_MAPPING_SQL), 0) > 0 THEN 0 ELSE 1 END,
+                         s.LAST_MODIFIED_DATETIME DESC NULLS LAST, s.STTM_ID DESC LIMIT ?""",
+            params=[target_pattern, max(1, min(int(limit), 8))],
+        ).collect()
+        designs = []
+        for row in rows:
+            data = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+            if identifier_parts(data.get("TARGET_TABLE") or "") == target_parts:
+                designs.append(data)
+        return designs
+
+
+    def find_target_precedent_projects(self, target_table: str, *, limit: int = 20, include_working_copies: bool = False) -> list[str]:
+        """Read exact-target precedent identities under the delegated Snowflake role."""
+        predicate = "TRUE" if include_working_copies else self._reviewed_mapping_predicate('s')
+        rows = self._session.sql(
+            f"""SELECT TO_VARCHAR(PROJECT_ID) PROJECT_ID FROM {self._sttm_table} s
+                WHERE UPPER(TARGET_TABLE)=UPPER(?) AND COALESCE(STATUS,'ACTIVE') <> 'ARCHIVED'
+                  AND {predicate}
+                GROUP BY TO_VARCHAR(PROJECT_ID)
+                ORDER BY MIN(CASE WHEN UPPER(COALESCE(STATUS,'')) IN ('PUBLISHED','COMPLETE')
+                                  THEN 0 ELSE 1 END), PROJECT_ID DESC
+                LIMIT ?""", [target_table, max(1,min(limit,100))]
+        ).collect()
+        return [str(row["PROJECT_ID"]) for row in rows]
+
+
+    def firm_value_holders(self, names: list[str], *, limit: int = 500) -> list[dict[str, Any]]:
+        """Active firm values with these names in any project (names compared letters and digits only)."""
+        keys = sorted({re.sub(r"[^A-Z0-9]", "", str(value).upper()) for value in names if str(value or "").strip()})
+        if not keys:
+            return []
+        self.ensure_storage_exists()
+        rows = self._session.sql(
+            f"""SELECT TO_VARCHAR(a.PROJECT_ID) PROJECT_ID, p.PROJECT_NAME, a.ATTRIBUTE_ID, a.ATTRIBUTE_NAME,
+                       a.ATTRIBUTE_TYPE, a.ATTRIBUTE_VALUE
+                FROM {self._project_attributes_table} a
+                JOIN {self._projects_table} p ON TO_VARCHAR(p.PROJECT_ID) = TO_VARCHAR(a.PROJECT_ID)
+                WHERE ARRAY_CONTAINS(TO_VARIANT(REGEXP_REPLACE(UPPER(a.ATTRIBUTE_NAME), '[^A-Z0-9]', '')), PARSE_JSON(?))
+                  AND COALESCE(a.STATUS, 'ACTIVE') = 'ACTIVE' AND COALESCE(p.STATUS, 'ACTIVE') <> 'ARCHIVED'
+                LIMIT ?""",
+            [json.dumps(keys), max(1, min(int(limit), 5000))],
+        ).collect()
+        return [row.as_dict() if hasattr(row, "as_dict") else dict(row) for row in rows]
+
+
+    def firm_value_usages(self, target_columns: list[str], *, limit: int = 500) -> dict[str, list[dict[str, Any]]]:
+        """Earlier mapping rows that bind these target columns to a firm value.
+
+        A row binds a firm value when it is an ``attribute`` row or its rule
+        names ``$Name``. Target columns match by name with separators ignored,
+        so ``Transaction_Firm__c`` matches ``TRANSACTION_FIRM__C``. Unreviewed
+        agent drafts are excluded. ``values`` holds the active firm values of
+        the projects those rows belong to (their names and values, per project).
+        """
+        names = sorted({re.sub(r"[^A-Z0-9]", "", str(value).upper()) for value in target_columns if str(value or "").strip()})
+        if not names:
+            return {"usages": [], "values": []}
+        usages = self._session.sql(
+            f"""SELECT TO_VARCHAR(s.PROJECT_ID) PROJECT_ID, p.PROJECT_NAME, TO_VARCHAR(s.STTM_ID) STTM_ID,
+                       UPPER(COALESCE(s.STATUS, '')) STATUS, r.value:target_column::STRING TARGET_COLUMN,
+                       r.value:mapping_mode::STRING MAPPING_MODE, r.value:attribute_name::STRING ATTRIBUTE_NAME,
+                       r.value:constant_value::STRING CONSTANT_VALUE, r.value:expression::STRING EXPRESSION
+                FROM {self._sttm_table} s
+                JOIN {self._projects_table} p ON TO_VARCHAR(p.PROJECT_ID) = TO_VARCHAR(s.PROJECT_ID),
+                     LATERAL FLATTEN(INPUT => s.DRAFT_PAYLOAD:mapping_rows) r
+                WHERE COALESCE(s.STATUS, 'DRAFT') NOT IN ('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED')
+                  AND COALESCE(p.STATUS, 'ACTIVE') <> 'ARCHIVED'
+                  AND {self._reviewed_mapping_predicate('s')}
+                  AND ARRAY_CONTAINS(TO_VARIANT(REGEXP_REPLACE(UPPER(r.value:target_column::STRING), '[^A-Z0-9]', '')),
+                                     PARSE_JSON(?))
+                  AND (r.value:mapping_mode::STRING = 'attribute'
+                       OR CONTAINS(COALESCE(r.value:expression::STRING, ''), '$')
+                       OR STARTSWITH(COALESCE(r.value:constant_value::STRING, ''), '$'))
+                ORDER BY s.STTM_ID DESC
+                LIMIT ?""",
+            [json.dumps(names), max(1, min(int(limit), 2000))],
+        ).collect()
+        usage_rows = [row.as_dict() if hasattr(row, "as_dict") else dict(row) for row in usages]
+        projects = sorted({str(row["PROJECT_ID"]) for row in usage_rows})
+        values: list[dict[str, Any]] = []
+        if projects:
+            self.ensure_storage_exists()
+            attributes = self._session.sql(
+                f"""SELECT TO_VARCHAR(a.PROJECT_ID) PROJECT_ID, p.PROJECT_NAME, a.ATTRIBUTE_ID, a.ATTRIBUTE_NAME,
+                           a.ATTRIBUTE_TYPE, a.ATTRIBUTE_VALUE
+                    FROM {self._project_attributes_table} a
+                    JOIN {self._projects_table} p ON TO_VARCHAR(p.PROJECT_ID) = TO_VARCHAR(a.PROJECT_ID)
+                    WHERE ARRAY_CONTAINS(TO_VARIANT(TO_VARCHAR(a.PROJECT_ID)), PARSE_JSON(?))
+                      AND COALESCE(a.STATUS, 'ACTIVE') = 'ACTIVE' AND a.ATTRIBUTE_NAME IS NOT NULL""",
+                [json.dumps(projects)],
+            ).collect()
+            values = [row.as_dict() if hasattr(row, "as_dict") else dict(row) for row in attributes]
+        return {"usages": usage_rows, "values": values}
+
+
+# ---- List search helpers. These mirror what the Projects and Mappings screens display.
+
+def _timestamp(value: Any) -> float:
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+    return 0.0
+
+
+def _display_date(value: Any) -> str:
+    """The date as the screens show it, e.g. "24 Nov 2026" (UTC)."""
+    if not isinstance(value, datetime):
+        return ""
+    return value.strftime("%d %b %Y")
+
+
+def _project_matches(project: ProjectRecord, query: str) -> bool:
+    """True when any column of the projects table shows the query.
+
+    Text columns (name, description, created by, last modified by and their dates)
+    match on contained text. Number columns (mappings, firm values, SQL uploads,
+    coverage) match when the query is that number: "33", or "50%" for coverage only.
+    """
+    q = query.strip().lower()
+    description = (project.description or "").strip()
+    if re.fullmatch(r"no description yet\.?", description, flags=re.IGNORECASE):
+        description = ""
+    person = project.created_by or "AI Workbench"
+    text = " ".join([
+        project.project_name or "",
+        description,
+        person,
+        _display_date(project.created_at),
+        _display_date(project.updated_at or project.created_at),
+    ]).lower()
+    if q in text:
+        return True
+    number = re.fullmatch(r"(\d+)\s*(%?)", q)
+    if not number:
+        return False
+    value = int(number.group(1))
+    coverage = round(project.coverage_percent or 0)
+    if number.group(2):
+        return coverage == value
+    return value in {
+        project.total_mappings or project.sttm_count or 0,
+        project.firm_value_count or 0,
+        project.sql_upload_count or 0,
+        coverage,
+    }
+
+
+def _serials_by_creation(records: list[STTMRecord]) -> dict[str, int]:
+    ordered = sorted(records, key=lambda r: (_timestamp(r.created_at), r.sttm_id))
+    return {r.sttm_id: position + 1 for position, r in enumerate(ordered)}
+
+
+def _mapping_status(record: STTMRecord) -> str:
+    normalized = (record.status or "").upper()
+    if normalized in {"COMPLETE", "COMPLETED", "PUBLISHED"}:
+        return "Complete"
+    if normalized == "DRAFT" and not record.mapped_count:
+        return "Draft"
+    return "Partial"
+
+
+def _mapping_creator(record: STTMRecord) -> str:
+    metadata = record.metadata or {}
+
+    def text(key: str) -> str:
+        value = metadata.get(key)
+        return value.strip() if isinstance(value, str) else ""
+
+    if metadata.get("bootstrap_origin") == "project_template" and text("created_by_name"):
+        return text("created_by_name")
+    return text("actor_user_id") or text("created_by") or "AI Workbench"
+
+
+def _mapping_summary(record: STTMRecord) -> str:
+    metadata = record.metadata or {}
+    source_summary = metadata.get("source_summary")
+    if isinstance(source_summary, str) and source_summary:
+        return source_summary
+    if isinstance(record.description, str) and record.description.strip():
+        return record.description
+    target = record.target_table or "Target not selected"
+    rows = "" if record.mapping_count == 1 else "s"
+    bundle = "is linked" if record.semantic_bundle_id else "has not been linked yet"
+    return (
+        f"STTM draft for {target}. {record.mapped_count or 0}/{record.mapping_count or 0} "
+        f"mapped row{rows}; latest semantic bundle {bundle}."
+    )
+
+
+def _mapping_matches(item: STTMListItem, query: str) -> bool:
+    """Search as the Mappings screen did: "#42" is mapping number 42 only; "42" also searches text."""
+    serial = re.fullmatch(r"#?\s*(\d+)", query)
+    if serial:
+        if item.serial == int(serial.group(1)):
+            return True
+        if query.startswith("#"):
+            return False
+    target = item.target_table or "Target not selected"
+    text = " ".join([
+        item.sttm_name or target,
+        target,
+        item.project_name or "",
+        _mapping_summary(item),
+        _mapping_creator(item),
+        _display_date(item.updated_at or item.created_at),
+    ]).lower()
+    return query in text
+
+
+def _sort_mappings(items: list[STTMListItem], sort: str) -> list[STTMListItem]:
+    if sort == "name-asc":
+        return sorted(items, key=lambda i: (i.sttm_name or i.target_table or "Target not selected").lower())
+    if sort == "mapping-no":
+        return sorted(items, key=lambda i: i.serial)
+    return sorted(items, key=lambda i: (_timestamp(i.updated_at or i.created_at), i.serial), reverse=True)

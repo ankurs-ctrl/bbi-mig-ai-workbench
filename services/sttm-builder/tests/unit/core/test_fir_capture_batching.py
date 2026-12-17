@@ -39,7 +39,7 @@ def test_every_fir_360_template_is_batchable(handler):
 @pytest.mark.parametrize("index", range(9))
 def test_batched_merge_keeps_binds_order_and_first_row_wins(handler, index):
     query = templates()[index]
-    width = query.split("VALUES", 1)[1].count("?") + 1
+    width = query.count("?")
     recorder = Recorder()
     batch = handler["_BatchedFir360Session"](recorder, batch_size=100)
     rows = [[f"key{n % 2}", *[f"v{n}_{i}" for i in range(width - 1)]] for n in range(3)]
@@ -67,6 +67,28 @@ def test_batch_size_bounds_statement_and_different_templates_do_not_mix(handler)
     batch.flush()
     assert len(recorder.calls) == 3  # 2 rows, 1 row, then the other template
     assert all(call[0].startswith("MERGE INTO") for call in recorder.calls)
+
+
+def test_publication_repairs_remain_batched_and_keep_update_values(handler):
+    from sqlglot import parse_one, exp
+    recorder = Recorder()
+    batch = handler['_BatchedFir360Session'](recorder)
+    rows = [dict(VERSION_ID=f'v{n}',STTM_ID='mapping',VERSION_NUMBER=n,REVISION_NOTE='',
+                 PUBLISHED_BY='user',PUBLISHED_DATETIME=None,PROJECT_ID='project') for n in range(250)]
+    result = {'errors': []}
+    assert handler['_collect_publish_feedback'](batch,result,rows) == 250
+    batch.flush()
+    assert result['errors'] == [] and len(recorder.calls) == 3
+    for sql, params in recorder.calls:
+        tree = parse_one(sql,read='snowflake')
+        whens = list(tree.find_all(exp.When))
+        assert len(whens) == 2
+        assert 'PROJECT_ID = source.P1' in tree.sql(dialect='snowflake')
+        assert 'PARSE_JSON(source.P2)' in tree.sql(dialect='snowflake')
+        assert params[2] == 'project'
+        import json
+        assert json.loads(params[3])['project_id'] == 'project'
+    assert all('FROM VALUES' in sql for sql,_ in recorder.calls)
 
 
 def test_collect_feedback_flushes_each_collector_before_draining(handler):

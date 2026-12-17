@@ -1,6 +1,7 @@
 """Synchronize instructions while preserving live tools and runtime settings."""
 
 import argparse
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -33,6 +34,26 @@ def run_cli(cli: str, root: Path, *arguments: str) -> dict:
     return result
 
 
+def include_evidence_tool(original, template, *, namespace, warehouse):
+    """Add only the named read-only evidence tool; retain every other setting."""
+    result = deepcopy(original)
+    tool = next(deepcopy(item) for item in template.get('tools', [])
+                if item.get('tool_spec', {}).get('name') == 'ReadAutoMapEvidence')
+    resources = result.setdefault('tool_resources', {})
+    tools = result.setdefault('tools', [])
+    matches = [item for item in tools if item.get('tool_spec', {}).get('name') == 'ReadAutoMapEvidence']
+    resource = deepcopy(template['tool_resources']['ReadAutoMapEvidence'])
+    resource['identifier'] = namespace + '.SP_AUTOMAP_READ_EVIDENCE'
+    resource['execution_environment']['warehouse'] = warehouse
+    if matches:
+        if len(matches) != 1 or resources.get('ReadAutoMapEvidence', {}).get('identifier') != resource['identifier']:
+            raise ValueError('Existing evidence tool differs from the selected namespace; review its binding')
+        return result
+    tools.append(tool)
+    resources['ReadAutoMapEvidence'] = resource
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True)
@@ -40,12 +61,16 @@ def main() -> None:
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--output-dir", type=Path, help="New local directory for this reviewable read-only preparation")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--include-evidence-tool", action="store_true", help="Add ReadAutoMapEvidence while preserving existing tools/resources")
+    parser.add_argument("--warehouse", help="Existing approved warehouse for the optional evidence procedure")
     parser.add_argument("--allow-runtime-changes", action="store_true", help="Include reviewed template model and orchestration budget changes")
     parser.add_argument("--agents", nargs="+", choices=["AGT_SOURCE_MAPPING", "AGT_STTM_BUILDER", "AGT_TRANSFORMATION_RULE", "AGT_FIR_SYSTEM"])
     parser.add_argument("--publish", action="store_true", help="Publish an already-saved approved spec after exact LIVE export verification")
     parser.add_argument("--live-versions-export", type=Path)
     parser.add_argument("--prepared-spec", type=Path)
     args = parser.parse_args()
+    if args.include_evidence_tool and not args.warehouse:
+        parser.error("--include-evidence-tool requires --warehouse")
     if args.apply and not args.agents:
         parser.error("--apply requires explicitly selected --agents")
     root = Path(__file__).resolve().parents[1]
@@ -94,10 +119,13 @@ def main() -> None:
             for field in ("models", "orchestration"):
                 if field in template:
                     merged[field] = template[field]
+        if args.include_evidence_tool and name in {"AGT_SOURCE_MAPPING", "AGT_TRANSFORMATION_RULE"}:
+            merged = include_evidence_tool(merged, template, namespace=args.namespace, warehouse=args.warehouse)
+        permitted_tool_fields = {"tools", "tool_resources"} if args.include_evidence_tool else set()
         runtime_diff = {field: {"before": original.get(field), "after": merged.get(field)}
                         for field in ("models", "orchestration") if original.get(field) != merged.get(field)}
         for field, value in original.items():
-            if field != "instructions" and field not in runtime_diff and merged[field] != value:
+            if field != "instructions" and field not in runtime_diff and field not in permitted_tool_fields and merged[field] != value:
                 raise RuntimeError(f"Unexpected change to {field}")
         content = yaml.safe_dump(merged, allow_unicode=True, sort_keys=False)
         prepared = artifacts / f"{name}.prepared.yaml"

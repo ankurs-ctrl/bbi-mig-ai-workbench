@@ -28,35 +28,8 @@ def parse_derived_source(body: DerivedSourceParseRequest):
     try:
         DerivedSourceService._validate_select_only(body.sql)
         result = parse_sql_document(body.sql).to_dict()
-        # Match only an outer generated envelope whose complete body equals the
-        # existing source. A name match alone cannot authorize identity reuse.
-        from sqlglot import exp, parse_one
-        statement = parse_one(body.sql, read='snowflake')
-        outer_definitions = {
-            item.alias: item for item in (statement.args.get('with_').expressions if statement.args.get('with_') else [])
-            if isinstance(item, exp.CTE) and not item.args['alias'].args.get('columns')
-            and not item.args['alias'].this.args.get('quoted')
-        }
-        outer = [scope for scope in result.get('query_scopes', []) if not scope.get('parent_scope_id')]
-        selected_scopes = {str(relation.get('source_scope_id')) for scope in outer
-                           for relation in scope.get('relations', [])}
-        for cte in result.get('ctes', []):
-            if str(cte.get('scope_id')) not in selected_scopes or cte.get('name') not in outer_definitions:
-                continue
-            matches = []
-            for descriptor in body.existing_derived_sources:
-                source = descriptor.model_dump()
-                if cte.get('name') != source.get('alias') or not source.get('sql_text'):
-                    continue
-                try:
-                    definition = parse_one(cte['definition_sql'], read='snowflake')
-                    previous = parse_one(source['sql_text'], read='snowflake')
-                    if definition.sql(dialect='snowflake', comments=False) == previous.sql(dialect='snowflake', comments=False):
-                        matches.append(source)
-                except Exception:
-                    continue
-            if len(matches) == 1:
-                cte['existing_relation_id'] = matches[0].get('relation_id')
+        from app.core.query_scope_contract import bind_existing_cte_definitions
+        bind_existing_cte_definitions(result, [source.model_dump() for source in body.existing_derived_sources], body.sql)
         return result
     except (AppValidationError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc

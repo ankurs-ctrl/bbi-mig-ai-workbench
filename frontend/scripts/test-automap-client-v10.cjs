@@ -31,6 +31,8 @@ function harness({checked=[],options,advanced=true,unresolved=false,partial=true
     makeTableRef:q=>{const[database,schema,table]=q.split('.');return{database,schema,table};},
     estimateAutoMapComplexity:()=>0,autoMapBatchesInitialized:creator('initialized'),autoMapStreamStatus:creator('status'),
     autoMapSemanticPrepared:creator('semantic'),autoMapBatchStarted:creator('started'),autoMapBatchApplied:creator('applied'),
+    preparedContextService:{prepare:async()=>({workspace_context_id:'prepared',workspace_context_hash:'hash',status:'ready'})},
+    applyPreparedWorkspaceContext:creator('prepared'),
     getSelectedDerivedSourceIds:()=>[],listProjectAttributes:async()=>values,
     snapshotFromState:s=>({mapping_rows:s.mappings.map(row=>({id:row.id,target_column:row.targetColumn,
       source_columns:row.sourceColumns??(row.sourceColumn?[row.sourceColumn]:[]),expression:row.expression,
@@ -117,10 +119,17 @@ test('edits saved during default all-target reevaluation remain protected from l
   assert.equal(t.state.pendingAiMappingReviews.length,2);await accept(t.state,true);
   assert.equal(t.state.mappings[0].expression,'src.UserSaved');
 });
-test('unsupported default all-target reevaluation fails before POST without preserving silently',async()=>{
-  const t=harness({advanced:false});const result=await t.run();
-  assert.match(result.error,/not enabled/);assert.equal(t.requests.length,0);
-  for(let i=0;i<3;i++)assert.deepEqual(t.state.mappings[i],t.authored[i]);
+test('standard engine receives all targets when nothing is checked and only checked rows otherwise',async()=>{
+  for (const checked of [[], ['NAME','COL_0']]) {
+    const t=harness({advanced:false,checked});const result=await t.run();
+    assert.equal(result.error,undefined);assert.equal(t.requests.length,1);
+    assert.deepEqual(t.requests[0].attributes.map(a=>a.target_attribute),
+      checked.length ? checked : t.state.targetAttributeGroup.columns.map(c=>c.name));
+    assert.equal(t.requests[0].meta.auto_map_resolution_mode,undefined);
+    assert.equal(t.requests[0].meta.auto_map_target_scope,undefined);
+    assert.equal(t.requests[0].meta.auto_map_reevaluate_targets,undefined);
+    if (checked.length) assert.deepEqual(t.state.mappings[1],t.authored[1]);
+  }
 });
 test('checked existing and empty rows retain exactly checked scope',async()=>{
   const t=harness({checked:['NAME','COL_0']});const result=await t.run();assert.equal(result.error,undefined);

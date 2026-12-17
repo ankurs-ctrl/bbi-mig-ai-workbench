@@ -307,7 +307,7 @@ def test_fast_allowlist_is_a_bounded_exact_csv(clean_fast_environment, projects)
     actual = settings(AUTOMAP_FAST_PATH_V1=True, AUTOMAP_FAST_PROJECT_IDS=projects)
     assert actual.automap_fast_project_ids == projects
     assert all(fast_project_enabled(actual, project) for project in projects.split(","))
-    assert not fast_project_enabled(actual, "999999")
+    assert fast_project_enabled(actual, "999999")
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -355,11 +355,11 @@ def test_global_scope_requires_canonical_project_identity(clean_fast_environment
 
 
 @pytest.mark.parametrize("projects", ["501,*", "*,501", " *", "* ", "*\n", "**", ["*"], ["501", "*"]])
-def test_unvalidated_mixed_wildcard_never_enables_project(projects):
+def test_deprecated_rollout_list_does_not_choose_a_different_engine(projects):
     from app.core.automap_batch import fast_project_enabled
     actual = SimpleNamespace(automap_fast_path_v1=True, automap_fast_project_ids=projects)
-    assert not fast_project_enabled(actual, "501")
-    assert not fast_project_enabled(actual, "301")
+    assert fast_project_enabled(actual, "501")
+    assert fast_project_enabled(actual, "301")
 
 
 @pytest.mark.parametrize("target_scope", [[], ["COL_0", "COL_0"], ["FOREIGN"]])
@@ -391,9 +391,11 @@ def test_global_scope_does_not_waive_worker_handoff_or_change_legacy_route(clean
         validate_fast_request(accepted, actual)
 
 
-def test_fast_enabled_requires_explicit_nonempty_allowlist(clean_fast_environment):
-    with pytest.raises(ValueError, match="requires explicit AUTOMAP_FAST_PROJECT_IDS"):
-        settings(AUTOMAP_FAST_PATH_V1=True)
+def test_enabled_common_engine_does_not_require_project_rollout_list(clean_fast_environment):
+    from app.core.automap_batch import fast_project_enabled
+    actual=settings(AUTOMAP_FAST_PATH_V1=True)
+    assert fast_project_enabled(actual,'501')
+    assert fast_project_enabled(actual,'999999')
 
 
 def test_fast_environment_settings_and_revision_read_receipt(clean_fast_environment, monkeypatch):
@@ -411,7 +413,7 @@ def test_fast_environment_settings_and_revision_read_receipt(clean_fast_environm
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("project", ["501", "1501", "5010", "0501", "502", "", None])
 @pytest.mark.parametrize("opt_in", [False, True])
-def test_real_proxy_requires_flag_exact_project_and_frontend_opt_in(
+def test_real_proxy_uses_the_same_enabled_engine_for_every_valid_project(
         clean_fast_environment, enabled, project, opt_in):
     from tests.unit.core.test_auto_mapping_proxy import _request
     actual = settings(AUTOMAP_FAST_PATH_V1=enabled, AUTOMAP_FAST_PROJECT_IDS="501")
@@ -422,7 +424,7 @@ def test_real_proxy_requires_flag_exact_project_and_frontend_opt_in(
         request.meta["auto_map_resolution_mode"] = "preserve_and_complete"
     before = request.model_dump(mode="json")
     accepted = AutoMappingProxyClient(actual)._accept_resolution(request)
-    if enabled and project == "501" and opt_in:
+    if enabled and project in {"501", "1501", "5010", "502"} and opt_in:
         assert accepted.meta["auto_map_fast_path"] == "v1"
         assert accepted.meta["auto_map_resolution_mode"] == "preserve_and_complete"
         assert "forged" not in accepted.meta["_automap_acceptance"]
@@ -433,7 +435,7 @@ def test_real_proxy_requires_flag_exact_project_and_frontend_opt_in(
 
 
 @pytest.mark.parametrize("initial_projects", ["501", "*"])
-@pytest.mark.parametrize("enabled,projects", [(False, "501"), (False, "*"), (False, ""), (True, "502")])
+@pytest.mark.parametrize("enabled,projects", [(False, "501"), (False, "*"), (False, "")])
 def test_fast_flag_rollback_blocks_already_frozen_plan(clean_fast_environment, enabled, projects, initial_projects):
     from app.core.automap_batch import validate_fast_request
     from app.core.exceptions import SnowflakeAgentError

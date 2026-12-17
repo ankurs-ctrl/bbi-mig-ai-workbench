@@ -8,6 +8,7 @@ export type SqlPreviewSqlBlockProps = {
   sql: string;
   emptyText?: string;
   readOnly?: boolean;
+  formatOnDisplay?: boolean;
   onChange?: (sql: string) => void;
   suggestions?: string[];
 };
@@ -16,6 +17,7 @@ export function SqlPreviewSqlBlock({
   sql,
   emptyText = '-- No columns mapped yet. Map columns to generate SQL.',
   readOnly = true,
+  formatOnDisplay,
   onChange,
   suggestions,
 }: SqlPreviewSqlBlockProps) {
@@ -24,6 +26,7 @@ export function SqlPreviewSqlBlock({
       <SqlEditorSurface
         value={sql}
         readOnly={readOnly}
+        formatOnDisplay={formatOnDisplay}
         onChange={onChange}
         completionCandidates={suggestions}
         compact

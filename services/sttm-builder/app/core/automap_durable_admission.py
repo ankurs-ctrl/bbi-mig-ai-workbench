@@ -95,6 +95,16 @@ class DurableRunAdmission(RuntimeCallAdmission):
             if n!=1:raise StalePermit('No-dispatch proof changed')
             self._event(session,permit,'NOT_DISPATCHED_RELEASE',{'proof':'new_protocol_without_committed_thread'})
 
+    def record_preparation(self, permit, reference, archive_ref, seconds):
+        from app.core.automap_admission import ThreadReference
+        if type(reference) is not ThreadReference or not re.fullmatch('[0-9a-f]{64}', archive_ref or ''):
+            raise ValueError('Exact thread and archived request required')
+        if type(seconds) is not int or not 10 <= seconds <= 600:
+            raise ValueError('Bounded execution deadline required')
+        self._change(permit, "RECONCILIATION_REF = ?, REQUEST_ARCHIVE_REF = ?, RUN_DEADLINE = DATEADD('second', ?, CURRENT_TIMESTAMP()), LEASE_EXPIRES_AT = DATEADD('second', ?, CURRENT_TIMESTAMP())",
+            [reference.serialize(), archive_ref, seconds, self.lease_seconds],
+            "STATE = 'HELD' AND LEASE_EXPIRES_AT > CURRENT_TIMESTAMP() AND RECONCILIATION_REF IS NULL AND REQUEST_ARCHIVE_REF IS NULL AND MODEL_RUN_ID IS NULL")
+
     def record_request(self, permit, archive_ref, seconds):
         if not re.fullmatch('[0-9a-f]{64}', archive_ref or ''):
             raise ValueError('Exact content-addressed request required')
@@ -157,19 +167,25 @@ class DurableRunAdmission(RuntimeCallAdmission):
                 raise StalePermit('Original dispatcher reservation changed')
 
     def complete(self, permit, completion, *, reconciliation_ref=None):
+        with self._transaction() as session:
+            self.complete_on_session(session, permit, completion, reconciliation_ref=reconciliation_ref)
+
+    def complete_on_session(self, session, permit, completion, *, reconciliation_ref=None):
+        """Use only inside the caller's acknowledged terminal-result transaction."""
         from app.core.automap_admission import Completion, _identity
         if type(completion) is not Completion:
             raise ValueError('Explicit terminal evidence required')
-        if reconciliation_ref is not None: _identity(reconciliation_ref,'reconciliation_ref')
-        params=self._permit_params(permit)
-        with self._transaction() as session:
-            self._event(session,permit,'TERMINAL_RELEASE',{'completion':completion.value,'evidence_ref':reconciliation_ref})
-            n=_affected(self._sql(session,f"UPDATE {self._table} SET STATE='FREE', OWNER_TOKEN=NULL, "
-                "FENCE=FENCE+1, LEASE_EXPIRES_AT=NULL, COMPLETION=?, RECONCILIATION_REF=?, UPDATED_AT=CURRENT_TIMESTAMP() "
-                "WHERE ACCOUNT_NAMESPACE=? AND POOL_EPOCH=? AND SLOT_ID=? AND OWNER_TOKEN=? AND FENCE=? "
-                "AND JOB_ID=? AND CALLER_ID=? AND GENERATION=? AND SHARD_ID=? AND STATE IN ('HELD','QUARANTINED')",
-                [completion.value,reconciliation_ref]+params))
-            if n!=1:raise StalePermit('Terminal release ownership changed')
+        if reconciliation_ref is not None:
+            _identity(reconciliation_ref, 'reconciliation_ref')
+        params = self._permit_params(permit)
+        n = _affected(self._sql(session, f"UPDATE {self._table} SET STATE='FREE', OWNER_TOKEN=NULL, "
+            "FENCE=FENCE+1, LEASE_EXPIRES_AT=NULL, COMPLETION=?, RECONCILIATION_REF=?, UPDATED_AT=CURRENT_TIMESTAMP() "
+            "WHERE ACCOUNT_NAMESPACE=? AND POOL_EPOCH=? AND SLOT_ID=? AND OWNER_TOKEN=? AND FENCE=? "
+            "AND JOB_ID=? AND CALLER_ID=? AND GENERATION=? AND SHARD_ID=? AND STATE IN ('HELD','QUARANTINED')",
+            [completion.value,reconciliation_ref]+params))
+        if n != 1:
+            raise StalePermit('Terminal release ownership changed')
+        self._event(session, permit, 'TERMINAL_RELEASE', {'completion':completion.value, 'evidence_ref':reconciliation_ref})
 
     def operation(self, slot, fence, identity):
         with self._transaction() as session:

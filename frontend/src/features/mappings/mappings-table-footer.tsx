@@ -87,7 +87,7 @@ export default function MappingsTableFooter({
           onRowsPerPageChange(Number.parseInt(event.target.value, 10));
           onPageChange(0);
         }}
-        rowsPerPageOptions={[5, 10, 25]}
+        rowsPerPageOptions={[10, 25, 50]}
         sx={{
           m: 0,
           ml: "auto",

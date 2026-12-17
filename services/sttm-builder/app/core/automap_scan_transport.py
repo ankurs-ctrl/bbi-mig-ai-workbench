@@ -143,6 +143,7 @@ class DiagnosticReason(str, Enum):
     TERMINAL_RESPONSE = "terminal_response"
     TERMINAL_OUTPUT_BUDGET = "terminal_output_budget"
     STOPPED = "stopped"
+    OPERATION_RECORDED = "operation_already_recorded"
 
 
 class TerminalResponseReason(str, Enum):
@@ -284,6 +285,9 @@ class ScanTransportDiagnostic:
 
 
 def _diagnostic_reason(error: BaseException) -> ScanTransportReason | DiagnosticReason:
+    from app.core.automap_operation_tracking import OperationAlreadyRecorded
+    if isinstance(getattr(error, 'admission_cause', None) or error, OperationAlreadyRecorded):
+        return DiagnosticReason.OPERATION_RECORDED
     if isinstance(error, ScanTransportError) and type(error.reason) is ScanTransportReason:
         return error.reason
     for error_type, reason in (

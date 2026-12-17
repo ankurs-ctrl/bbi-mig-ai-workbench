@@ -14,6 +14,7 @@ type SqlEditorToolbarProps = {
   value: string;
   readOnly?: boolean;
   showCopy?: boolean;
+  copyTourTarget?: string;
   showUpload?: boolean;
   copyFeedback?: string | null;
   onCopy?: SqlEditorActionsProps['onCopy'];
@@ -31,6 +32,7 @@ export function SqlEditorToolbar({
   value,
   readOnly = false,
   showCopy = false,
+  copyTourTarget,
   showUpload = false,
   copyFeedback,
   onCopy,
@@ -69,6 +71,7 @@ export function SqlEditorToolbar({
           value={value}
           readOnly={readOnly}
           showCopy={showCopy}
+          copyTourTarget={copyTourTarget}
           showUpload={showUpload}
           copyFeedback={copyFeedback}
           onCopy={onCopy}

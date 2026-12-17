@@ -160,3 +160,57 @@ def test_failed_validation_never_creates_view():
     with pytest.raises(RuntimeError, match="invalid YAML"):
         instance.materialize_analyst_bundle_view(bundle_id="bundle", bundle_hash="hash", schema_fqn="D.S")
     assert not calls
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("asset_count", [1, 2])
+def test_missing_semantics_runs_builder_without_analyst_or_materialization(enabled, asset_count):
+    from app.core.sttm_builder import STTMBuilderService
+    from app.schema.sttm_builder import STTMBuilderEnvelopeRequest, STTMBuilderResponse
+    from unittest.mock import Mock
+    instance = object.__new__(STTMBuilderService)
+    instance._settings = SimpleNamespace(agent_request_scoped_analyst_v1=enabled)
+    instance._resolved_agent_name = lambda req: "D.S.BUILDER"
+    original = spec()
+    instance._agent = SimpleNamespace(get_specification=Mock(return_value=original))
+    instance._model_guard = SimpleNamespace(assert_model_target_allowed=Mock(side_effect=AssertionError("Analyst guard must not run")))
+    instance._semantic_context_service = SimpleNamespace(materialize_analyst_bundle_view=Mock(side_effect=AssertionError("Must not materialize partial YAML")))
+    items = [{"table": {"database": "D", "schema": "S", "table": name},
+        "semantic_model": {"semantic_status": "native_yaml_missing", "attributes": []}} for name in ["SOURCE", "TARGET"][:asset_count]]
+    request = STTMBuilderEnvelopeRequest.model_validate({"operation": "sttm.chat", "data": {"intent": "CHAT", "message": "Recommend a CTE using available history"},
+        "context": {"semantic_context": items}})
+    before = deepcopy(original)
+    config = instance._request_scoped_analyst_config(request, None, None)
+    assert original == before
+    assert [tool["tool_spec"]["name"] for tool in config["tools"]] == ["Search", "Specialist"]
+    assert "OldAnalyst" not in config["tool_resources"]
+    assert "historical guidance" in config["instructions"]["orchestration"]
+    response = STTMBuilderResponse.from_invocation(request, thread_id=None, parent_message_id=None,
+        agent=None, result=None, status="completed", message="Use the supported current bindings and published pattern.")
+    answer = instance._execute_requested_analyst_delegation(request, response, semantic_refresh=None, decision=None)
+    assert answer.data.message.startswith("Use the supported")
+    assert answer.data.message.endswith("review assumptions against current bindings.")
+    assert len(answer.meta["semantic_evidence_coverage"]["missing_assets"]) == asset_count
+    assert answer.warnings[-1].code == "SEMANTIC_EVIDENCE_GAP"
+    assert instance._with_semantic_gap_notice(request, answer).data.message == answer.data.message
+    assert not instance._needs_analyst_derived_fallback(request, answer)
+    instance._agent.get_specification.assert_called_once_with("D.S.BUILDER")
+
+
+def test_semantic_gap_never_swallows_caller_agent_permission_error():
+    from app.core.sttm_builder import STTMBuilderService
+    from app.schema.sttm_builder import STTMBuilderEnvelopeRequest
+    from unittest.mock import Mock
+    instance = object.__new__(STTMBuilderService)
+    instance._agent = SimpleNamespace(get_specification=Mock(side_effect=SnowflakeAgentError("Caller cannot read agent")))
+    instance._resolved_agent_name = lambda req: "D.S.BUILDER"
+    request = STTMBuilderEnvelopeRequest.model_validate({"operation": "sttm.chat", "data": {"intent": "CHAT"},
+        "context": {"semantic_context": [{"table": {"database": "D", "schema": "S", "table": "T"},
+            "semantic_model": {"semantic_status": "native_yaml_missing"}}]}})
+    with pytest.raises(SnowflakeAgentError, match="Caller cannot read"):
+        instance._request_scoped_analyst_config(request, None, None)
+
+
+def test_without_analyst_accepts_tool_free_deployed_specs():
+    config = SnowflakeAgentClient.without_analyst({"models": {"orchestration": "claude-haiku-4-5"}})
+    assert config["tools"] == [] and config["tool_resources"] == {}

@@ -32,6 +32,7 @@ from app.schema.conversation import (
 logger = logging.getLogger(__name__)
 
 _artifact_write_lock = RLock()
+_storage_bootstrap_lock = RLock()
 
 
 def _serialize_artifact_writes(function):
@@ -48,6 +49,16 @@ def _serialize_artifact_writes(function):
         with _artifact_write_lock:
             return function(*args, **kwargs)
 
+    return wrapped
+
+
+def _serialize_storage_bootstrap(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        # CREATE IF NOT EXISTS is idempotent, but parallel page requests
+        # otherwise each issue the complete bootstrap before the cache is set.
+        with _storage_bootstrap_lock:
+            return function(*args, **kwargs)
     return wrapped
 
 
@@ -105,6 +116,10 @@ class ConversationMemoryService:
     @property
     def _turns_table(self) -> str:
         return self._qualified_name(self._settings.snowflake_conversation_turns_table)
+
+    @property
+    def _assistant_conversations_table(self) -> str:
+        return self._qualified_name("TBL_ASSISTANT_CONVERSATIONS")
 
     @property
     def _feedback_table(self) -> str:
@@ -203,8 +218,10 @@ class ConversationMemoryService:
     def _derived_sources_table(self) -> str:
         return self._qualified_name(self._settings.snowflake_derived_sources_table)
 
+    @_serialize_storage_bootstrap
     def ensure_storage_exists(self) -> None:
-        storage_key = "|".join(
+        storage_key = "|".join((str(getattr(self._settings, 'snowflake_account', '')),
+                                  str(getattr(self._settings, 'snowflake_role', '')))) + "|" + "|".join(
             self._settings.qualify_metadata_object_name(name)
             for name in (
                 self._settings.snowflake_conversation_turns_table,
@@ -709,6 +726,30 @@ class ConversationMemoryService:
         ]
         try:
             self._session.sql(statement, params=params).collect()
+            if self._settings.assistant_unified_history_v1:
+                title = (message or "New chat").strip()[:80] if role == "user" else "New chat"
+                self._session.sql(
+                    f"""MERGE INTO {self._assistant_conversations_table} target
+                    USING (SELECT ? CONVERSATION_ID) source
+                    ON target.CONVERSATION_ID=source.CONVERSATION_ID
+                    WHEN MATCHED THEN UPDATE SET LAST_TURN_ID=?, UPDATED_AT=CURRENT_TIMESTAMP(),
+                      TITLE=IFF(target.TITLE='New chat' AND ?='user',?,target.TITLE)
+                    WHEN NOT MATCHED THEN INSERT
+                      (CONVERSATION_ID, ACTOR_USER_ID, TENANT_ID, MODE, TITLE, STATUS,
+                       LAST_TURN_ID, CREATED_AT, UPDATED_AT)
+                    VALUES (?,?,'default','quick',?,'ACTIVE',?,CURRENT_TIMESTAMP(),CURRENT_TIMESTAMP())""",
+                    [conversation_id, turn_id, role, title, conversation_id, user_id or "", title, turn_id],
+                ).collect()
+                self._session.sql(
+                    f"""UPDATE {self._turns_table}
+                    SET TURN_SEQUENCE=(SELECT COALESCE(MAX(TURN_SEQUENCE),0)+1 FROM {self._turns_table}
+                                       WHERE CONVERSATION_ID=? AND TURN_ID<>?),
+                        MODE='quick', MESSAGE_KIND=IFF(?='assistant','final','message'),
+                        IDEMPOTENCY_KEY=NULLIF(?,''), TURN_META=PARSE_JSON(?)
+                    WHERE TURN_ID=?""",
+                    [conversation_id, turn_id, role, request_id or "",
+                     json.dumps({"trace_id": trace_id, "route": route}, default=str), turn_id],
+                ).collect()
             increment("conversation.turn.persisted", role=role, route=route)
         except Exception:
             increment("conversation.turn.failed", role=role, route=route)
@@ -3084,8 +3125,7 @@ Generated SQL: {(generated_sql or '')[:2000]}
                         '\nSemantic view: ', COALESCE(SEMANTIC_VIEW_NAME, ''),
                         '\nSource tables: ', COALESCE(TO_VARCHAR(SOURCE_TABLES), '[]'),
                         '\nDerived source ids: ', COALESCE(TO_VARCHAR(DERIVED_SOURCE_IDS), '[]'),
-                        '\nRelationships: ', COALESCE(TO_VARCHAR(RELATIONSHIPS), '[]'),
-                        '\nDataHub context: ', COALESCE(TO_VARCHAR(DATAHUB_CONTEXT), '{{}}')
+                        '\nRelationships: ', COALESCE(TO_VARCHAR(RELATIONSHIPS), '[]')
                     ),
                     SEMANTIC_BUNDLE_ID,
                     SEMANTIC_VIEW_NAME,

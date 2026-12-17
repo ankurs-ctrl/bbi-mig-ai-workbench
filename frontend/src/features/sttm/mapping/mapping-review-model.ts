@@ -2,7 +2,7 @@ import { derivedSqlAlias } from './mapping-utils';
 import { storedRuleExpression, hasMappingDefinition } from '../shared/row-validation-state';
 import type { AutoMapCandidate, AutoMapSuggestion } from '@/types/api-contract';
 import type { DerivedSource, MappingState, TableNode } from '../types/sttm.types';
-import { relationAliasFor } from './relation-alias';
+import { relationAliasFor, formatDiagnosticDisplayText } from './relation-alias';
 import { renderSqlIdentifier, sqlIdentifierParts } from '../shared/sql-identifiers';
 
 type DisplayNode = { canvasId?: string; id: string; alias: string; name: string; qualified: string; label: string };
@@ -26,7 +26,9 @@ export function reviewCatalog(sources: TableNode[] = [], derived: DerivedSource[
     const samePhysical = nodes.filter(other => key(other.qualified) === key(node.qualified));
     const suffix=renderSqlIdentifier(sqlIdentifierParts(node.qualified).slice(-2));
     const sameSuffix=sameName.filter(other=>renderSqlIdentifier(sqlIdentifierParts(other.qualified).slice(-2))===suffix);
-    node.label = samePhysical.length > 1 ? `${node.name} (${node.alias})`
+    const generatedAlias = node.alias === relationAliasFor(node.qualified)
+      || (!node.id.startsWith('sql-instance:') && node.alias === relationAliasFor(node.id, node.name));
+    node.label = samePhysical.length > 1 ? `${node.name} (${generatedAlias ? samePhysical.indexOf(node) + 1 : node.alias})`
       : sameName.length > 1 ? sameSuffix.length>1?node.qualified:suffix : node.name;
   }
   const resolveOwner = (owner: string) => {
@@ -40,7 +42,7 @@ export function reviewCatalog(sources: TableNode[] = [], derived: DerivedSource[
     if (parts.length < 2) return null;
     const owner = resolveOwner(renderSqlIdentifier(parts.slice(0, -1)));
     return owner ? {identity: `${owner.id}:${JSON.stringify(parts.at(-1))}`, display: `${owner.label}.${renderSqlIdentifier(parts.slice(-1))}`,
-      title: `${owner.qualified}.${renderSqlIdentifier(parts.slice(-1))} · execution alias ${owner.alias}`} : null;
+      title: `${owner.qualified}.${renderSqlIdentifier(parts.slice(-1))}`} : null;
   };
   // Tokenize quoted identifiers as a unit; never touch SQL string literals/comments.
   const tokens = /'(?:''|[^'])*'|\$\$[\s\S]*?\$\$|--[^\r\n]*|\/\*[\s\S]*?\*\/|(?:"(?:""|[^"])+"|[A-Za-z_][A-Za-z0-9_$]*)(?:\s*\.\s*(?:"(?:""|[^"])+"|[A-Za-z_][A-Za-z0-9_$]*))*/g;
@@ -54,7 +56,9 @@ export function reviewCatalog(sources: TableNode[] = [], derived: DerivedSource[
     return matches.filter(token => !/^--|^\/\*/.test(token)).map(token => /^'|^\$\$/.test(token) ? token
       : reference(token)?.identity ?? (sqlIdentifierParts(token).length ? key(token) : token)).join('|');
   };
-  return {nodes, reference, display, identity, sql};
+  const diagnosticAliases = new Map(nodes.map(node => [node.alias.toUpperCase(), node.label]));
+  const diagnostic = (text: string) => formatDiagnosticDisplayText(String(text ?? ''), diagnosticAliases);
+  return {nodes, reference, display, diagnostic, identity, sql};
 }
 
 const noCatalog = reviewCatalog();
@@ -153,7 +157,7 @@ export function relevantWarnings(row: MappingState, warnings: string[], targets:
 }
 
 export function technicalReviewMessage(message:string):boolean {
-  return /precedents? were supplied without|precedent_decision|packet\s*receipts?|packet evidence|citation|linked precedent does not support|exact evidence was examined in blocks|\b(?:capture_\w+|AUTO_MAP\w*|unresolvedFirmValue|missing_project_value|source_binding_\w+|scoring_issues|validation_errors)\b|\b(?:SQL|EXPLAIN|traceback|exception|stack trace|SQLSTATE|tool|payload|malformed proposal field)\b|\b\w*(?:Error|Exception)\b|\b(?:SELECT|INSERT|UPDATE|DELETE)\b[\s\S]*\b(?:FROM|INTO|SET)\b|https?:\/\/|\b[A-Z]:\\/i.test(message);
+  return /source binding|selectable graph|exact evidence admission|current table instances|exposed selectable output|qualified SQL column|precedents? were supplied without|precedent_decision|packet\s*receipts?|packet evidence|citation|linked precedent does not support|exact evidence was examined in blocks|\b(?:capture_\w+|AUTO_MAP\w*|unresolvedFirmValue|missing_project_value|source_binding_\w+|scoring_issues|validation_errors)\b|\b(?:SQL|EXPLAIN|traceback|exception|stack trace|SQLSTATE|tool|payload|malformed proposal field)\b|\b\w*(?:Error|Exception)\b|\b(?:SELECT|INSERT|UPDATE|DELETE)\b[\s\S]*\b(?:FROM|INTO|SET)\b|https?:\/\/|\b[A-Z]:\\/i.test(message);
 }
 
 /** Display-only: never rewrite stored model reasoning, scores or diagnostics. */
@@ -178,7 +182,9 @@ export function mappingDisplayStatus(row: MappingState) {
 }
 
 export function guidanceForRow(row:MappingState):AutoMapSuggestion[] {
-  return rawGuidanceForRow(row).map(item => ({...item, message: businessReviewText(item.message)})).filter(item => item.message);
+  // Legacy warnings and inferred next steps have no model provenance.
+  return (row.aiSuggestions ?? []).filter(item => item.origin === 'model')
+    .map(item => ({...item, message: businessReviewText(item.message)})).filter(item => item.message);
 }
 export function technicalGuidanceForRow(row:MappingState):AutoMapSuggestion[] {
   const entries=rawGuidanceForRow(row).filter(item=>technicalReviewMessage(item.message));

@@ -1,0 +1,494 @@
+{
+  "acceptance_path": "HTTP prepare -> HTTP durable job -> actual private worker endpoint -> native source/rule agents",
+  "execution_context_seeded": false,
+  "workspace": {
+    "sources": 3,
+    "targets": 33,
+    "existing_semantic_records": 3,
+    "history": "No fixture FIR injected; separate mixed acceptance covers FIR reuse."
+  },
+  "concurrent_page_prepare": {
+    "elapsed_seconds": 28.89,
+    "cache_statuses": [
+      "coalesced",
+      "miss"
+    ],
+    "semantic_registry_version": "312deb1fee52aa44d0ed1ccc4c8d524b82f4021ed28f2ad585a27dae791c567c",
+    "durable": true,
+    "readiness": {
+      "version": "prepared-automap-v1",
+      "status": "ready",
+      "revision": "90e10d4ed8dba157d1e98b5b76ccb7d502bb5f1dbb946c4d75c7ca02df24f891",
+      "target_count": 33,
+      "coverage": {
+        "AGENT_EMAIL": "degraded",
+        "AUTO_CALCULATED": "degraded",
+        "CALCULATED_MNI_AMOUNT": "degraded",
+        "CALCULATION_TYPE": "degraded",
+        "CREATED_TIME": "degraded",
+        "CUSTOMER_CLAIMED_INCOME_AMOUNT": "degraded",
+        "CUSTOMER_ID": "degraded",
+        "CUSTOMER_UUID": "degraded",
+        "DATA": "degraded",
+        "DOCUMENTATION_ERROR_NOTE": "degraded",
+        "DOC_ERROR_FLAG": "degraded",
+        "ERROR_REASON": "degraded",
+        "ERROR_REASON_FLAG": "degraded",
+        "INCOME_REVIEW_DOCUMENT": "degraded",
+        "LOAN_CUSTOMER_APPLICATION_ID": "degraded",
+        "LOAN_CUSTOMER_APPLICATION_UUID": "degraded",
+        "LOAN_ID": "degraded",
+        "LOAN_INCOME_AMOUNT_CALCULATION_UUID": "degraded",
+        "LOAN_UUID": "degraded",
+        "NOTE_ID": "degraded",
+        "ORIGINAL_APR_PERCENTAGE": "degraded",
+        "ORIGINAL_LOAN_AMOUNT": "degraded",
+        "ORIGINAL_TERM": "degraded",
+        "OUTCOME": "degraded",
+        "PARTNER": "degraded",
+        "PORTAL_USER_ID": "degraded",
+        "REJECTED_FLAG": "degraded",
+        "REVIEWED_BY_CALCULATION_ID": "degraded",
+        "REVIEWED_CALCULATION_ID": "degraded",
+        "SIMULATED_TERMS_FLAG": "degraded",
+        "SIMULATED_TERMS_TABLE": "degraded",
+        "TEAM_LEAD_INCOME_DISCREPANCY_ERROR_NOTE": "degraded",
+        "UPDATED_TIME": "degraded"
+      },
+      "stage_timings_ms": {
+        "automap": 3701.83
+      }
+    }
+  },
+  "worker_control_session_strategy": "independent_native_caller_factory",
+  "runtime_note": "Measured ASGI/private-worker endpoints with native Snowflake agents, isolated operational storage and independent control-session test leases. This is not a new SPCS deployment or a performance pass.",
+  "runs": [
+    {
+      "job_id": "ba4c9779-76a4-5585-a555-31800991b826",
+      "status": "completed",
+      "elapsed_seconds": 200.72,
+      "page_cache_status": "coalesced",
+      "preparation_ms": 18430.01,
+      "mapping_count": 33,
+      "error": null,
+      "stages": [
+        {
+          "stage": "queued",
+          "seconds": 12.73
+        },
+        {
+          "stage": "preparing",
+          "seconds": 18.47
+        },
+        {
+          "stage": "source_mapping",
+          "seconds": 43.49
+        },
+        {
+          "stage": "transformation",
+          "seconds": 175.34
+        },
+        {
+          "stage": "completed",
+          "seconds": 200.72
+        }
+      ],
+      "dispatch": {
+        "attribute_count": 33,
+        "batch_count": 5,
+        "batch_size": 8,
+        "batch_sizes": [
+          6,
+          7,
+          6,
+          7,
+          7
+        ],
+        "batching_mode": "fast_pending_targets_v2",
+        "max_in_flight": 12,
+        "resumed_batch_indices": [],
+        "failed_batches": [],
+        "pending_attribute_count": 33,
+        "preserved_attribute_count": 0
+      },
+      "supported_proposals": 32,
+      "unsupported_proposals": 1,
+      "estimated_confidence_min_supported": 0.55,
+      "estimated_confidence_max": 0.95,
+      "rule_outcomes": {
+        "direct": 27,
+        "rule_complete": 5,
+        "missing_dependency": 1
+      },
+      "source_posts": 5,
+      "specialist_posts": 4,
+      "completed_model_responses": 9,
+      "source_post_span_seconds": 8.62,
+      "all_worker_snapshots_present": true,
+      "phase_timings_ms": [
+        {
+          "batch": 3,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 5033.8,
+            "retrieval": 3.1,
+            "model": 66585.3,
+            "validation": 39.4
+          }
+        },
+        {
+          "batch": 1,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 4476.5,
+            "retrieval": 38.7,
+            "model": 79080.4,
+            "validation": 35.5
+          }
+        },
+        {
+          "batch": 4,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 4769.7,
+            "retrieval": 2.9,
+            "model": 81129.2,
+            "validation": 39.1
+          }
+        },
+        {
+          "batch": 2,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 4146.1,
+            "retrieval": 30.8,
+            "model": 71639.5,
+            "validation": 35.7
+          }
+        },
+        {
+          "batch": 0,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 4416.3,
+            "retrieval": 2.8,
+            "model": 63925.0,
+            "validation": 47.1
+          }
+        }
+      ],
+      "model_posts": [
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T10:58:33.926980+00:00",
+          "target_count": 6,
+          "final_chars": 88876,
+          "final_bytes": 88876
+        },
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T10:58:36.003749+00:00",
+          "target_count": 6,
+          "final_chars": 88225,
+          "final_bytes": 88225
+        },
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T10:58:39.979605+00:00",
+          "target_count": 7,
+          "final_chars": 90658,
+          "final_bytes": 90658
+        },
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T10:58:40.786543+00:00",
+          "target_count": 7,
+          "final_chars": 91089,
+          "final_bytes": 91089
+        },
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T10:58:42.549372+00:00",
+          "target_count": 7,
+          "final_chars": 91741,
+          "final_bytes": 91741
+        },
+        {
+          "agent": "AGT_TRANSFORMATION_RULE",
+          "at": "2026-11-13T10:59:33.526101+00:00",
+          "target_count": 6,
+          "final_chars": 35086,
+          "final_bytes": 35086
+        },
+        {
+          "agent": "AGT_TRANSFORMATION_RULE",
+          "at": "2026-11-13T10:59:39.722717+00:00",
+          "target_count": 2,
+          "final_chars": 41295,
+          "final_bytes": 41295
+        },
+        {
+          "agent": "AGT_TRANSFORMATION_RULE",
+          "at": "2026-11-13T10:59:48.629935+00:00",
+          "target_count": 1,
+          "final_chars": 35396,
+          "final_bytes": 35396
+        },
+        {
+          "agent": "AGT_TRANSFORMATION_RULE",
+          "at": "2026-11-13T10:59:51.940703+00:00",
+          "target_count": 1,
+          "final_chars": 33933,
+          "final_bytes": 33933
+        }
+      ]
+    },
+    {
+      "job_id": "043dd0f1-394b-5a1a-87a6-cda5d252fa90",
+      "status": "completed",
+      "elapsed_seconds": 223.7,
+      "page_cache_status": "l2",
+      "preparation_ms": 9225.56,
+      "mapping_count": 33,
+      "error": null,
+      "stages": [
+        {
+          "stage": "queued",
+          "seconds": 20.34
+        },
+        {
+          "stage": "preparing",
+          "seconds": 28.55
+        },
+        {
+          "stage": "source_mapping",
+          "seconds": 38.49
+        },
+        {
+          "stage": "transformation",
+          "seconds": 174.54
+        },
+        {
+          "stage": "completed",
+          "seconds": 223.7
+        }
+      ],
+      "dispatch": {
+        "attribute_count": 33,
+        "batch_count": 5,
+        "batch_size": 8,
+        "batch_sizes": [
+          6,
+          7,
+          6,
+          7,
+          7
+        ],
+        "batching_mode": "fast_pending_targets_v2",
+        "max_in_flight": 12,
+        "resumed_batch_indices": [],
+        "failed_batches": [],
+        "pending_attribute_count": 33,
+        "preserved_attribute_count": 0
+      },
+      "supported_proposals": 32,
+      "unsupported_proposals": 1,
+      "estimated_confidence_min_supported": 0.6,
+      "estimated_confidence_max": 0.95,
+      "rule_outcomes": {
+        "direct": 28,
+        "rule_complete": 4,
+        "missing_dependency": 1
+      },
+      "source_posts": 5,
+      "specialist_posts": 3,
+      "completed_model_responses": 8,
+      "source_post_span_seconds": 17.54,
+      "all_worker_snapshots_present": true,
+      "phase_timings_ms": [
+        {
+          "batch": 0,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 5134.1,
+            "retrieval": 49.0,
+            "model": 62251.8,
+            "validation": 250.7
+          }
+        },
+        {
+          "batch": 3,
+          "source_stage": {
+            "discovery": 1.1,
+            "preparation": 4104.9,
+            "retrieval": 3.0,
+            "model": 64346.7,
+            "validation": 43.1
+          }
+        },
+        {
+          "batch": 2,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 4849.0,
+            "retrieval": 3.0,
+            "model": 84245.0,
+            "validation": 34.9
+          }
+        },
+        {
+          "batch": 1,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 4275.0,
+            "retrieval": 46.6,
+            "model": 103406.3,
+            "validation": 36.1
+          }
+        },
+        {
+          "batch": 4,
+          "source_stage": {
+            "discovery": 1.0,
+            "preparation": 4467.7,
+            "retrieval": 3.1,
+            "model": 73304.1,
+            "validation": 49.6
+          }
+        }
+      ],
+      "model_posts": [
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T11:01:58.558874+00:00",
+          "target_count": 6,
+          "final_chars": 88228,
+          "final_bytes": 88228
+        },
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T11:02:01.043620+00:00",
+          "target_count": 7,
+          "final_chars": 91096,
+          "final_bytes": 91096
+        },
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T11:02:06.741858+00:00",
+          "target_count": 7,
+          "final_chars": 90668,
+          "final_bytes": 90668
+        },
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T11:02:11.050055+00:00",
+          "target_count": 6,
+          "final_chars": 88856,
+          "final_bytes": 88856
+        },
+        {
+          "agent": "AGT_SOURCE_MAPPING",
+          "at": "2026-11-13T11:02:16.103176+00:00",
+          "target_count": 7,
+          "final_chars": 91744,
+          "final_bytes": 91744
+        },
+        {
+          "agent": "AGT_TRANSFORMATION_RULE",
+          "at": "2026-11-13T11:02:58.770308+00:00",
+          "target_count": 6,
+          "final_chars": 34863,
+          "final_bytes": 34863
+        },
+        {
+          "agent": "AGT_TRANSFORMATION_RULE",
+          "at": "2026-11-13T11:03:19.041252+00:00",
+          "target_count": 1,
+          "final_chars": 36693,
+          "final_bytes": 36693
+        },
+        {
+          "agent": "AGT_TRANSFORMATION_RULE",
+          "at": "2026-11-13T11:03:37.299059+00:00",
+          "target_count": 7,
+          "final_chars": 41658,
+          "final_bytes": 41658
+        }
+      ]
+    }
+  ],
+  "composed_validation": {
+    "status": "completed",
+    "context_diagnostics": {
+      "cache_source": "prepared_workspace",
+      "timings_ms": {
+        "semantic_refresh": 0,
+        "precedent_and_fir_retrieval": 0
+      }
+    },
+    "server_execution_context_present": true,
+    "server_snapshot_present": true,
+    "preparation_proof_matches": true,
+    "preparation_ms": 18430.01,
+    "mapping_count": 33,
+    "executable_proposals": 32,
+    "composed_compile": true,
+    "preview_rows": 3,
+    "explicit_preview_limit": 5,
+    "business_approval": false,
+    "confidence_positive": 32
+  },
+  "durable_cache_proof": {
+    "status": "running",
+    "context_diagnostics": {
+      "cache_source": "prepared_workspace",
+      "timings_ms": {
+        "semantic_refresh": 0,
+        "precedent_and_fir_retrieval": 0
+      }
+    },
+    "server_execution_context_present": true,
+    "server_snapshot_present": true,
+    "preparation_proof_matches": true,
+    "preparation_ms": 9225.56
+  },
+  "query_id_count": 410,
+  "query_ids": [
+    "01c861d2-0309-cae8-0004-c62a0bd2fb1a",
+    "01c861d2-0309-cd41-0004-c62a0bd3718a",
+    "01c861d2-0309-d05c-0004-c62a0bd3814a",
+    "01c861d2-0309-cae8-0004-c62a0bd2fb2a",
+    "01c861d2-0309-cd34-0004-c62a0bd36546",
+    "01c861d2-0309-cd3a-0004-c62a0bd3262a",
+    "01c861d2-0309-d05c-0004-c62a0bd38166",
+    "01c861d2-0309-cecb-0004-c62a0bd3544e",
+    "01c861d2-0309-cd34-0004-c62a0bd36556",
+    "01c861d2-0309-cae8-0004-c62a0bd2fb3a",
+    "01c861d2-0309-cecb-0004-c62a0bd35466",
+    "01c861d2-0309-cd3a-0004-c62a0bd32656",
+    "01c861d2-0309-cd34-0004-c62a0bd3656e",
+    "01c861d2-0309-cd3a-0004-c62a0bd3265e",
+    "01c861d2-0309-cd3a-0004-c62a0bd32676",
+    "01c861d2-0309-cd3a-0004-c62a0bd3267a",
+    "01c861d2-0309-cecb-0004-c62a0bd35476",
+    "01c861d2-0309-cd41-0004-c62a0bd371da",
+    "01c861d2-0309-d05c-0004-c62a0bd381a6",
+    "01c861d2-0309-cecb-0004-c62a0bd3547a",
+    "01c861d2-0309-cae8-0004-c62a0bd2fb5e",
+    "01c861d2-0309-cd34-0004-c62a0bd3659e",
+    "01c861d2-0309-cd41-0004-c62a0bd371e6",
+    "01c861d2-0309-cd3a-0004-c62a0bd32682"
+  ],
+  "agent_spec_hashes": {
+    "AGT_SOURCE_MAPPING": {
+      "template_sha256": "c91269eeb9b1e29bbb7b3c9920cf46195e65fd5924b684535327e4d81978cdc9",
+      "fixture_spec_sha256": "5b909f5e7f9e38edc295828da47d45f75f29c91086358f221823dedcc1dd0b4c"
+    },
+    "AGT_TRANSFORMATION_RULE": {
+      "template_sha256": "b0602fcffa7c27c4f0180caf9d675d29474c3e298193b6167940a6a40f0fd9cb",
+      "fixture_spec_sha256": "7641658cc9cd95cf24130ab100510bfadbdc5df01b8b00b93ae1a214b7c516c5"
+    }
+  },
+  "scratch_cleanup": "completed",
+  "business_approval": false
+}

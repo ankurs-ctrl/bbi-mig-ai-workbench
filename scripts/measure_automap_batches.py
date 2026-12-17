@@ -79,7 +79,8 @@ def main():
         if not raw:
             raise ValueError("No durable request found; cannot measure an equivalent packet.")
         raw = json.loads(raw) if isinstance(raw, str) else raw
-        request = STTMBuilderEnvelopeRequest.model_validate(raw)
+        from app.core.automap_stored_json import context_storage
+        request = STTMBuilderEnvelopeRequest.model_validate(context_storage(raw, restore=True))
         recorded = rows[0].as_dict().get("BATCHES") or []
         recorded = json.loads(recorded) if isinstance(recorded, str) else recorded
         print(json.dumps({"targets": len(request.data.attributes), "nodes": len(request.context.relation_graph.nodes),

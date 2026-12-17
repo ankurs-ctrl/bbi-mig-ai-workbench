@@ -5,6 +5,7 @@ import logging
 import re
 import threading
 import time
+import weakref
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
@@ -12,10 +13,10 @@ from typing import Any
 from snowflake.snowpark import Session
 import yaml
 
+from app.core.datahub import DataHubAdapter
 from app.core.config import Settings
 from app.core.join_connector import join_connector
 from app.core.exceptions import SemanticAssetNotFoundError, SemanticRelationshipInvalidError
-from app.core.datahub import DataHubAdapter
 from app.core.derived_source import DerivedSourceService
 from app.core.workspace_derived_sources import derived_revision_fingerprint, resolve_derived_closure
 from app.core.derived_semantic_lineage import inherit_derived_semantics
@@ -80,6 +81,10 @@ def _normalize_logical_names(node: Any) -> None:
             _normalize_logical_names(item)
 
 
+
+
+
+
 def invalidate_semantic_bundle_cache() -> None:
     """Invalidate prepared bundles after workspace semantic inputs mutate."""
     global _SEMANTIC_CACHE_GENERATION
@@ -120,10 +125,11 @@ class SemanticContextService:
         self._settings = settings
         self._semantic_model_service = semantic_model_service
         self._table_selection_service = table_selection_service
-        self._derived_source_service = derived_source_service
         self._datahub = datahub_adapter or DataHubAdapter(settings)
+        self._derived_source_service = derived_source_service
         self._bundle_table = settings.qualify_table_name(settings.snowflake_semantic_bundles_table)
         self._projection_table = settings.qualify_table_name(settings.snowflake_semantic_projections_table)
+        self._overrides_table = settings.qualify_table_name(settings.snowflake_semantic_overrides_table)
         self._bundle_versions_table = settings.qualify_metadata_object_name(
             "TBL_SEMANTIC_BUNDLE_VERSIONS"
         )
@@ -171,7 +177,7 @@ class SemanticContextService:
         request: SemanticContextRefreshRequest,
         *,
         agent_client: SnowflakeAgentClient | None = None,
-        allow_agent_refresh: bool = True,
+        allow_agent_refresh: bool = False,
     ) -> SemanticContextBundleResponse:
         # Physical-table semantics are produced by AGT_SEMANTIC_MODEL_V2 and its
         # scheduled pipeline. Request paths are deliberately read-only: they
@@ -411,33 +417,37 @@ class SemanticContextService:
             for record in records
             if record.get("table_name")
         }
-        missing = [
-            table.qualified_name
-            for table in all_tables
-            if table.qualified_name.upper() not in records_by_name
-        ]
+        # Validate each selected asset independently. Keep the complete roster,
+        # including explicit gap records; never silently drop a selected table.
+        missing = []
+        available_tables = []
+        asset_issues = {}
+        for table in all_tables:
+            record = records_by_name.get(table.qualified_name.upper()) or {}
+            model = record.get("semantic_model") or {}
+            view = model.get("semantic_view") or {}
+            native = model.get("native_semantic_view") or {}
+            text = native.get("ca_yaml_model") or (
+                view.get("yaml") if str(view.get("source") or "").upper() == "SEM_NATIVE_VIEWS" else None)
+            issue = "native_yaml_missing"
+            if isinstance(text, str) and text.strip():
+                try:
+                    document = yaml.safe_load(text)
+                    blocks = document.get("tables", []) if isinstance(document, dict) else []
+                    found = any(isinstance(block, dict) and
+                        ".".join(str((block.get("base_table") or {}).get(key) or "")
+                                 for key in ("database", "schema", "table")).upper()
+                        == table.qualified_name.upper() for block in blocks)
+                    if found:
+                        available_tables.append(table)
+                        continue
+                except (yaml.YAMLError, TypeError, AttributeError):
+                    pass
+                issue = "native_yaml_invalid"
+            missing.append(table.qualified_name)
+            asset_issues[table.qualified_name.upper()] = issue
         if missing:
-            # A partial bundle would be semantically misleading: downstream
-            # agents could interpret an omitted selected table as irrelevant.
-            # Require the complete native registry set instead of silently
-            # dropping missing source or target assets.
-            raise SemanticAssetNotFoundError(
-                (
-                    "Authoritative native semantic YAML is missing for one or more "
-                    "selected source or target tables. Refresh those registry assets "
-                    "or narrow the selection before continuing."
-                ),
-                details=[
-                    {"field": "semantic_asset", "message": qualified_name}
-                    for qualified_name in sorted(missing)
-                ]
-                + [
-                    {
-                        "field": "semantic_native_registry",
-                        "message": self._settings.resolved_semantic_native_views_table,
-                    }
-                ],
-            )
+            notes.append("Native semantic YAML missing or unusable for: " + ", ".join(sorted(missing)))
 
         # Explicit saved STTM joins win; registry relationships fill only
         # uncovered table pairs. The YAML composer performs the final unique-key
@@ -461,10 +471,9 @@ class SemanticContextService:
         raw_assets: list[dict[str, Any]] = []
         composition_diagnostics: list[dict[str, Any]] = []
         derived_semantics: list[dict[str, Any]] = []
-        # Compose the complete selected set. Missing physical assets are rejected
-        # above so the resulting model can never look complete after dropping a
-        # selected table.
-        if all_tables:
+        # Preserve available authored YAML even for a partial selection. Only a
+        # complete selection may expose the composed model to Analyst.
+        if available_tables:
             try:
                 inline_name = (
                     f"INLINE_{hashlib.sha256(selection_key.encode('utf-8')).hexdigest()[:16].upper()}"
@@ -473,7 +482,7 @@ class SemanticContextService:
                 semantic_model_yaml = self._build_semantic_view_yaml(
                     bundle_id=bundle_id,
                     semantic_view_name=inline_name,
-                    selected_source_tables=all_tables,
+                    selected_source_tables=available_tables,
                     derived_records=derived_records,
                     relationships=bundle_relationships,
                     target_table=request.target_table,
@@ -487,36 +496,47 @@ class SemanticContextService:
                 stage_timings_ms["bundle_composition_validation"] = (
                     time.perf_counter() - stage_started
                 ) * 1000
-            except Exception as exc:
+            except (ValueError, yaml.YAMLError) as exc:
                 logger.exception("Failed to compose registry semantic model for %s", bundle_id)
-                raise SemanticAssetNotFoundError(
-                    f"Authoritative native semantic bundle composition failed: {exc}",
-                    details=[
-                        {
-                            "field": "native_semantic_registry",
-                            "message": self._settings.resolved_semantic_native_views_table,
-                        }
-                    ],
-                ) from exc
+                semantic_model_yaml = None
+                composition_diagnostics.append({"type": "composition_unavailable", "reason": str(exc)})
+                notes.append("Combined Analyst model unavailable; use individual semantic evidence and current bindings.")
+        # Partial composition is evidence only, never an executable full-scope model.
+        if missing:
+            semantic_model_yaml = None
         if excluded_relationships:
             notes.append(
                 f"{len(excluded_relationships)} relationship(s) remain available to mapping agents "
                 "but were omitted from the Cortex Analyst model because uniqueness is unproven"
             )
 
-        semantic_view_name = physical_views[0] if len(all_tables) == 1 and len(physical_views) == 1 else None
+        semantic_view_name = physical_views[0] if not missing and len(all_tables) == 1 and len(physical_views) == 1 else None
         achieved_level = (
             request.requested_level
             if semantic_view_name or semantic_model_yaml
             else SemanticLevel.FULL_REGISTRY  # Registry context only; not Analyst executable.
         )
         semantic_context = self._build_semantic_context_items(
-            selected_source_tables=all_tables,
+            selected_source_tables=available_tables,
             derived_records=derived_records,
             relationships=bundle_relationships,
             requested_level=achieved_level,
             canonical_records=records,
         )
+        for table in all_tables:
+            if table.qualified_name.upper() not in asset_issues:
+                continue
+            record = records_by_name.get(table.qualified_name.upper()) or {}
+            prior = record.get("semantic_model") or {}
+            # Prior semantics remain knowledge, never selectable current columns.
+            historical = {key: copy.deepcopy(prior[key]) for key in
+                ("description", "domain_summary", "attributes", "relationships") if prior.get(key)}
+            semantic_context.append(SemanticContextItem(table=table, scope="TABLE", semantic_model={
+                "semantic_status": asset_issues[table.qualified_name.upper()],
+                "metadata_only": True, "attributes": [],
+                "historical_semantics": historical,
+                "historical_semantics_authority": "guidance_only_verify_against_current_workspace",
+            }))
         lineage = [self._lineage_from_record(record) for record in derived_records]
         # DataHub enrichment is intentionally outside the interactive request
         # path. The configured native semantic registry is authoritative here.
@@ -526,6 +546,8 @@ class SemanticContextService:
             semantic_model_yaml=semantic_model_yaml,
             selected_source_tables=selected_source_tables,
         )
+        if missing:
+            analyst_ready = False
         if missing_relationships:
             notes.append(
                 "The selected source graph is not fully connected by verified Analyst relationships"
@@ -540,6 +562,10 @@ class SemanticContextService:
             relationships=bundle_relationships,
             table_records=records,
         )
+
+        if missing:
+            from app.core.semantic_evidence import SEMANTIC_GAP_GUIDANCE
+            reading_instructions.interpretation_notes.append(SEMANTIC_GAP_GUIDANCE)
 
         status = SemanticBundleStatus.READY if not notes else SemanticBundleStatus.PARTIAL
         try:
@@ -616,9 +642,9 @@ class SemanticContextService:
             semantic_context=[item.model_dump(mode="json") for item in semantic_context],
             excluded_relationships=excluded_relationships,
             analyst_ready=analyst_ready,
-            missing_assets=[],
+            missing_assets=sorted(missing),
             missing_relationships=missing_relationships,
-            warnings=derived_semantic_warnings
+            warnings=(["Native semantic YAML missing or unusable for: " + ", ".join(sorted(missing))] if missing else []) + derived_semantic_warnings
             + [
                 str(item.get("reason") or "Relationship omitted from Cortex Analyst YAML")
                 for item in excluded_relationships
@@ -745,7 +771,7 @@ class SemanticContextService:
         request: SemanticContextRefreshRequest,
         *,
         agent_client: SnowflakeAgentClient | None = None,
-        allow_agent_refresh: bool = True,
+        allow_agent_refresh: bool = False,
     ) -> SemanticContextBundleResponse:
         storage_available = True
         notes: list[str] = []
@@ -1174,6 +1200,10 @@ class SemanticContextService:
         self._upsert_projection(projection)
         return SemanticProjectionResponse(**projection)
 
+    # Sessions (weakly held) whose storage tables this process already created or
+    # verified; the DDL below is eight statements and ran on every cached-projection read.
+    _storage_verified: "weakref.WeakKeyDictionary[Any, set[tuple[str, str, str]]]" = weakref.WeakKeyDictionary()
+
     def ensure_storage_exists(self) -> None:
         # Request-time DDL is intentionally disabled for execute-as-caller OAuth
         # sessions. The deployment/bootstrap path owns schema creation and grants;
@@ -1183,6 +1213,13 @@ class SemanticContextService:
             self._settings.uses_custom_oauth
             and self._settings.spcs_execute_as_caller_enabled
         ):
+            return
+        storage_key = (str(self._bundle_table), str(self._projection_table), str(self._overrides_table))
+        try:
+            verified = SemanticContextService._storage_verified.setdefault(self._session, set())
+        except TypeError:  # a session type that cannot be weakly referenced
+            verified = set()
+        if storage_key in verified:
             return
         try:
             self._session.sql(
@@ -1244,6 +1281,13 @@ class SemanticContextService:
                 )
                 """
             ).collect()
+            self._session.sql(f"""CREATE TABLE IF NOT EXISTS {self._overrides_table} (
+                OVERRIDE_ID STRING, SEMANTIC_BUNDLE_ID STRING, OBJECT_SCOPE STRING,
+                OBJECT_KEY STRING, OVERRIDE_TYPE STRING, OVERRIDE_PAYLOAD VARIANT,
+                CREATED_BY STRING, CREATED_AT TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP(),
+                UPDATED_AT TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
+            )""").collect()
+            verified.add(storage_key)
         except Exception as exc:
             logger.warning("Semantic bundle storage setup skipped: %s", exc)
             raise
@@ -1347,9 +1391,17 @@ class SemanticContextService:
     ) -> dict[str, Any]:
         role_map = self._projection_role_map(source_tables=source_tables, target_table=target_table)
         compact_tables = []
+        artifact = bundle.get("bundle_artifact") or {}
+        gaps = {".".join(str((item.get("table") or {}).get(key) or "") for key in
+                        ("database", "schema", "table")).upper(): item["semantic_model"]
+                for item in artifact.get("semantic_context", [])
+                if isinstance(item, dict) and (item.get("semantic_model") or {}).get("semantic_status")
+                in {"native_yaml_missing", "native_yaml_invalid"}}
         for table in [*source_tables, *([target_table] if target_table else [])]:
             record = table_records_by_fqn.get(table.qualified_name.upper())
-            if record:
+            if table.qualified_name.upper() in gaps:
+                projected = copy.deepcopy(gaps[table.qualified_name.upper()])
+            elif record:
                 projected = self._compact_table_semantic_projection(
                     table=table,
                     table_record=record,
@@ -1371,6 +1423,7 @@ class SemanticContextService:
             "bundle_hash": bundle.get("bundle_hash"),
             "bundle_label": bundle.get("bundle_label"),
             "profile": profile.value,
+            "semantic_evidence_coverage": {"status": "partial" if gaps else "available", "missing_assets": sorted(gaps)},
             "source_tables": [table.model_dump(mode="json") for table in source_tables],
             "target_table": target_table.model_dump(mode="json") if target_table else None,
             "roles": role_map,
@@ -1385,6 +1438,9 @@ class SemanticContextService:
                     "role": table.get("table_role"),
                     "description": table.get("description"),
                     "domain_summary": table.get("domain_summary"),
+                    "semantic_status": table.get("semantic_status"),
+                    "historical_semantics": table.get("historical_semantics"),
+                    "historical_semantics_authority": table.get("historical_semantics_authority"),
                     "notable_columns": [
                         attribute
                         for attribute in table.get("attributes", [])[:12]
@@ -2553,15 +2609,24 @@ class SemanticContextService:
             model = record.get("semantic_model")
             if owner is None or not isinstance(model, dict):
                 continue
-            relationship_model = model.get("relationship_candidates") or model.get("relationships")
+            # Compose only relationships the Workbench semantic pipeline marks
+            # active. Medium/low inferred candidates remain review evidence;
+            # a valid column pair alone does not grant business approval.
+            relationship_model = model.get("relationships")
+            if not isinstance(relationship_model, dict):
+                relationship_model = model.get("relationship_candidates")
             if not isinstance(relationship_model, dict):
                 continue
+            from app.core.semantic_knowledge_resolver import SemanticKnowledgeResolver
+            curated_version = model.get("curated_semantic_version") or {}
+            curated = str(curated_version.get("validation_status") or "").upper() in {
+                "VALIDATED", "APPROVED", "ACTIVE", "CONFIRMED",
+            }
             for direction in ("outgoing", "incoming"):
                 for candidate in relationship_model.get(direction) or []:
                     if not isinstance(candidate, dict):
                         continue
-                    confidence = str(candidate.get("confidence") or "").upper()
-                    if confidence and confidence not in {"HIGH", "MEDIUM"}:
+                    if not SemanticKnowledgeResolver._relationship_is_confirmed(candidate, curated=curated):
                         continue
                     related = TableRef(
                         database=str(candidate.get("database") or owner.database),

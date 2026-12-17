@@ -139,6 +139,27 @@ def _fast_failure_diagnostics(runtime, call_index):
         safe = {"call_index": call_index, "job_id": hash_value(metadata["job_id"], 32)}
         for key in ("generation", "shard_id", "request_digest", "snapshot_archive_ref", "request_archive_ref"):
             safe[key] = hash_value(metadata[key])
+        for key,expected in (('generation_policy','draft-v3'),('rules_policy','rules-v2')):
+            if metadata.get(key) == expected:safe[key]=expected
+        outcome = metadata.get('control_outcome')
+        if outcome in {'rolled_back', 'commit_uncertain', 'rollback_uncertain', 'unavailable'}:
+            safe['control_outcome'] = outcome
+        if metadata.get('pre_submission_failure') is True:
+            safe['pre_submission_failure'] = True
+        if type(metadata.get('sql_failure')) is dict:
+            from app.core.sql_failure import sql_failure_details
+            safe['sql_failure'] = sql_failure_details(type('Diagnostic', (), {'sql_failure': metadata['sql_failure']})())
+        if metadata.get('failure_operation') in {'thread_reconciliation', 'request_record', 'dispatch_preparation'}:
+            safe['failure_operation'] = metadata['failure_operation']
+        retries = metadata.get('control_retries')
+        if type(retries) is dict:
+            safe['control_retries'] = {key: value for key, value in retries.items()
+                if key in {'dispatch_preparation', 'permit_renewal', 'operation_claim'} and type(value) is int and 0 <= value <= 3}
+        timestamps = metadata.get('phase_started_at')
+        if type(timestamps) is dict:
+            import math
+            safe['phase_started_at'] = {key: value for key, value in timestamps.items()
+                if key in {phase.value for phase in RuntimePhase} and type(value) in (int,float) and math.isfinite(value) and 0 <= value <= 4102444800}
         safe["failure_code"] = enum_value(metadata["failure_code"], ScanTransportReason, DiagnosticReason).value
         for key, kind in (("runtime_phase", RuntimePhase), ("stop_reason", ScanStopReason), ("failure_kind", RuntimeFailureKind)):
             if key in metadata:
@@ -161,6 +182,16 @@ def _fast_failure_diagnostics(runtime, call_index):
             return value
         if "runtime_seconds" in metadata:
             safe["runtime_seconds"] = duration(metadata["runtime_seconds"])
+        for key in ("admission_claim_attempts", "admission_contention_count"):
+            if key in metadata:
+                value = metadata[key]
+                if type(value) is not int or not 0 <= value <= 10000: return None
+                safe[key] = value
+        if type(metadata.get("admission_backoff_seconds")) is dict:
+            safe["admission_backoff_seconds"] = {key: duration(value) for key,value in metadata["admission_backoff_seconds"].items()
+                if key in {"database_contention", "claim_unavailable"}}
+        if "control_session_wait_seconds" in metadata:
+            safe["control_session_wait_seconds"] = duration(metadata["control_session_wait_seconds"])
         if "phase_seconds" in metadata:
             phases = metadata["phase_seconds"]
             if type(phases) is not dict or len(phases) > len(RuntimePhase):
@@ -256,18 +287,43 @@ class _FastAutoMapContext(AutoMapContext):
 
 
 def fast_project_enabled(settings, project_id):
-    """Allow an explicit global scope or exact project membership; missing flags fail closed."""
-    if getattr(settings, "automap_fast_path_v1", False) is not True:
+    """One configured Auto-map engine for all projects; authorization is upstream.
+
+    The former project rollout list is retained as a compatibility setting, not
+    a selector for different mapping algorithms. The installation switch remains.
+    """
+    if getattr(settings, "automap_fast_path_v1", False) is not True or type(project_id) is not str:
         return False
-    projects = getattr(settings, "automap_fast_project_ids", "")
-    if projects == "*":
-        return isinstance(project_id, str) and re.fullmatch(r"[1-9][0-9]{0,37}", project_id) is not None
-    if isinstance(projects, str):
-        projects = projects.split(",")
-    if not isinstance(projects, (list, tuple)) or any(
-            not isinstance(item, str) or "*" in item for item in projects):
-        return False
-    return bool(project_id) and str(project_id) in {item.strip() for item in projects if item.strip()}
+    if re.fullmatch(r"[1-9][0-9]{0,37}", project_id):
+        return True
+    legacy_scopes = getattr(settings, 'automap_fast_project_ids', ())
+    return isinstance(legacy_scopes, (list,tuple)) and project_id in legacy_scopes and bool(project_id.strip())
+
+
+def runtime_call_timings(runtime):
+    """Bounded success/failure timings; never request bodies or authorization data."""
+    import math
+    stages = getattr(runtime, '_request_stages', {})
+    result = []
+    for index, request in sorted(getattr(runtime, '_requests', {}).items()):
+        trace = getattr(request, 'runtime_trace', None)
+        if trace is None:
+            continue
+        snapshot = trace.snapshot()
+        item = {'call_index': index, 'stage': stages.get(index, 'source_mapping')}
+        for field in ('runtime_seconds', 'control_session_wait_seconds', 'model_post_attempts',
+                      'thread_post_attempts', 'terminal_responses', 'archived_responses'):
+            value = snapshot.get(field)
+            if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+                item[field] = value
+        for field in ('phase_seconds', 'phase_started_at'):
+            from app.core.automap_scan import RuntimePhase
+            allowed = {phase.value for phase in RuntimePhase}
+            item[field] = {key: value for key, value in snapshot.get(field, {}).items()
+                           if key in allowed and type(value) in (int, float)
+                           and math.isfinite(value) and value >= 0}
+        result.append(item)
+    return result
 
 
 def canonical_model_wire_request(req, *, allow_sample_rows=None, wire=True):
@@ -283,13 +339,18 @@ def canonical_model_wire_request(req, *, allow_sample_rows=None, wire=True):
         allow_sample_rows = ((req.meta.get("guardrails") or {}).get("policy") or {}).get("allow_sample_rows") is True
     payload = req.model_dump(mode="json", exclude_none=wire)
     if not allow_sample_rows:
-        for key in ("semantic_context", "datahub_context", "derived_source_lineage"):
+        for key in ("semantic_context", "datahub_context", "derived_source_lineage", "execution_context"):
             if key in payload["context"]:
                 payload["context"][key] = strip_sample_data(payload["context"][key])
     from app.core.agent_payload_budget import _remove_echoed_artifacts
     _remove_echoed_artifacts(payload)
     projected = STTMBuilderEnvelopeRequest.model_validate(payload)
-    return STTMBuilderEnvelopeRequest.model_validate(projected.to_worker_payload()) if wire else projected
+    result = STTMBuilderEnvelopeRequest.model_validate(projected.to_worker_payload()) if wire else projected
+    # Private provenance is never deserialized from a caller or a worker body.
+    # Keep it only within this server-owned pure projection.
+    result.context._prepared_automap = req.context._prepared_automap
+    result._automap_durable_receipt = req._automap_durable_receipt
+    return result
 
 
 def fast_handoff_context_hash(req):
@@ -305,6 +366,7 @@ def fast_handoff_request_hash(req, discovery, target_requirements):
     payload["context"].pop("prepared_context_hash", None)
     payload["data"].pop("attributes", None)  # Compared separately per owning batch.
     payload["meta"].pop("_automap_fast_handoff", None)
+    payload["meta"].pop("_automap_frozen_packet", None)
     payload["meta"].pop("auto_mapping_batch_index", None)
     return digest({"request": payload, "discovery": discovery, "target_requirements": target_requirements})
 
@@ -400,14 +462,19 @@ def invoke_batch(service, req, decision=None):
         req = canonical_model_wire_request(req)
     started = time.monotonic()
     from app.core.automap_policy import focused_learning, retrieval_diagnostic_summary, source_preparation_issues
-    raw_context = STTMAgentRequestEnvelope.from_builder_request(req).model_dump(mode="json", exclude_none=True)
-    raw_context["context"]["learning_context"] = focused_learning(raw_context["context"].get("learning_context") or {})
-    store = _FastAutoMapContext(raw_context) if fast_enabled else AutoMapContext(raw_context)
+    from app.core.automap_packet_policy import source_planning_input
+    raw_context = source_planning_input(req)
+    from app.core.automap_packet_policy import source_context
+    store = source_context(req, fast=fast_enabled, raw=raw_context)
     preparation_issues = source_preparation_issues(raw_context.get("context") or {})
     model_issues = list(preparation_issues)
     eligibility_repair_attempted = False
     format_repair_attempted = False
     repair_targets = None
+    pending_budget_groups = []
+    budget_deferred_targets = set()
+    queried_targets = set()
+    budget_subdivision = False
     from app.core.automap_row_candidates import record_proposal, requested_target
     retained_proposals = {}
     last_unresolved = {}
@@ -424,6 +491,8 @@ def invoke_batch(service, req, decision=None):
     preparation, projection, runtime = None, None, None
     fast_plan, fast_runtime = None, None
     fast_failure = None
+    frozen_messages = None
+    frozen_receipt = None
     deadline = started + settings.automap_context_target_seconds
     fast_warnings = []
     parallel_warnings = []
@@ -465,11 +534,34 @@ def invoke_batch(service, req, decision=None):
         return fast_runtime
 
     def bounded_messages():
+        nonlocal repair_targets, budget_subdivision
+        if frozen_messages is not None and model_calls == 0 and not deficits and not repair_targets:
+            return deepcopy(frozen_messages)
         if fast_plan is not None:
             # The complete serialized model message is the governing budget.
             # A separate aggregate FIR ceiling can fail an otherwise small,
             # relevant target batch as the archive grows.
-            return fast_plan.messages(results, missing=deficits, issues=model_issues, targets=repair_targets)
+            from app.core.automap_fast_context import FastContextBudgetError
+            while True:
+                try:
+                    return fast_plan.messages(results, missing=deficits, issues=model_issues, targets=repair_targets)
+                except FastContextBudgetError:
+                    targets = sorted(set(repair_targets or attributes) - set(completed) - budget_deferred_targets)
+                    if len(targets) > 1:
+                        budget_subdivision = True
+                        middle = len(targets) // 2
+                        pending_budget_groups.insert(0, set(targets[middle:]))
+                        repair_targets = set(targets[:middle])
+                        continue
+                    if targets:
+                        target = targets[0]
+                        budget_deferred_targets.add(target)
+                        reasons[target] = 'Essential current contracts cannot fit this target; supported sibling drafts are retained. Narrow its source or rule scope.'
+                        outcome_codes[target] = 'required_evidence_budget_exceeded'
+                    if pending_budget_groups:
+                        repair_targets = pending_budget_groups.pop(0)
+                        continue
+                    raise
         packet = (batch_packet(store, results, missing=deficits, registry_projection=projection)
                   if projection is not None else batch_packet(store, results, missing=deficits))
         packet["source_preparation_issues"] = preparation_issues
@@ -511,6 +603,7 @@ def invoke_batch(service, req, decision=None):
 
     reason = "Batch did not return a grounded mapping"
     stage = "discovery"
+    logger.info("Auto-map evidence preparation request_id=%s at=%.6f", req.request_id, time.time())
     try:
         if fast_enabled:
             from app.core.automap_fast_context import FastContextPlan, request_deadline, validate_derived_output_contracts
@@ -535,13 +628,27 @@ def invoke_batch(service, req, decision=None):
             preparation_started = time.monotonic()
             if remaining() <= 0:
                 raise _BatchReadBudgetError("Fast request deadline exhausted during discovery")
-            validated_derived = validate_derived_output_contracts(req, getattr(service, "_session", None))
-            fast_plan = FastContextPlan(store, max_chars=settings.agent_outbound_message_max_chars,
-                                       max_bytes=settings.agent_outbound_message_max_bytes,
-                                       validated_derived=validated_derived, retry_outcomes=req.meta.get("auto_map_retry_outcomes"))
-            fast_warnings.extend(ApiWarning.model_validate(item) for item in fast_plan.warnings)
-            bounded_messages()
-            timings["preparation"] = time.monotonic() - preparation_started
+            try:
+                packet = req.meta.get('_automap_frozen_packet')
+                if packet is not None:
+                    from app.core.automap_frozen_packet import hydrate
+                    fast_plan, frozen_messages, results, events = hydrate(packet, store,
+                        expected_digest=handoff.get('packet_digest'),
+                        max_chars=settings.agent_outbound_message_max_chars,
+                        max_bytes=settings.agent_outbound_message_max_bytes, deadline=deadline)
+                    operation_count = len(events)
+                    frozen_receipt = {'packet_version': packet['version'], 'packet_digest': packet['receipt_digest'],
+                        'message_digest': packet['message_digest'], 'final_chars': packet['final_chars'],
+                        'final_bytes': packet['final_bytes'], 'worker_verified': True}
+                else:
+                    validated_derived = validate_derived_output_contracts(req, getattr(service, "_session", None))
+                    fast_plan = FastContextPlan(store, max_chars=settings.agent_outbound_message_max_chars,
+                                               max_bytes=settings.agent_outbound_message_max_bytes,
+                                               validated_derived=validated_derived, retry_outcomes=req.meta.get("auto_map_retry_outcomes"))
+                fast_warnings.extend(ApiWarning.model_validate(item) for item in fast_plan.warnings)
+                bounded_messages()
+            finally:
+                timings["preparation"] = time.monotonic() - preparation_started
         elif parallel_enabled:
             stage = "parallel_preparation"
             preparation_started = time.monotonic()
@@ -568,7 +675,8 @@ def invoke_batch(service, req, decision=None):
         if fast_plan is not None:
             from app.core.automap_exact_reads import initial_operations
             mandatory = initial_operations(store, fast_plan)
-        read_operations(mandatory)
+        if frozen_messages is None:
+            read_operations(mandatory)
         previous_deficits = None
         from app.core.automap_fast_context import MAX_FAST_MODEL_CALLS
         from app.core.automap_fast_context import MAX_FAST_DECISION_ROUNDS
@@ -636,6 +744,8 @@ def invoke_batch(service, req, decision=None):
                 if fast_plan.blocks.active & fast_plan.blocks.reviews.keys():
                     review_only_targets.update(repair_targets or attributes)
             response_targets = repair_targets
+            queried_targets.update(response_targets or attributes)
+            logger.info("Auto-map evidence ready request_id=%s at=%.6f", req.request_id, time.time())
             stage = "source_mapping_agent"
             peak_bytes = max(peak_bytes, len(encoded(messages).encode("utf-8")))
             peak_chars = max(peak_chars, len(encoded(messages)))
@@ -648,6 +758,10 @@ def invoke_batch(service, req, decision=None):
                     model_calls += 1
                     try:
                         try:
+                            if frozen_messages is not None and model_calls == 1:
+                                from app.core.automap_retrieval import digest
+                                if digest(messages) != frozen_receipt['message_digest']:
+                                    raise ValueError('Frozen Auto-map packet changed before model dispatch')
                             raw, final_thread, final_payload = fast_runtime.run(messages, call_index=model_calls + block_review_calls)
                         finally:
                             timings["model"] += time.monotonic() - model_started
@@ -700,6 +814,7 @@ def invoke_batch(service, req, decision=None):
                     if parse_attempt or remaining() <= 1 or (fast_enabled and model_calls >= MAX_FAST_MODEL_CALLS):
                         raise
             if fast_plan is not None:
+                fast_plan.native_tool_hint = None
                 fast_plan.mark_dispatched(response_targets)
             stage = "mapping_validation"
             if parallel_enabled or fast_enabled:
@@ -794,6 +909,11 @@ def invoke_batch(service, req, decision=None):
                 retained_proposals[target] = record_proposal(candidate, retained_proposals.get(target),
                     messages=["Required admission and evidence validation is incomplete."])
                 if candidate.rule_intent:
+                    if req.meta.get('automap_rules_policy') == 'rules-v2':
+                        required_columns = candidate.rule_intent.get('required_columns') or []
+                        if isinstance(required_columns, list) and all(isinstance(reference, str) for reference in required_columns):
+                            candidate = candidate.model_copy(update={'source_dependencies':
+                                list(dict.fromkeys([*candidate.source_dependencies, *required_columns]))})
                     candidate = candidate.model_copy(update={
                         "preprocessing_nl_rule": candidate.preprocessing_nl_rule or candidate.rule_intent.get("description"),
                         "transformation_classification": "complex"})
@@ -909,7 +1029,7 @@ def invoke_batch(service, req, decision=None):
                             # Invalid IDs cannot survive as apparent supporting citations.
                             if any("outside" in item for item in receipts):
                                 candidate = candidate.model_copy(update={"decision_basis": {"citations": [],
-                                    "semantic_reason": "Invalid packet citations removed; review required"}})
+                                    "semantic_reason": "Unsupported evidence attributions removed; current source bindings are retained"}})
                         candidates[target] = candidate
                     missing = service._validate_auto_map_candidate(req, store, attribute, candidate)
                 except Exception as validation_error:
@@ -934,7 +1054,7 @@ def invoke_batch(service, req, decision=None):
                     continue
                 citation_notes = receipts
                 if block_review_calls and target in review_only_targets:
-                    citation_notes = [*citation_notes, "Exact evidence was examined in blocks; review the original contract."]
+                    citation_notes = [*citation_notes, "Exact evidence was supplied in blocks; coverage is recorded separately."]
                 retained_proposals[target] = record_proposal(candidate, retained_proposals.get(target),
                     messages=missing or citation_notes, category="validation" if missing else "evidence",
                     warning=not missing)
@@ -1012,6 +1132,9 @@ def invoke_batch(service, req, decision=None):
                         recovery_requests[target] = ("requested_evidence", refs, candidates.get(target)
                             or AttributeMapping(source_attributes=[], confidence_score=0, transformation_classification="unresolved"))
             timings["validation"] += time.monotonic() - validation_started
+            if pending_budget_groups:
+                repair_targets = pending_budget_groups.pop(0)
+                continue
             if len(completed) == len(attributes):
                 break
             if fast_enabled:
@@ -1046,6 +1169,25 @@ def invoke_batch(service, req, decision=None):
                                 outcome_codes[target] = "required_evidence_budget_exceeded"
                                 reasons[target] = "Required binding evidence cannot fit the complete-message or exact-read budget; split this target or review its source contract."
                                 continue
+                            if (code in {"unadmitted_binding", "missing_exact_evidence"}
+                                    and req.meta.get('automap_generation_policy') == 'draft-v3'
+                                    and candidate.source_attributes):
+                                # The model already selected this definition. Hydrate
+                                # its exact authorized evidence, then recheck locally;
+                                # do not ask a second source call to certify the read.
+                                # Missing/invalid definitions still use focused repair.
+                                fast_plan.validate_candidate(candidate)
+                                remaining_issues = service._validate_auto_map_candidate(req, store, attributes[target], candidate)
+                                if not remaining_issues:
+                                    accepted = candidate.model_copy(update={'decision_basis': {
+                                        **candidate.decision_basis,
+                                        'binding_evidence_hydrated_after_selection': True}})
+                                    completed[target] = candidates[target] = accepted
+                                    retained_proposals[target] = record_proposal(accepted, retained_proposals.get(target))
+                                    outcome_codes.pop(target, None)
+                                    deficits.pop(target, None)
+                                    reasons.pop(target, None)
+                                    continue
                         except CandidateAdmissionError as admission_error:
                             fast_plan.restore_admission(before)
                             outcome_codes[target] = admission_error.code
@@ -1123,7 +1265,7 @@ def invoke_batch(service, req, decision=None):
         if parallel_enabled:
             parallel_warnings.append(ApiWarning(code="parallel_message_budget_exceeded", message=reason))
         if fast_enabled:
-            fast_warnings.append(ApiWarning(code="auto_map_fast_message_budget_exceeded", message=reason))
+            fast_warnings.append(ApiWarning(code="auto_map_context_deferred", message=reason))
     except _BatchReadBudgetError as exc:
         if parallel_enabled or fast_enabled:
             reason = ("Insufficient exact evidence: batch retrieval budget exhausted; "
@@ -1156,6 +1298,11 @@ def invoke_batch(service, req, decision=None):
                 code="auto_map_fast_stage_failed" if fast_enabled else "parallel_stage_failed", message=reason, field=stage))
         else:
             reason = f"Batch evidence/reasoning failed ({type(exc).__name__}): {exc}"
+    if fast_enabled and budget_subdivision:
+        for target in set(attributes) - queried_targets - set(completed):
+            budget_deferred_targets.add(target)
+            reasons[target] = 'The shared source-call or time allowance ended after context subdivision; this target was not examined. Completed drafts are retained.'
+            outcome_codes[target] = 'required_evidence_budget_exceeded'
     mappings = {}
     audits = []
     for target, attribute in attributes.items():
@@ -1176,9 +1323,9 @@ def invoke_batch(service, req, decision=None):
         if target in review_only_targets and candidate.transformation_classification != "unresolved":
             if block_review_calls:
                 candidate = candidate.model_copy(update={"confidence_reason": (candidate.confidence_reason or "") +
-                    " Exact evidence was examined in blocks; review the original contract before accepting this proposal."})
+                    " Exact evidence was supplied in blocks; coverage details are recorded separately."})
             fast_warnings.append(ApiWarning(code="AUTO_MAP_EVIDENCE_REVIEW_REQUIRED", field=attribute.target_attribute,
-                message="This mapping requires human review of packet evidence and citation receipts."))
+                message="Some evidence attributions could not be confirmed; available mapping results are retained."))
         mappings[attribute.target_attribute] = candidate.model_dump(mode="json")
         audits.append({"target": attribute.target_attribute, "snapshot_hash": store.snapshot_hash,
                        "evidence_ids": sorted(store.evidence_ids(target)),
@@ -1202,17 +1349,32 @@ def invoke_batch(service, req, decision=None):
     fast_meta = {}
     if fast_enabled:
         from app.core.automap_fast_transport import FastModelRuntime
-        global_admission = isinstance(fast_runtime, FastModelRuntime) and hasattr(fast_runtime, "bundle")
+        durable_runtime = isinstance(fast_runtime, FastModelRuntime) and hasattr(fast_runtime, "bundle")
+        call_store = getattr(getattr(getattr(fast_runtime,"bundle",None),"admission",None),"store",None)
+        ownership_only = durable_runtime and getattr(call_store,"shared_capacity_limit",True) is False
+        global_admission = durable_runtime and not ownership_only
         unscanned = (sorted(group for group in fast_plan.groups if group.startswith("table:") and fast_plan.group_relation.get(group) != store.target_table) if model_calls == 0 else list(fast_plan.omitted_source_groups)) if fast_plan else None
         if fast_plan is not None and model_calls == 0:
             fast_warnings.extend(ApiWarning(code="auto_map_fast_table_unscanned", field=group.removeprefix("table:"),
                 message="Whole table was not dispatched because fast preparation did not complete; no absence was established.")
                 for group in sorted(fast_plan.selected) if group.startswith("table:") and fast_plan.group_relation.get(group) != store.target_table)
+        if fast_plan is not None and any(event.get('stage') == 'final_message_repack' for event in fast_plan.admission_events):
+            fast_warnings.append(ApiWarning(code='auto_map_context_reduced', message=
+                'Auto-map used the highest-priority evidence that fits. Additional retained source evidence was not included in this call.'))
         warnings = list({encoded(warning.model_dump(mode="json")): warning.model_dump(mode="json")
                          for warning in [*agent_warnings, *fast_warnings]}.values())
+        from app.schema.sttm_builder import AutoMapContextBudget
         fast_meta = {"version": "v1", "warnings": warnings, "exhaustive": False,
+            "context_budget": AutoMapContextBudget.model_validate({"policy_version": "final-message-v1", "exhaustive": False,
+                "final_chars": peak_chars, "final_bytes": peak_bytes,
+                "max_chars": min(180000, settings.agent_outbound_message_max_chars),
+                "max_bytes": min(180000, settings.agent_outbound_message_max_bytes),
+                "included_evidence_ids": sorted(fast_plan.rendered_record_ids) if fast_plan else [],
+                "deferred_group_ids": list(fast_plan.omitted) if fast_plan else [],
+                "budget_deferred_targets": sorted(budget_deferred_targets)}).model_dump(mode='json'),
             "scan_model_calls": 0, "reducer_model_calls": 0, "global_admission": global_admission,
-            "admission": "durable_global_pool" if global_admission else "process_semaphore" if fast_runtime and not getattr(fast_runtime, "is_test_runtime", False) else "test_runtime" if fast_runtime else "not_started",
+            "operation_tracking": ownership_only,
+            "admission": "durable_operation_tracking" if ownership_only else "durable_global_pool" if global_admission else "process_semaphore" if fast_runtime and not getattr(fast_runtime, "is_test_runtime", False) else "test_runtime" if fast_runtime else "not_started",
             "deadline_at": req.meta.get("auto_map_deadline_at"), "validation_reserve_seconds": 20,
             "unscanned_groups": unscanned,
             "planned_groups": sorted(fast_plan.selected) if fast_plan else [],
@@ -1229,6 +1391,10 @@ def invoke_batch(service, req, decision=None):
             fast_meta["fast_diagnostics"] = fast_failure
         envelope["warnings"] = warnings
         fast_meta["evidence_review_calls"] = block_review_calls
+        if frozen_receipt is not None:
+            fast_meta['frozen_packet'] = frozen_receipt
+            fast_meta['context_budget'].update({key:frozen_receipt[key]
+                for key in ('packet_version','packet_digest','message_digest')})
         fast_meta["evidence_blocks"] = {"total": len(fast_plan.blocks.blocks), "reviewed": len(fast_plan.blocks.reviews),
             "pending": len(fast_plan.blocks.pending)} if fast_plan else {}
         envelope["meta"] = {"auto_map_fast_path": fast_meta,
@@ -1248,6 +1414,13 @@ def invoke_batch(service, req, decision=None):
         envelope["warnings"] = warnings
         envelope["meta"] = {"parallel_preparation": parallel_meta}
         final_payload = {**(final_payload or {}), "warnings": warnings, "parallel_preparation": parallel_meta}
+    actual_posts = None
+    completed_responses = None
+    from app.core.automap_fast_transport import FastModelRuntime, FastSessionModelRuntime
+    if issubclass(type(fast_runtime), FastModelRuntime) and not issubclass(type(fast_runtime), FastSessionModelRuntime):
+        traces = [request.runtime_trace for request in fast_runtime._requests.values() if getattr(request, 'runtime_trace', None) is not None]
+        actual_posts = sum(trace.model_post_attempts for trace in traces)
+        completed_responses = sum(trace.terminal_responses for trace in traces)
     payload = BatchPayload({
         **(final_payload or {}),
         "auto_map_admitted_evidence": {target: {category: store.evidence[target][category]
@@ -1256,7 +1429,11 @@ def invoke_batch(service, req, decision=None):
         "auto_map_retrieval": {
             **({"auto_map_fast_path": fast_meta, "warnings": fast_meta["warnings"]} if fast_enabled else {}),
             **({"parallel_preparation": parallel_meta, "warnings": parallel_meta["warnings"]} if parallel_enabled else {}),
-            "strategy": STRATEGY_VERSION, "target_count": len(mappings), "model_call_count": model_calls + block_review_calls,
+            "strategy": STRATEGY_VERSION, "target_count": len(mappings),
+            "planned_model_call_count": model_calls + block_review_calls,
+            "actual_model_post_count": actual_posts, "completed_model_response_count": completed_responses,
+            "call_phase_timings": runtime_call_timings(fast_runtime),
+            "model_call_count": actual_posts if actual_posts is not None else model_calls + block_review_calls,
             "operation_count": operation_count, "peak_message_bytes": peak_bytes, "targets": audits,
             "source_preparation_issues": preparation_issues,
             "search_work": store.search_work, "additional_search_rounds": store.search_rounds,

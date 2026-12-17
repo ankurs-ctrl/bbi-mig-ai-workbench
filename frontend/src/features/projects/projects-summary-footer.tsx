@@ -34,7 +34,8 @@ function SummaryItem({ value, label }: SummaryItemProps) {
   );
 }
 
-export default function ProjectsSummaryFooter({
+/** The summary counts alone; the table view shows them beside its pagination. */
+export function ProjectsSummaryCounts({
   projectCount,
   totalMappings,
   complete,
@@ -43,22 +44,29 @@ export default function ProjectsSummaryFooter({
   return (
     <AiaBox
       data-tour={TOUR_TARGETS.projectsSummaryFooter}
+      data-testid="projects-summary-counts"
+      sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 4, rowGap: 1 }}
+    >
+      <SummaryItem value={projectCount} label="Projects" />
+      <SummaryItem value={totalMappings} label="Total Mappings" />
+      <SummaryItem value={complete} label="Complete" />
+      <SummaryItem value={inProgress} label="In Progress" />
+    </AiaBox>
+  );
+}
+
+export default function ProjectsSummaryFooter(props: ProjectsSummaryFooterProps) {
+  return (
+    <AiaBox
       sx={{
         mt: "auto",
         px: { xs: 2.5, md: 3.5 },
         py: 1.5,
         borderTop: "1px solid #E5E7EB",
         bgcolor: "#FFFFFF",
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 4,
       }}
     >
-      <SummaryItem value={projectCount} label="Projects" />
-      <SummaryItem value={totalMappings} label="Total Mappings" />
-      <SummaryItem value={complete} label="Complete" />
-      <SummaryItem value={inProgress} label="In Progress" />
+      <ProjectsSummaryCounts {...props} />
     </AiaBox>
   );
 }

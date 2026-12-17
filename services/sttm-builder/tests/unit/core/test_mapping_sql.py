@@ -520,6 +520,33 @@ def test_preview_explains_exact_resolved_query_before_execution_even_with_browse
     assert statements[1] == "SELECT * FROM (\nSELECT 0 AS VALUE\n) AS MAPPING_PREVIEW LIMIT 5"
 
 
+def test_source_samples_use_the_approved_compiled_cte_scope():
+    statements = []
+
+    class Session:
+        def sql(self, sql, params=None):
+            statements.append(sql)
+            return _PreviewQuery()
+
+    graph = RelationGraphContext(nodes=[RelationNode(
+        relation_id="prepared", alias="cte_source", original_cte_name="SOURCE",
+        kind="CTE", sql_text="SELECT ID FROM DB.SRC.A",
+        output_columns=[{"name": "ID"}],
+    )])
+    approved = "WITH cte_source AS (SELECT ID FROM DB.SRC.A) SELECT cte_source.ID AS ID FROM cte_source"
+    response = MappingSqlService(session=Session(), analyst_client=None).preview(MappingSqlPreviewRequest(
+        source_query_sql="SELECT ID FROM DB.SRC.A",
+        preview_sql=approved, generated_sql=approved, approved_preview_sql=approved,
+        driving_relation_id="prepared", relation_graph=graph,
+        mappings=[MappingSqlMappingItem(target_column="ID", rule="Direct", source_columns=["cte_source.ID"])],
+    ))
+    assert not response.warnings
+    assert response.source_sample_aliases == {"cte_source.ID": "SRC_1"}
+    assert "WITH cte_source AS" in statements[-1]
+    assert "cte_source.ID AS SRC_1" in statements[-1]
+    assert statements[-1].endswith("LIMIT 5")
+
+
 @pytest.mark.parametrize("case", ["source", "rule", "missing-value", "omitted"])
 def test_preview_invalid_included_mapping_cannot_hide_behind_approved_sql(case):
     calls = []
@@ -835,6 +862,43 @@ def test_review_uses_inline_semantic_yaml_when_view_is_not_promoted() -> None:
     assert response.review_agent == "CORTEX_ANALYST"
     assert analyst.calls[0]["semantic_view"] is None
     assert analyst.calls[0]["semantic_model_yaml"] == request.semantic_model_yaml
+
+
+def test_optimization_without_semantic_model_removes_only_unused_ctes():
+    service = MappingSqlService(session=_Session(), analyst_client=None)
+    query = "WITH live AS (SELECT 1 AS ID), dead AS (SELECT 2 AS ID) SELECT live.ID AS ID FROM live"
+    result = service.review(MappingSqlReviewRequest(
+        source_query_sql=query, preview_sql=query, generated_sql=query, request_optimization=True,
+    ))
+    assert result.requires_approval
+    assert result.review_kind == "optimization"
+    assert "WITH live AS" in result.optimized_preview_sql
+    assert "dead AS" not in result.optimized_preview_sql
+    assert "dead AS" in result.original_preview_sql
+
+
+def test_optimization_without_changes_returns_explicit_status():
+    service = MappingSqlService(session=_Session(), analyst_client=None)
+    sql = "SELECT 1 AS ID"
+    result = service.review(MappingSqlReviewRequest(
+        source_query_sql=sql, preview_sql=sql, generated_sql=sql, request_optimization=True,
+    ))
+    assert not result.requires_approval
+    assert result.optimized_preview_sql is None
+    assert result.review_summary.startswith("No validated optimization")
+
+
+def test_optimization_reports_when_analyst_returned_the_same_sql():
+    analyst = _Analyst()
+    service = MappingSqlService(session=_Session(), analyst_client=analyst)
+    sql = "SELECT SRC.ID AS ID FROM DB.SCHEMA.SRC"
+    review = service.review(MappingSqlReviewRequest(
+        source_query_sql=sql, preview_sql=sql, generated_sql=sql,
+        request_optimization=True, semantic_model_yaml="name: TEST\ntables: []",
+    ))
+    assert len(analyst.calls) == 1
+    assert not review.requires_approval
+    assert review.review_summary.startswith("Cortex Analyst found no optimization")
 
 
 def test_review_skips_analyst_for_valid_sql_without_optimization_request() -> None:
@@ -2301,7 +2365,11 @@ def test_compile_returns_a_set_script_with_the_projects_firm_value_names() -> No
     service = MappingSqlService(session=_Session(), analyst_client=_Analyst())
     graph = MappingSqlService.with_project_values(_digest_alias_graph(), _firm_values())
 
-    response = service.compile(_digest_alias_request(graph))
+    request = _digest_alias_request(graph)
+    # Uploaded or older snapshots can cache the old literal alongside the name.
+    request.mappings[-1].attribute_name = "TransactionFirmID"
+    request.mappings[-1].constant_value = "stale upload value"
+    response = service.compile(request)
 
     assert response.ready is True
     # Execution form: one statement with the values inlined.

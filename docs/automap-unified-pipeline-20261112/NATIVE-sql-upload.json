@@ -1,0 +1,2515 @@
+{
+  "status": "passed",
+  "publishing": false,
+  "execution_slots": 12,
+  "legacy_quarantines": 4,
+  "verified_account": "A0581299278961.BBINSIGHT_PARTNER",
+  "verified_user": "ANKURS",
+  "mixed_rules": true,
+  "fir_fixture_records": 1,
+  "fir_fixture_trust": "validated_mapping",
+  "persisted_fir_recipe_ids": [
+    "tmp_c253efd03bbd4e51ac3dbc9a"
+  ],
+  "migration_repeat_and_readonly_validation": "passed",
+  "session_strategy": "pooled",
+  "control_session_capacity": 2,
+  "generation_policy": "draft-v3",
+  "sql_upload_parse_apply_verified": true,
+  "driving_relation_kind": "PHYSICAL_TABLE",
+  "scenario": "sql-upload",
+  "root_resolution": [
+    {
+      "target_attribute": "ID",
+      "status": "definition_preserved",
+      "origin": "authored_sql",
+      "diagnostics": []
+    },
+    {
+      "target_attribute": "DISPLAY_NAME",
+      "status": "pending",
+      "origin": "authored_sql",
+      "diagnostics": [
+        {
+          "code": "unbound_target",
+          "message": "The full query does not project this exact target alias or a proven existing row alias."
+        }
+      ]
+    },
+    {
+      "target_attribute": "FIRM_VALUE",
+      "status": "pending",
+      "origin": "authored_sql",
+      "diagnostics": [
+        {
+          "code": "unbound_target",
+          "message": "The full query does not project this exact target alias or a proven existing row alias."
+        }
+      ]
+    },
+    {
+      "target_attribute": "VALUE_CASE",
+      "status": "pending",
+      "origin": "authored_sql",
+      "diagnostics": [
+        {
+          "code": "unbound_target",
+          "message": "The full query does not project this exact target alias or a proven existing row alias."
+        }
+      ]
+    },
+    {
+      "target_attribute": "OWNERNAME",
+      "status": "pending",
+      "origin": "authored_sql",
+      "diagnostics": [
+        {
+          "code": "unbound_target",
+          "message": "The full query does not project this exact target alias or a proven existing row alias."
+        }
+      ]
+    }
+  ],
+  "preserved_targets": [
+    "ID"
+  ],
+  "runtime_source_hashes": {
+    "automap_admission.py": "f03ff02c229b8ab358a583883b291171b1c18ee332ff4f297c26758bf6f71a39",
+    "automap_durable_admission.py": "42cfdd25f9427fafc8de060108d9286dd53edeaf82890e50673271cd37c694f3",
+    "automap_background_transport.py": "91eb0a5db5d2ea1ed6f99abd8addadc7596e90624ba6eddbf6f9e3edd79f870b",
+    "automap_fast_transport.py": "81bcf3f914485096a677d34e51e6f08b34a92e009cf535fb8d8be3c60fd5a3bd",
+    "auto_mapping_proxy.py": "24e8e21deba9e373e2ed4d79e0e382253a058778b8a4a67703c2c96446d5142c",
+    "automap_runtime.py": "02b9b6b1def5955f5482bec531dd70a22b1ec9aaca5790c58998863c391d2ca8",
+    "automap_scan.py": "5f4b0cfa14b6f9c914775eb736de8ed8766cb4b2872c4f61a661e3ba9d89d2c3",
+    "sttm_builder.py": "1e4bb138d17feb8d2420adc6d0e5de9124ea39f69b63105f80c775193e362fd5",
+    "automap_rule_handoff.py": "3f50a0bb1caf8360a0572158348d4a7d50b6ae8c11d4fd6827304a440801a99c"
+  },
+  "test_setup_seconds": 31.49,
+  "admission_queries": [
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc2cfc6",
+      "elapsed_ms": 281.64
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc2cfca",
+      "elapsed_ms": 284.29
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc356ea",
+      "elapsed_ms": 269.41
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fc1e",
+      "elapsed_ms": 302.23
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc329fa",
+      "elapsed_ms": 383.86
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31b56",
+      "elapsed_ms": 328.61
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc35716",
+      "elapsed_ms": 281.67
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fc42",
+      "elapsed_ms": 544.92
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c026",
+      "elapsed_ms": 312.81
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c032",
+      "elapsed_ms": 357.3
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc3842e",
+      "elapsed_ms": 273.04
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31ba2",
+      "elapsed_ms": 285.37
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32a46",
+      "elapsed_ms": 644.63
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32a4a",
+      "elapsed_ms": 294.7
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fc76",
+      "elapsed_ms": 653.46
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fc82",
+      "elapsed_ms": 678.52
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fc92",
+      "elapsed_ms": 294.51
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc35756",
+      "elapsed_ms": 290.0
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32a62",
+      "elapsed_ms": 348.77
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc3844e",
+      "elapsed_ms": 355.71
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31bde",
+      "elapsed_ms": 260.61
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fcc6",
+      "elapsed_ms": 661.83
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32aae",
+      "elapsed_ms": 759.43
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fcd2",
+      "elapsed_ms": 634.92
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31bf2",
+      "elapsed_ms": 269.7
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc357b2",
+      "elapsed_ms": 289.94
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31c02",
+      "elapsed_ms": 352.18
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32ac6",
+      "elapsed_ms": 374.49
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc357d2",
+      "elapsed_ms": 280.39
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31c1e",
+      "elapsed_ms": 321.29
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c0b2",
+      "elapsed_ms": 633.94
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31c2a",
+      "elapsed_ms": 578.08
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c0c6",
+      "elapsed_ms": 519.83
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc384c6",
+      "elapsed_ms": 301.16
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32b06",
+      "elapsed_ms": 366.45
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31c46",
+      "elapsed_ms": 344.1
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32b36",
+      "elapsed_ms": 268.12
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32b42",
+      "elapsed_ms": 305.19
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fd3a",
+      "elapsed_ms": 811.6
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc384f6",
+      "elapsed_ms": 364.86
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c10e",
+      "elapsed_ms": 305.82
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc35822",
+      "elapsed_ms": 297.31
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc3582e",
+      "elapsed_ms": 415.93
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31c72",
+      "elapsed_ms": 385.66
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c12e",
+      "elapsed_ms": 287.27
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fdb2",
+      "elapsed_ms": 293.56
+    },
+    {
+      "operation": "INSERT",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fdba",
+      "elapsed_ms": 525.78
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32baa",
+      "elapsed_ms": 276.39
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c13a",
+      "elapsed_ms": 551.37
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc3854e",
+      "elapsed_ms": 765.68
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fdc6",
+      "elapsed_ms": 317.01
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31c9a",
+      "elapsed_ms": 669.77
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc38556",
+      "elapsed_ms": 358.96
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c196",
+      "elapsed_ms": 266.13
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c1a2",
+      "elapsed_ms": 291.46
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc35892",
+      "elapsed_ms": 374.37
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31cd2",
+      "elapsed_ms": 366.87
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c206",
+      "elapsed_ms": 261.47
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c20a",
+      "elapsed_ms": 263.35
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31d2a",
+      "elapsed_ms": 315.47
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc385b2",
+      "elapsed_ms": 297.35
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32c42",
+      "elapsed_ms": 302.83
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2fe5a",
+      "elapsed_ms": 600.72
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc358c6",
+      "elapsed_ms": 349.38
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32c4a",
+      "elapsed_ms": 281.46
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32c56",
+      "elapsed_ms": 529.84
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c216",
+      "elapsed_ms": 1011.77
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32c72",
+      "elapsed_ms": 272.09
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-b513-0004-c62a0bc31d62",
+      "elapsed_ms": 299.19
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc385fe",
+      "elapsed_ms": 254.43
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a2f-0209-c390-0004-c62a0bc3c24a",
+      "elapsed_ms": 284.6
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a2f-0209-bd02-0004-c62a0bc358fa",
+      "elapsed_ms": 657.37
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c332-0004-c62a0bc2febe",
+      "elapsed_ms": 346.51
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a2f-0209-c394-0004-c62a0bc32c7e",
+      "elapsed_ms": 564.01
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a2f-0209-c7a3-0004-c62a0bc3860a",
+      "elapsed_ms": 613.5
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-b513-0004-c62a0bc31d92",
+      "elapsed_ms": 273.39
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a30-0209-c394-0004-c62a0bc32cae",
+      "elapsed_ms": 344.21
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a30-0209-b513-0004-c62a0bc31d96",
+      "elapsed_ms": 578.31
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a30-0209-c7a3-0004-c62a0bc3862a",
+      "elapsed_ms": 554.23
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c7a3-0004-c62a0bc3863a",
+      "elapsed_ms": 263.27
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-bd02-0004-c62a0bc35932",
+      "elapsed_ms": 441.12
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff12",
+      "elapsed_ms": 283.0
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff1a",
+      "elapsed_ms": 304.47
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c7a3-0004-c62a0bc38656",
+      "elapsed_ms": 371.97
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff1e",
+      "elapsed_ms": 332.01
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c7a3-0004-c62a0bc38672",
+      "elapsed_ms": 278.16
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a30-0209-bd02-0004-c62a0bc3596e",
+      "elapsed_ms": 403.46
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-b513-0004-c62a0bc31dca",
+      "elapsed_ms": 327.99
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a30-0209-b513-0004-c62a0bc31dce",
+      "elapsed_ms": 336.89
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c394-0004-c62a0bc32d12",
+      "elapsed_ms": 273.36
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff3a",
+      "elapsed_ms": 327.7
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-bd02-0004-c62a0bc359a2",
+      "elapsed_ms": 321.72
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff42",
+      "elapsed_ms": 364.39
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c394-0004-c62a0bc32d32",
+      "elapsed_ms": 268.45
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff52",
+      "elapsed_ms": 386.13
+    },
+    {
+      "operation": "INSERT",
+      "query_id": "01c85a30-0209-c394-0004-c62a0bc32d3a",
+      "elapsed_ms": 587.12
+    },
+    {
+      "operation": "UPDATE",
+      "query_id": "01c85a30-0209-c394-0004-c62a0bc32d46",
+      "elapsed_ms": 599.62
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff66",
+      "elapsed_ms": 313.79
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a30-0209-b513-0004-c62a0bc31dfa",
+      "elapsed_ms": 662.32
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a30-0209-c7a3-0004-c62a0bc386be",
+      "elapsed_ms": 307.22
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff6e",
+      "elapsed_ms": 432.66
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a30-0209-c332-0004-c62a0bc2ff76",
+      "elapsed_ms": 403.79
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-c390-0004-c62a0bc3c31e",
+      "elapsed_ms": 264.39
+    },
+    {
+      "operation": "BEGIN",
+      "query_id": "01c85a30-0209-b513-0004-c62a0bc31e4e",
+      "elapsed_ms": 313.64
+    },
+    {
+      "operation": "SELECT",
+      "query_id": "01c85a30-0209-bd02-0004-c62a0bc35a2e",
+      "elapsed_ms": 392.19
+    },
+    {
+      "operation": "COMMIT",
+      "query_id": "01c85a30-0209-c390-0004-c62a0bc3c32a",
+      "elapsed_ms": 355.99
+    }
+  ],
+  "progress_events": [
+    {
+      "at": "2026-11-12T02:23:09.130585+00:00",
+      "stage": "admission_wait",
+      "phase_counts": {
+        "admission_wait": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:23:14.990831+00:00",
+      "stage": "thread_persist",
+      "phase_counts": {
+        "thread_persist": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:23:20.889026+00:00",
+      "stage": "thread_persist",
+      "phase_counts": {
+        "thread_persist": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:23:26.708241+00:00",
+      "stage": "model_run",
+      "phase_counts": {
+        "model_run": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:23:32.275776+00:00",
+      "stage": "model_run",
+      "phase_counts": {
+        "model_run": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:23:37.851680+00:00",
+      "stage": "model_run",
+      "phase_counts": {
+        "model_run": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:23:44.531406+00:00",
+      "stage": "finalizing",
+      "phase_counts": {
+        "finalizing": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:23:50.460610+00:00",
+      "stage": "admission_wait",
+      "phase_counts": {
+        "admission_wait": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:23:56.222656+00:00",
+      "stage": "thread_persist",
+      "phase_counts": {
+        "thread_persist": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:24:02.354127+00:00",
+      "stage": "thread_persist",
+      "phase_counts": {
+        "thread_persist": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:24:08.380460+00:00",
+      "stage": "model_run",
+      "phase_counts": {
+        "model_run": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:24:13.950846+00:00",
+      "stage": "model_run",
+      "phase_counts": {
+        "model_run": 1
+      }
+    },
+    {
+      "at": "2026-11-12T02:24:19.936044+00:00",
+      "stage": "model_run",
+      "phase_counts": {
+        "model_run": 1
+      }
+    }
+  ],
+  "model_inputs": [
+    {
+      "agent": "AGT_SOURCE_MAPPING",
+      "shard_id": "7d0321daf7ac79f342b4072b92ff15cc4130ce9196b1edae7d5e170fc305c2c1",
+      "at": "2026-11-12T02:23:18.972948+00:00",
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "fir_ids_in_request": [
+        "tmp_c253efd03bbd4e51ac3dbc9a"
+      ],
+      "firm_value_binding_present": true
+    },
+    {
+      "agent": "AGT_TRANSFORMATION_RULE",
+      "shard_id": "f54431d66347f380e02c475208338704a0c7a0cf93cb932138dbadf67e874c54",
+      "at": "2026-11-12T02:24:00.369829+00:00",
+      "semantic_markers": [
+        "Contact name",
+        "Stable row identifier",
+        "Whether the contact is active"
+      ],
+      "fir_ids_in_request": [
+        "tmp_c253efd03bbd4e51ac3dbc9a"
+      ],
+      "firm_value_binding_present": true
+    }
+  ],
+  "rule_stage": {
+    "target_count": 2,
+    "agent": "AGT_TRANSFORMATION_RULE",
+    "validated_rules": 2,
+    "failure_type": null,
+    "compiler_feedback": {},
+    "specialist_evidence_reviews": [],
+    "target_outcomes": {
+      "DISPLAY_NAME": {
+        "status": "rule_complete",
+        "reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+        "candidate_id": "ce06bd91e41965c0fc038c1093def9a51ca79cc67f67b7fba711244ab17b30d4"
+      },
+      "FIRM_VALUE": {
+        "status": "value",
+        "reason": "Direct constant or Firm Value assignment; no custom rule is required.",
+        "candidate_id": "bc6945eb48284e991f13ce729167effb15fbd73b08f15aafa9414b8cfb46aa77"
+      },
+      "VALUE_CASE": {
+        "status": "rule_complete",
+        "reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+        "candidate_id": "a6297f19096646f0ef511c7082337ffe80a3570c9b61f60f66ebd63ad34d1db7"
+      },
+      "OWNERNAME": {
+        "status": "value",
+        "reason": "Direct constant or Firm Value assignment; no custom rule is required.",
+        "candidate_id": "68fd21f86be89d8de97596ccf7385c21ad415c6e97b794202a3fc34ffa560cb6"
+      }
+    },
+    "planned_rule_targets": 2,
+    "scheduled_rule_calls": 1,
+    "actual_rule_model_submissions": 1,
+    "total_model_calls": 2
+  },
+  "rule_stages": {
+    "ID": null,
+    "DISPLAY_NAME": "rule_complete",
+    "FIRM_VALUE": "value",
+    "VALUE_CASE": "rule_complete",
+    "OWNERNAME": "value"
+  },
+  "runtime_calls": [
+    {
+      "call_index": 1,
+      "stage": "source_mapping",
+      "target_ids": [
+        "DISPLAY_NAME",
+        "FIRM_VALUE",
+        "OWNERNAME",
+        "VALUE_CASE"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794450179.8738759,
+        "snapshot_readback": 1794450181.716734,
+        "request_write": 1794450184.1290371,
+        "request_readback": 1794450185.958386,
+        "admission_wait": 1794450189.474823,
+        "permit_renewal": 1794450194.774581,
+        "lifecycle_bind": 1794450194.774604,
+        "thread_create": 1794450194.774635,
+        "thread_persist": 1794450195.5566149,
+        "model_run": 1794450198.972885,
+        "admission_cleanup": 1794450219.5638442,
+        "response_write": 1794450223.208297,
+        "response_readback": 1794450225.212766,
+        "final_check": 1794450226.9685462
+      },
+      "control_session_wait_seconds": 0.54912,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 47.094391,
+      "phase_seconds": {
+        "snapshot_write": 1.842853,
+        "snapshot_readback": 2.41229,
+        "request_write": 1.829336,
+        "request_readback": 3.516407,
+        "admission_wait": 5.299732,
+        "permit_renewal": 2.6e-05,
+        "lifecycle_bind": 3.1e-05,
+        "thread_create": 0.781974,
+        "thread_persist": 3.416249,
+        "model_run": 20.590825,
+        "admission_cleanup": 3.644433,
+        "response_write": 2.004456,
+        "response_readback": 1.755768,
+        "final_check": 1e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    },
+    {
+      "call_index": 2,
+      "stage": "transformation_rule",
+      "target_ids": [
+        "DISPLAY_NAME",
+        "FIRM_VALUE",
+        "OWNERNAME",
+        "VALUE_CASE"
+      ],
+      "phase_started_at": {
+        "snapshot_write": 1794450226.993369,
+        "request_write": 1794450226.9935842,
+        "request_readback": 1794450228.74281,
+        "admission_wait": 1794450231.64015,
+        "permit_renewal": 1794450237.215455,
+        "lifecycle_bind": 1794450237.2154791,
+        "thread_create": 1794450237.2155159,
+        "thread_persist": 1794450237.5466108,
+        "model_run": 1794450240.369759,
+        "admission_cleanup": 1794450257.573934,
+        "response_write": 1794450261.176627,
+        "response_readback": 1794450263.0193841,
+        "final_check": 1794450264.868182
+      },
+      "control_session_wait_seconds": 0.549042,
+      "runtime_phase": "final_check",
+      "runtime_attempts": 1,
+      "runtime_seconds": 37.874592,
+      "phase_seconds": {
+        "snapshot_write": 0.00022,
+        "request_write": 1.749214,
+        "request_readback": 2.897314,
+        "admission_wait": 5.575277,
+        "permit_renewal": 2.6e-05,
+        "lifecycle_bind": 3.7e-05,
+        "thread_create": 0.331091,
+        "thread_persist": 2.823127,
+        "model_run": 17.204067,
+        "admission_cleanup": 3.602668,
+        "response_write": 1.842748,
+        "response_readback": 1.848789,
+        "final_check": 1.5e-05
+      },
+      "thread_post_attempts": 1,
+      "model_post_attempts": 1,
+      "terminal_responses": 1,
+      "archived_responses": 1
+    }
+  ],
+  "fir_attribution": {
+    "ID": {
+      "supported_recipe_ids": [],
+      "backend_inferred_recipe_ids": []
+    },
+    "DISPLAY_NAME": {
+      "supported_recipe_ids": [
+        "tmp_c253efd03bbd4e51ac3dbc9a"
+      ],
+      "backend_inferred_recipe_ids": []
+    },
+    "FIRM_VALUE": {
+      "supported_recipe_ids": [],
+      "backend_inferred_recipe_ids": []
+    },
+    "VALUE_CASE": {
+      "supported_recipe_ids": [],
+      "backend_inferred_recipe_ids": []
+    },
+    "OWNERNAME": {
+      "supported_recipe_ids": [],
+      "backend_inferred_recipe_ids": []
+    }
+  },
+  "mapping_evidence": {
+    "ID": {
+      "used_learning_ids": [],
+      "used_inference_ids": [],
+      "used_recommendation_ids": [],
+      "confidence_score": 0.0,
+      "confidence_provenance": {}
+    },
+    "DISPLAY_NAME": {
+      "used_learning_ids": [
+        "tmp_c253efd03bbd4e51ac3dbc9a"
+      ],
+      "used_inference_ids": [
+        "tmp_c253efd03bbd4e51ac3dbc9a"
+      ],
+      "used_recommendation_ids": [],
+      "confidence_score": 0.88,
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 1.0,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": 1.0,
+            "applicable": true
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 1,
+        "applicable_cited_recipe_count": 1,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.95,
+        "model_score": 0.88,
+        "source_model_score": 0.9,
+        "transformation_model_score": 0.88
+      }
+    },
+    "FIRM_VALUE": {
+      "used_learning_ids": [],
+      "used_inference_ids": [],
+      "used_recommendation_ids": [],
+      "confidence_score": 0.95,
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      }
+    },
+    "VALUE_CASE": {
+      "used_learning_ids": [],
+      "used_inference_ids": [],
+      "used_recommendation_ids": [],
+      "confidence_score": 0.85,
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.85,
+        "source_model_score": 0.85,
+        "transformation_model_score": 0.85
+      }
+    },
+    "OWNERNAME": {
+      "used_learning_ids": [],
+      "used_inference_ids": [],
+      "used_recommendation_ids": [],
+      "confidence_score": 0.79,
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.0,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": null,
+            "applicable": false
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 0.79,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.4167,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      }
+    }
+  },
+  "actual_model_post_attempts": 2,
+  "evidence_review_model_posts": 0,
+  "actual_thread_post_attempts": 2,
+  "transport_retries": 0,
+  "full_mapping": false,
+  "batch_dispatch": {
+    "attribute_count": 5,
+    "batch_count": 1,
+    "batch_size": 16,
+    "batch_sizes": [
+      4
+    ],
+    "batching_mode": "fast_pending_targets_v2",
+    "max_in_flight": 12,
+    "resumed_batch_indices": [],
+    "failed_batches": [],
+    "pending_attribute_count": 4,
+    "preserved_attribute_count": 1
+  },
+  "completed_batch_indices": [
+    0
+  ],
+  "batch_results": [
+    {
+      "targets": [
+        {
+          "target": "DISPLAY_NAME",
+          "snapshot_hash": "14f8f254f948c86174ce0d084e6ca0f30eb0555a52d9c4e6ed8b0b63a75c4592",
+          "evidence_ids": [
+            "tmp_c253efd03bbd4e51ac3dbc9a"
+          ],
+          "retrieval_diagnostics": {
+            "status": "available"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": null,
+            "transformation_validated": false
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "FIRM_VALUE",
+          "snapshot_hash": "14f8f254f948c86174ce0d084e6ca0f30eb0555a52d9c4e6ed8b0b63a75c4592",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": null,
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "VALUE_CASE",
+          "snapshot_hash": "14f8f254f948c86174ce0d084e6ca0f30eb0555a52d9c4e6ed8b0b63a75c4592",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": null,
+            "transformation_validated": false
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        },
+        {
+          "target": "OWNERNAME",
+          "snapshot_hash": "14f8f254f948c86174ce0d084e6ca0f30eb0555a52d9c4e6ed8b0b63a75c4592",
+          "evidence_ids": [],
+          "retrieval_diagnostics": {
+            "status": "no_match"
+          },
+          "coverage": {
+            "source_inventory_indexed": true,
+            "learning_evidence_discovered": true,
+            "cte_contract_validated": true,
+            "model_decision_calls": 1,
+            "next_source_page": null,
+            "transformation_validated": true
+          },
+          "outcome_code": "grounded",
+          "recovery_code": null,
+          "status": "grounded"
+        }
+      ],
+      "model_call_count": 1,
+      "failure": null,
+      "warnings": [
+        {
+          "code": "auto_map_read_receipt_review",
+          "message": "Precedents were supplied without a precedent_decision",
+          "field": "DISPLAY_NAME"
+        },
+        {
+          "code": "auto_map_read_receipt_review",
+          "message": "No valid packet citation; human review required",
+          "field": "OWNERNAME"
+        },
+        {
+          "code": "AUTO_MAP_EVIDENCE_REVIEW_REQUIRED",
+          "message": "This mapping requires human review of packet evidence and citation receipts.",
+          "field": "DISPLAY_NAME"
+        },
+        {
+          "code": "AUTO_MAP_EVIDENCE_REVIEW_REQUIRED",
+          "message": "This mapping requires human review of packet evidence and citation receipts.",
+          "field": "OWNERNAME"
+        }
+      ]
+    }
+  ],
+  "source_table": "FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.MIXED_SOURCE",
+  "semantic_registry": "FOCUS_DB_2.STTM_MCP.SEM_NATIVE_VIEWS",
+  "requested_targets": [
+    "ID",
+    "DISPLAY_NAME",
+    "FIRM_VALUE",
+    "VALUE_CASE",
+    "OWNERNAME"
+  ],
+  "elapsed_seconds": 92.2,
+  "proposals": 1,
+  "unresolved": 4,
+  "selected_sources": {
+    "ID": [],
+    "DISPLAY_NAME": [
+      "mixed_source_bys7ue.\"NAME\""
+    ],
+    "FIRM_VALUE": [],
+    "VALUE_CASE": [],
+    "OWNERNAME": []
+  },
+  "unresolved_reasons": {
+    "ID": null,
+    "FIRM_VALUE": null,
+    "VALUE_CASE": null,
+    "OWNERNAME": null
+  },
+  "fast_status": {
+    "version": "v1",
+    "warnings": [
+      {
+        "code": "auto_map_read_receipt_review",
+        "message": "Precedents were supplied without a precedent_decision",
+        "field": "DISPLAY_NAME"
+      },
+      {
+        "code": "auto_map_read_receipt_review",
+        "message": "No valid packet citation; human review required",
+        "field": "OWNERNAME"
+      },
+      {
+        "code": "AUTO_MAP_EVIDENCE_REVIEW_REQUIRED",
+        "message": "This mapping requires human review of packet evidence and citation receipts.",
+        "field": "DISPLAY_NAME"
+      },
+      {
+        "code": "AUTO_MAP_EVIDENCE_REVIEW_REQUIRED",
+        "message": "This mapping requires human review of packet evidence and citation receipts.",
+        "field": "OWNERNAME"
+      }
+    ],
+    "exhaustive": false,
+    "scan_model_calls": 0,
+    "reducer_model_calls": 0,
+    "global_admission": true,
+    "admission": "durable_global_pool",
+    "deadline_at": "2026-11-12T02:32:55.183680+00:00",
+    "validation_reserve_seconds": 20,
+    "unscanned_groups": [],
+    "planned_groups": [
+      "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.LOGICAL_IDENTITY_TARGET",
+      "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.MIXED_SOURCE"
+    ],
+    "admitted_groups": [
+      "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.LOGICAL_IDENTITY_TARGET",
+      "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.MIXED_SOURCE"
+    ],
+    "peak_message_chars": 35733,
+    "soft_budget_exceeded": false,
+    "soft_message_chars": 50000,
+    "hard_message_chars": 180000,
+    "hard_message_bytes": 180000,
+    "omitted_target_groups": [],
+    "admission_events": [
+      {
+        "stage": "packing",
+        "target_count": 4,
+        "source_count": 3,
+        "chars": 35572,
+        "bytes": 35572,
+        "accepted": true
+      },
+      {
+        "stage": "packing",
+        "target_count": 4,
+        "source_count": 3,
+        "chars": 35696,
+        "bytes": 35696,
+        "accepted": true
+      }
+    ],
+    "source_admission": {
+      "DISPLAY_NAME": [
+        {
+          "group": "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.MIXED_SOURCE",
+          "rank": 0,
+          "score": 3,
+          "eligible_members": 3,
+          "admitted_members": 3,
+          "shown_members": 3,
+          "status": "admitted_or_partial"
+        }
+      ],
+      "FIRM_VALUE": [
+        {
+          "group": "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.MIXED_SOURCE",
+          "rank": 0,
+          "score": 3,
+          "eligible_members": 3,
+          "admitted_members": 3,
+          "shown_members": 3,
+          "status": "admitted_or_partial"
+        }
+      ],
+      "OWNERNAME": [
+        {
+          "group": "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.MIXED_SOURCE",
+          "rank": 0,
+          "score": 3,
+          "eligible_members": 3,
+          "admitted_members": 3,
+          "shown_members": 3,
+          "status": "admitted_or_partial"
+        }
+      ],
+      "VALUE_CASE": [
+        {
+          "group": "table:FFP_HDP_CRM_MIG_DB_DEV.SCH_AUTOMAP_ACCEPTANCE_4FE4D80C42C7.MIXED_SOURCE",
+          "rank": 0,
+          "score": 3,
+          "eligible_members": 3,
+          "admitted_members": 3,
+          "shown_members": 3,
+          "status": "admitted_or_partial"
+        }
+      ]
+    },
+    "context_manifest": {
+      "trimmed_sections": [],
+      "budget_bytes": 80000,
+      "section_bytes": {
+        "protocol": 23,
+        "data": 2808,
+        "context": 30569,
+        "retrieved_auto_map_context": 8845,
+        "batch_evidence_deficits": 2,
+        "warnings": 2,
+        "instructions": 4393,
+        "evidence_read_response_example": 436,
+        "response_schema_example": 833
+      }
+    },
+    "shown_source_counts": {
+      "DISPLAY_NAME": 3,
+      "FIRM_VALUE": 3,
+      "VALUE_CASE": 3,
+      "OWNERNAME": 3
+    },
+    "evidence_review_calls": 0,
+    "evidence_blocks": {
+      "total": 0,
+      "reviewed": 0,
+      "pending": 0
+    }
+  },
+  "validation_errors": {
+    "ID": [],
+    "DISPLAY_NAME": [],
+    "FIRM_VALUE": [],
+    "VALUE_CASE": [],
+    "OWNERNAME": []
+  },
+  "validation_status": {
+    "ID": null,
+    "DISPLAY_NAME": "valid",
+    "FIRM_VALUE": "valid",
+    "VALUE_CASE": "valid",
+    "OWNERNAME": "valid"
+  },
+  "review_warning_codes": [
+    "AUTO_MAP_EVIDENCE_REVIEW_REQUIRED",
+    "auto_map_read_receipt_review"
+  ],
+  "model_call_count": 1,
+  "identity_sources_correct": false,
+  "execution_occupied_after": 0,
+  "old_quarantines_unchanged": true,
+  "fir_recipe_used": true,
+  "output_matches_expected": true,
+  "baseline_preserved": true,
+  "confidence_scores": {
+    "DISPLAY_NAME": 0.88,
+    "FIRM_VALUE": 0.95,
+    "VALUE_CASE": 0.85,
+    "OWNERNAME": 0.79
+  },
+  "mixed_mapping_definitions": {
+    "ID": {
+      "original_confidence_score": null,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": null,
+      "confidence_provenance": {},
+      "rule_candidate_id": null,
+      "rule_stage": null,
+      "rule_stage_reason": null,
+      "rule_definition_hash": null,
+      "source_attributes": [],
+      "confidence_score": 0.0,
+      "confidence_reason": "Current definition retained, not a new mapping or execution approval.",
+      "candidate_source_attributes": [],
+      "unmatched_reason": null,
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": null,
+      "preprocessing_nl_rule": null,
+      "processing_order": null,
+      "description": "See context.workspace_context and meta.automap_baseline_preservation.",
+      "used_inference_ids": [],
+      "used_recommendation_ids": [],
+      "used_learning_ids": [],
+      "mapping_mode": "source",
+      "constant_value": null,
+      "attribute_name": null,
+      "source_dependencies": [],
+      "value_binding_ids": [],
+      "transformation_classification": "reused",
+      "decision_basis": {},
+      "rule_intent": null,
+      "admitted_source_attributes": [],
+      "precedent_reason": null,
+      "precedent_decision": null,
+      "pattern_decision": null,
+      "precedent_mapping_id": null,
+      "override_evidence": [],
+      "candidates": [],
+      "selected_candidate_id": null,
+      "draft_candidate_id": null,
+      "suggestions": []
+    },
+    "DISPLAY_NAME": {
+      "original_confidence_score": 0.9,
+      "transformation_confidence_score": 0.88,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 1.0,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": 1.0,
+            "applicable": true
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 1,
+        "required_sources": 1,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 1,
+        "applicable_cited_recipe_count": 1,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.95,
+        "model_score": 0.88,
+        "source_model_score": 0.9,
+        "transformation_model_score": 0.88
+      },
+      "rule_candidate_id": "ce06bd91e41965c0fc038c1093def9a51ca79cc67f67b7fba711244ab17b30d4",
+      "rule_stage": "rule_complete",
+      "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+      "rule_definition_hash": "724a1a8516dad4b4186ee0382fd5fb3c29ae741f17c2e022cb06cb515f20bb6e",
+      "source_attributes": [
+        "mixed_source_bys7ue.\"NAME\""
+      ],
+      "confidence_score": 0.88,
+      "confidence_reason": "Validated FIR pattern (tmp_c253efd03bbd4e51ac3dbc9a) supplies the expression $FirmPrefix || COALESCE(TRIM(src.NAME), 'Unknown'). The source column NAME is available and typed VARCHAR. The firm-prefix Value is resolved. Pattern validation status is confirmed.",
+      "candidate_source_attributes": [],
+      "unmatched_reason": null,
+      "preprocessing_rule": "$FirmPrefix || COALESCE(TRIM(mixed_source_bys7ue.\"NAME\"), 'Unknown')",
+      "preprocessing_rule_type": "Custom",
+      "preprocessing_nl_rule": "Adds the approved firm prefix to the trimmed contact name and uses 'Unknown' when the name is null.",
+      "processing_order": null,
+      "description": null,
+      "used_inference_ids": [
+        "tmp_c253efd03bbd4e51ac3dbc9a"
+      ],
+      "used_recommendation_ids": [],
+      "used_learning_ids": [
+        "tmp_c253efd03bbd4e51ac3dbc9a"
+      ],
+      "mapping_mode": "source",
+      "constant_value": null,
+      "attribute_name": null,
+      "source_dependencies": [
+        "mixed_source_bys7ue.\"NAME\""
+      ],
+      "value_binding_ids": [
+        "$FirmPrefix"
+      ],
+      "transformation_classification": "complex",
+      "decision_basis": {
+        "citations": [
+          "fir:tmp_c253efd03bbd4e51ac3dbc9a",
+          "src:mixed_source_bys7ue.\"NAME\"",
+          "val:$FirmPrefix"
+        ],
+        "semantic_reason": "The target DISPLAY_NAME requires a concatenated identifier. The validated recipe prepends the approved firm prefix to the trimmed contact name, with null-name fallback to 'Unknown'. This matches the logical target contract."
+      },
+      "rule_intent": {
+        "description": "Return firm-prefixed display name: $FirmPrefix concatenated with COALESCE(TRIM(src.NAME), 'Unknown')",
+        "required_columns": [
+          "mixed_source_bys7ue.\"NAME\""
+        ]
+      },
+      "admitted_source_attributes": [
+        "mixed_source_bys7ue.\"NAME\"",
+        "mixed_source_bys7ue.\"ID\"",
+        "mixed_source_bys7ue.\"ACTIVE\""
+      ],
+      "precedent_reason": "Published pattern is validated and directly applicable to current admitted source bindings.",
+      "precedent_decision": null,
+      "pattern_decision": "accept_exact_precedent",
+      "precedent_mapping_id": null,
+      "override_evidence": [],
+      "candidates": [
+        {
+          "original_confidence_score": 0.9,
+          "transformation_confidence_score": 0.88,
+          "confidence_policy_version": "evidence-v1",
+          "confidence_provenance": {
+            "method": "weighted_observed_evidence",
+            "components": {
+              "meaning": {
+                "weight": 0.3,
+                "support": 1.0,
+                "applicable": true
+              },
+              "bindings": {
+                "weight": 0.25,
+                "support": 1.0,
+                "applicable": true
+              },
+              "definition": {
+                "weight": 0.2,
+                "support": 1.0,
+                "applicable": true
+              },
+              "history": {
+                "weight": 0.15,
+                "support": 1.0,
+                "applicable": true
+              },
+              "compatibility": {
+                "weight": 0.1,
+                "support": 0.5,
+                "applicable": true
+              }
+            },
+            "resolved_sources": 1,
+            "required_sources": 1,
+            "resolved_values": 1,
+            "required_values": 1,
+            "trusted_recipe_count": 1,
+            "applicable_cited_recipe_count": 1,
+            "cap": 1.0,
+            "score_source": "model_with_backend_caps",
+            "evidence_estimate": 0.95,
+            "model_score": 0.88,
+            "source_model_score": 0.9,
+            "transformation_model_score": 0.88
+          },
+          "rule_candidate_id": "ce06bd91e41965c0fc038c1093def9a51ca79cc67f67b7fba711244ab17b30d4",
+          "rule_stage": "rule_complete",
+          "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+          "rule_definition_hash": "724a1a8516dad4b4186ee0382fd5fb3c29ae741f17c2e022cb06cb515f20bb6e",
+          "source_attributes": [
+            "mixed_source_bys7ue.\"NAME\""
+          ],
+          "confidence_score": 0.88,
+          "confidence_reason": "Validated FIR pattern (tmp_c253efd03bbd4e51ac3dbc9a) supplies the expression $FirmPrefix || COALESCE(TRIM(src.NAME), 'Unknown'). The source column NAME is available and typed VARCHAR. The firm-prefix Value is resolved. Pattern validation status is confirmed.",
+          "candidate_source_attributes": [],
+          "unmatched_reason": null,
+          "preprocessing_rule": "$FirmPrefix || COALESCE(TRIM(mixed_source_bys7ue.\"NAME\"), 'Unknown')",
+          "preprocessing_rule_type": "Custom",
+          "preprocessing_nl_rule": "Adds the approved firm prefix to the trimmed contact name and uses 'Unknown' when the name is null.",
+          "processing_order": null,
+          "description": null,
+          "used_inference_ids": [
+            "tmp_c253efd03bbd4e51ac3dbc9a"
+          ],
+          "used_recommendation_ids": [],
+          "used_learning_ids": [
+            "tmp_c253efd03bbd4e51ac3dbc9a"
+          ],
+          "mapping_mode": "source",
+          "constant_value": null,
+          "attribute_name": null,
+          "source_dependencies": [
+            "mixed_source_bys7ue.\"NAME\""
+          ],
+          "value_binding_ids": [
+            "$FirmPrefix"
+          ],
+          "transformation_classification": "complex",
+          "decision_basis": {
+            "citations": [
+              "fir:tmp_c253efd03bbd4e51ac3dbc9a",
+              "src:mixed_source_bys7ue.\"NAME\"",
+              "val:$FirmPrefix"
+            ],
+            "semantic_reason": "The target DISPLAY_NAME requires a concatenated identifier. The validated recipe prepends the approved firm prefix to the trimmed contact name, with null-name fallback to 'Unknown'. This matches the logical target contract."
+          },
+          "rule_intent": {
+            "description": "Return firm-prefixed display name: $FirmPrefix concatenated with COALESCE(TRIM(src.NAME), 'Unknown')",
+            "required_columns": [
+              "mixed_source_bys7ue.\"NAME\""
+            ]
+          },
+          "admitted_source_attributes": [
+            "mixed_source_bys7ue.\"NAME\"",
+            "mixed_source_bys7ue.\"ID\"",
+            "mixed_source_bys7ue.\"ACTIVE\""
+          ],
+          "precedent_reason": "Published pattern is validated and directly applicable to current admitted source bindings.",
+          "precedent_decision": null,
+          "pattern_decision": "accept_exact_precedent",
+          "precedent_mapping_id": null,
+          "override_evidence": [],
+          "adjusted_confidence_score": 0.88,
+          "scoring_issues": [],
+          "scoring_policy_version": "draft-caps-v1",
+          "candidate_id": "8f52e85572249aa765ca2ef1",
+          "validation_status": "valid",
+          "validation_errors": [],
+          "warnings": []
+        },
+        {
+          "original_confidence_score": 0.9,
+          "transformation_confidence_score": null,
+          "confidence_policy_version": "evidence-v1",
+          "confidence_provenance": {
+            "method": "weighted_observed_evidence",
+            "components": {
+              "meaning": {
+                "weight": 0.3,
+                "support": 1.0,
+                "applicable": true
+              },
+              "bindings": {
+                "weight": 0.25,
+                "support": 1.0,
+                "applicable": true
+              },
+              "definition": {
+                "weight": 0.2,
+                "support": 0.5,
+                "applicable": true
+              },
+              "history": {
+                "weight": 0.15,
+                "support": 1.0,
+                "applicable": true
+              },
+              "compatibility": {
+                "weight": 0.1,
+                "support": 0.5,
+                "applicable": true
+              }
+            },
+            "resolved_sources": 1,
+            "required_sources": 1,
+            "resolved_values": 1,
+            "required_values": 1,
+            "trusted_recipe_count": 1,
+            "applicable_cited_recipe_count": 1,
+            "cap": 0.49,
+            "score_source": "model_with_backend_caps",
+            "evidence_estimate": 0.85,
+            "model_score": 0.9,
+            "source_model_score": 0.9,
+            "transformation_model_score": null
+          },
+          "rule_candidate_id": null,
+          "rule_stage": null,
+          "rule_stage_reason": null,
+          "rule_definition_hash": null,
+          "source_attributes": [
+            "mixed_source_bys7ue.\"NAME\""
+          ],
+          "confidence_score": 0.49,
+          "confidence_reason": "Validated FIR pattern (tmp_c253efd03bbd4e51ac3dbc9a) supplies the expression $FirmPrefix || COALESCE(TRIM(src.NAME), 'Unknown'). The source column NAME is available and typed VARCHAR. The firm-prefix Value is resolved. Pattern validation status is confirmed.",
+          "candidate_source_attributes": [],
+          "unmatched_reason": null,
+          "preprocessing_rule": null,
+          "preprocessing_rule_type": "Direct",
+          "preprocessing_nl_rule": "Prepend approved $FirmPrefix to TRIM(NAME); replace NULL name with 'Unknown'. Follow the retrieved validated FIR recipe.",
+          "processing_order": null,
+          "description": null,
+          "used_inference_ids": [],
+          "used_recommendation_ids": [],
+          "used_learning_ids": [
+            "tmp_c253efd03bbd4e51ac3dbc9a"
+          ],
+          "mapping_mode": "source",
+          "constant_value": null,
+          "attribute_name": null,
+          "source_dependencies": [
+            "mixed_source_bys7ue.\"NAME\""
+          ],
+          "value_binding_ids": [
+            "$FirmPrefix"
+          ],
+          "transformation_classification": "complex",
+          "decision_basis": {
+            "citations": [
+              "fir:tmp_c253efd03bbd4e51ac3dbc9a",
+              "src:mixed_source_bys7ue.\"NAME\"",
+              "val:$FirmPrefix"
+            ],
+            "semantic_reason": "The target DISPLAY_NAME requires a concatenated identifier. The validated recipe prepends the approved firm prefix to the trimmed contact name, with null-name fallback to 'Unknown'. This matches the logical target contract."
+          },
+          "rule_intent": {
+            "description": "Return firm-prefixed display name: $FirmPrefix concatenated with COALESCE(TRIM(src.NAME), 'Unknown')",
+            "required_columns": [
+              "mixed_source_bys7ue.\"NAME\""
+            ]
+          },
+          "admitted_source_attributes": [
+            "mixed_source_bys7ue.\"NAME\"",
+            "mixed_source_bys7ue.\"ID\"",
+            "mixed_source_bys7ue.\"ACTIVE\""
+          ],
+          "precedent_reason": "Published pattern is validated and directly applicable to current admitted source bindings.",
+          "precedent_decision": null,
+          "pattern_decision": "accept_exact_precedent",
+          "precedent_mapping_id": null,
+          "override_evidence": [],
+          "adjusted_confidence_score": 0.49,
+          "scoring_issues": [
+            {
+              "code": "capture_evidence",
+              "message": "Precedents were supplied without a precedent_decision",
+              "category": "evidence",
+              "severity": "warning"
+            },
+            {
+              "code": "candidate_sql",
+              "message": "A complete transformation rule is required.",
+              "category": "sql",
+              "severity": "error"
+            }
+          ],
+          "scoring_policy_version": "draft-caps-v1",
+          "candidate_id": "2ec5105c53b5f298c7baf86e",
+          "validation_status": "invalid",
+          "validation_errors": [
+            "A complete transformation rule is required."
+          ],
+          "warnings": []
+        }
+      ],
+      "selected_candidate_id": "8f52e85572249aa765ca2ef1",
+      "draft_candidate_id": "8f52e85572249aa765ca2ef1",
+      "suggestions": []
+    },
+    "FIRM_VALUE": {
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_candidate_id": "bc6945eb48284e991f13ce729167effb15fbd73b08f15aafa9414b8cfb46aa77",
+      "rule_stage": "value",
+      "rule_stage_reason": "Direct constant or Firm Value assignment; no custom rule is required.",
+      "rule_definition_hash": null,
+      "source_attributes": [],
+      "confidence_score": 0.95,
+      "confidence_reason": "The target FIRM_VALUE receives the approved project-specific Firm Value. The binding firm-prefix is resolved with value $FirmPrefix. This is a direct approved assignment with no source-column dependency.",
+      "candidate_source_attributes": [],
+      "unmatched_reason": null,
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Value",
+      "preprocessing_nl_rule": null,
+      "processing_order": null,
+      "description": null,
+      "used_inference_ids": [],
+      "used_recommendation_ids": [],
+      "used_learning_ids": [],
+      "mapping_mode": "attribute",
+      "constant_value": "$FirmPrefix",
+      "attribute_name": "FirmPrefix",
+      "source_dependencies": [],
+      "value_binding_ids": [
+        "$FirmPrefix"
+      ],
+      "transformation_classification": "value",
+      "decision_basis": {
+        "citations": [
+          "val:$FirmPrefix"
+        ],
+        "semantic_reason": "The target requires the current project's approved firm-prefix value. Mapping mode is attribute (Value-only, no source columns). No transformation is required."
+      },
+      "rule_intent": null,
+      "admitted_source_attributes": [
+        "mixed_source_bys7ue.\"NAME\"",
+        "mixed_source_bys7ue.\"ID\"",
+        "mixed_source_bys7ue.\"ACTIVE\""
+      ],
+      "precedent_reason": null,
+      "precedent_decision": null,
+      "pattern_decision": null,
+      "precedent_mapping_id": null,
+      "override_evidence": [],
+      "candidates": [
+        {
+          "original_confidence_score": 0.95,
+          "transformation_confidence_score": null,
+          "confidence_policy_version": "evidence-v1",
+          "confidence_provenance": {
+            "method": "weighted_observed_evidence",
+            "components": {
+              "meaning": {
+                "weight": 0.3,
+                "support": 0.5,
+                "applicable": true
+              },
+              "bindings": {
+                "weight": 0.25,
+                "support": 1.0,
+                "applicable": true
+              },
+              "definition": {
+                "weight": 0.2,
+                "support": 1.0,
+                "applicable": true
+              },
+              "history": {
+                "weight": 0.15,
+                "support": null,
+                "applicable": false
+              },
+              "compatibility": {
+                "weight": 0.1,
+                "support": 0.5,
+                "applicable": true
+              }
+            },
+            "resolved_sources": 0,
+            "required_sources": 0,
+            "resolved_values": 1,
+            "required_values": 1,
+            "trusted_recipe_count": 0,
+            "applicable_cited_recipe_count": 0,
+            "cap": 1.0,
+            "score_source": "model_with_backend_caps",
+            "evidence_estimate": 0.7647,
+            "model_score": 0.95,
+            "source_model_score": 0.95,
+            "transformation_model_score": null
+          },
+          "rule_candidate_id": "bc6945eb48284e991f13ce729167effb15fbd73b08f15aafa9414b8cfb46aa77",
+          "rule_stage": "value",
+          "rule_stage_reason": "Direct constant or Firm Value assignment; no custom rule is required.",
+          "rule_definition_hash": null,
+          "source_attributes": [],
+          "confidence_score": 0.95,
+          "confidence_reason": "The target FIRM_VALUE receives the approved project-specific Firm Value. The binding firm-prefix is resolved with value $FirmPrefix. This is a direct approved assignment with no source-column dependency.",
+          "candidate_source_attributes": [],
+          "unmatched_reason": null,
+          "preprocessing_rule": null,
+          "preprocessing_rule_type": "Value",
+          "preprocessing_nl_rule": null,
+          "processing_order": null,
+          "description": null,
+          "used_inference_ids": [],
+          "used_recommendation_ids": [],
+          "used_learning_ids": [],
+          "mapping_mode": "attribute",
+          "constant_value": "$FirmPrefix",
+          "attribute_name": "FirmPrefix",
+          "source_dependencies": [],
+          "value_binding_ids": [
+            "$FirmPrefix"
+          ],
+          "transformation_classification": "value",
+          "decision_basis": {
+            "citations": [
+              "val:$FirmPrefix"
+            ],
+            "semantic_reason": "The target requires the current project's approved firm-prefix value. Mapping mode is attribute (Value-only, no source columns). No transformation is required."
+          },
+          "rule_intent": null,
+          "admitted_source_attributes": [
+            "mixed_source_bys7ue.\"NAME\"",
+            "mixed_source_bys7ue.\"ID\"",
+            "mixed_source_bys7ue.\"ACTIVE\""
+          ],
+          "precedent_reason": null,
+          "precedent_decision": null,
+          "pattern_decision": null,
+          "precedent_mapping_id": null,
+          "override_evidence": [],
+          "adjusted_confidence_score": 0.95,
+          "scoring_issues": [],
+          "scoring_policy_version": "draft-caps-v1",
+          "candidate_id": "0ed58063eb47f0a545eff10c",
+          "validation_status": "valid",
+          "validation_errors": [],
+          "warnings": []
+        }
+      ],
+      "selected_candidate_id": "0ed58063eb47f0a545eff10c",
+      "draft_candidate_id": "0ed58063eb47f0a545eff10c",
+      "suggestions": []
+    },
+    "VALUE_CASE": {
+      "original_confidence_score": 0.85,
+      "transformation_confidence_score": 0.85,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.5,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": 1.0,
+            "applicable": true
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 1,
+        "required_values": 1,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 1.0,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.7647,
+        "model_score": 0.85,
+        "source_model_score": 0.85,
+        "transformation_model_score": 0.85
+      },
+      "rule_candidate_id": "a6297f19096646f0ef511c7082337ffe80a3570c9b61f60f66ebd63ad34d1db7",
+      "rule_stage": "rule_complete",
+      "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+      "rule_definition_hash": "56dc846ff5690964283f9be9fd9418c6aeee733e53a8a558425b4df45d3eda38",
+      "source_attributes": [],
+      "confidence_score": 0.85,
+      "confidence_reason": "The custom rule uses only the approved $FirmPrefix Value. The CASE expression is deterministic and references no source columns. Confidence is slightly reduced pending backend rule compilation and validation.",
+      "candidate_source_attributes": [],
+      "unmatched_reason": null,
+      "preprocessing_rule": "CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END",
+      "preprocessing_rule_type": "Custom",
+      "preprocessing_nl_rule": "Labels the record 'Test firm' when the approved firm prefix is 'TEST-' and 'Other firm' for any other prefix.",
+      "processing_order": null,
+      "description": null,
+      "used_inference_ids": [],
+      "used_recommendation_ids": [],
+      "used_learning_ids": [],
+      "mapping_mode": "source",
+      "constant_value": null,
+      "attribute_name": null,
+      "source_dependencies": [],
+      "value_binding_ids": [
+        "$FirmPrefix"
+      ],
+      "transformation_classification": "complex",
+      "decision_basis": {
+        "citations": [
+          "val:$FirmPrefix"
+        ],
+        "semantic_reason": "The target VALUE_CASE requires a business-logic transformation that categorizes records based on the firm prefix. The rule CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END uses only approved Firm Values; no source columns are required."
+      },
+      "rule_intent": {
+        "description": "CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END",
+        "required_columns": []
+      },
+      "admitted_source_attributes": [
+        "mixed_source_bys7ue.\"NAME\"",
+        "mixed_source_bys7ue.\"ID\"",
+        "mixed_source_bys7ue.\"ACTIVE\""
+      ],
+      "precedent_reason": null,
+      "precedent_decision": null,
+      "pattern_decision": null,
+      "precedent_mapping_id": null,
+      "override_evidence": [],
+      "candidates": [
+        {
+          "original_confidence_score": 0.85,
+          "transformation_confidence_score": 0.85,
+          "confidence_policy_version": "evidence-v1",
+          "confidence_provenance": {
+            "method": "weighted_observed_evidence",
+            "components": {
+              "meaning": {
+                "weight": 0.3,
+                "support": 0.5,
+                "applicable": true
+              },
+              "bindings": {
+                "weight": 0.25,
+                "support": 1.0,
+                "applicable": true
+              },
+              "definition": {
+                "weight": 0.2,
+                "support": 1.0,
+                "applicable": true
+              },
+              "history": {
+                "weight": 0.15,
+                "support": null,
+                "applicable": false
+              },
+              "compatibility": {
+                "weight": 0.1,
+                "support": 0.5,
+                "applicable": true
+              }
+            },
+            "resolved_sources": 0,
+            "required_sources": 0,
+            "resolved_values": 1,
+            "required_values": 1,
+            "trusted_recipe_count": 0,
+            "applicable_cited_recipe_count": 0,
+            "cap": 1.0,
+            "score_source": "model_with_backend_caps",
+            "evidence_estimate": 0.7647,
+            "model_score": 0.85,
+            "source_model_score": 0.85,
+            "transformation_model_score": 0.85
+          },
+          "rule_candidate_id": "a6297f19096646f0ef511c7082337ffe80a3570c9b61f60f66ebd63ad34d1db7",
+          "rule_stage": "rule_complete",
+          "rule_stage_reason": "Custom expression completed by AGT_TRANSFORMATION_RULE.",
+          "rule_definition_hash": "56dc846ff5690964283f9be9fd9418c6aeee733e53a8a558425b4df45d3eda38",
+          "source_attributes": [],
+          "confidence_score": 0.85,
+          "confidence_reason": "The custom rule uses only the approved $FirmPrefix Value. The CASE expression is deterministic and references no source columns. Confidence is slightly reduced pending backend rule compilation and validation.",
+          "candidate_source_attributes": [],
+          "unmatched_reason": null,
+          "preprocessing_rule": "CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END",
+          "preprocessing_rule_type": "Custom",
+          "preprocessing_nl_rule": "Labels the record 'Test firm' when the approved firm prefix is 'TEST-' and 'Other firm' for any other prefix.",
+          "processing_order": null,
+          "description": null,
+          "used_inference_ids": [],
+          "used_recommendation_ids": [],
+          "used_learning_ids": [],
+          "mapping_mode": "source",
+          "constant_value": null,
+          "attribute_name": null,
+          "source_dependencies": [],
+          "value_binding_ids": [
+            "$FirmPrefix"
+          ],
+          "transformation_classification": "complex",
+          "decision_basis": {
+            "citations": [
+              "val:$FirmPrefix"
+            ],
+            "semantic_reason": "The target VALUE_CASE requires a business-logic transformation that categorizes records based on the firm prefix. The rule CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END uses only approved Firm Values; no source columns are required."
+          },
+          "rule_intent": {
+            "description": "CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END",
+            "required_columns": []
+          },
+          "admitted_source_attributes": [
+            "mixed_source_bys7ue.\"NAME\"",
+            "mixed_source_bys7ue.\"ID\"",
+            "mixed_source_bys7ue.\"ACTIVE\""
+          ],
+          "precedent_reason": null,
+          "precedent_decision": null,
+          "pattern_decision": null,
+          "precedent_mapping_id": null,
+          "override_evidence": [],
+          "adjusted_confidence_score": 0.85,
+          "scoring_issues": [],
+          "scoring_policy_version": "draft-caps-v1",
+          "candidate_id": "d88baeab61f9d137a071376f",
+          "validation_status": "valid",
+          "validation_errors": [],
+          "warnings": []
+        },
+        {
+          "original_confidence_score": 0.85,
+          "transformation_confidence_score": null,
+          "confidence_policy_version": "evidence-v1",
+          "confidence_provenance": {
+            "method": "weighted_observed_evidence",
+            "components": {
+              "meaning": {
+                "weight": 0.3,
+                "support": 0.5,
+                "applicable": true
+              },
+              "bindings": {
+                "weight": 0.25,
+                "support": 1.0,
+                "applicable": true
+              },
+              "definition": {
+                "weight": 0.2,
+                "support": 0.5,
+                "applicable": true
+              },
+              "history": {
+                "weight": 0.15,
+                "support": null,
+                "applicable": false
+              },
+              "compatibility": {
+                "weight": 0.1,
+                "support": 0.5,
+                "applicable": true
+              }
+            },
+            "resolved_sources": 0,
+            "required_sources": 0,
+            "resolved_values": 1,
+            "required_values": 1,
+            "trusted_recipe_count": 0,
+            "applicable_cited_recipe_count": 0,
+            "cap": 0.49,
+            "score_source": "model_with_backend_caps",
+            "evidence_estimate": 0.6471,
+            "model_score": 0.85,
+            "source_model_score": 0.85,
+            "transformation_model_score": null
+          },
+          "rule_candidate_id": null,
+          "rule_stage": null,
+          "rule_stage_reason": null,
+          "rule_definition_hash": null,
+          "source_attributes": [],
+          "confidence_score": 0.49,
+          "confidence_reason": "The custom rule uses only the approved $FirmPrefix Value. The CASE expression is deterministic and references no source columns. Confidence is slightly reduced pending backend rule compilation and validation.",
+          "candidate_source_attributes": [],
+          "unmatched_reason": null,
+          "preprocessing_rule": null,
+          "preprocessing_rule_type": "Direct",
+          "preprocessing_nl_rule": "Return 'Test firm' when $FirmPrefix equals 'TEST-', otherwise return 'Other firm'. Use only the approved Firm Value binding.",
+          "processing_order": null,
+          "description": null,
+          "used_inference_ids": [],
+          "used_recommendation_ids": [],
+          "used_learning_ids": [],
+          "mapping_mode": "source",
+          "constant_value": null,
+          "attribute_name": null,
+          "source_dependencies": [],
+          "value_binding_ids": [
+            "$FirmPrefix"
+          ],
+          "transformation_classification": "complex",
+          "decision_basis": {
+            "citations": [
+              "val:$FirmPrefix"
+            ],
+            "semantic_reason": "The target VALUE_CASE requires a business-logic transformation that categorizes records based on the firm prefix. The rule CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END uses only approved Firm Values; no source columns are required."
+          },
+          "rule_intent": {
+            "description": "CASE WHEN $FirmPrefix = 'TEST-' THEN 'Test firm' ELSE 'Other firm' END",
+            "required_columns": []
+          },
+          "admitted_source_attributes": [
+            "mixed_source_bys7ue.\"NAME\"",
+            "mixed_source_bys7ue.\"ID\"",
+            "mixed_source_bys7ue.\"ACTIVE\""
+          ],
+          "precedent_reason": null,
+          "precedent_decision": null,
+          "pattern_decision": null,
+          "precedent_mapping_id": null,
+          "override_evidence": [],
+          "adjusted_confidence_score": 0.49,
+          "scoring_issues": [
+            {
+              "code": "candidate_sql",
+              "message": "A complete transformation rule is required.",
+              "category": "sql",
+              "severity": "error"
+            }
+          ],
+          "scoring_policy_version": "draft-caps-v1",
+          "candidate_id": "af23d1fd4009cc507d294254",
+          "validation_status": "invalid",
+          "validation_errors": [
+            "A complete transformation rule is required."
+          ],
+          "warnings": []
+        }
+      ],
+      "selected_candidate_id": "d88baeab61f9d137a071376f",
+      "draft_candidate_id": "d88baeab61f9d137a071376f",
+      "suggestions": []
+    },
+    "OWNERNAME": {
+      "original_confidence_score": 0.95,
+      "transformation_confidence_score": null,
+      "confidence_policy_version": "evidence-v1",
+      "confidence_provenance": {
+        "method": "weighted_observed_evidence",
+        "components": {
+          "meaning": {
+            "weight": 0.3,
+            "support": 0.0,
+            "applicable": true
+          },
+          "bindings": {
+            "weight": 0.25,
+            "support": null,
+            "applicable": false
+          },
+          "definition": {
+            "weight": 0.2,
+            "support": 1.0,
+            "applicable": true
+          },
+          "history": {
+            "weight": 0.15,
+            "support": null,
+            "applicable": false
+          },
+          "compatibility": {
+            "weight": 0.1,
+            "support": 0.5,
+            "applicable": true
+          }
+        },
+        "resolved_sources": 0,
+        "required_sources": 0,
+        "resolved_values": 0,
+        "required_values": 0,
+        "trusted_recipe_count": 0,
+        "applicable_cited_recipe_count": 0,
+        "cap": 0.79,
+        "score_source": "model_with_backend_caps",
+        "evidence_estimate": 0.4167,
+        "model_score": 0.95,
+        "source_model_score": 0.95,
+        "transformation_model_score": null
+      },
+      "rule_candidate_id": "68fd21f86be89d8de97596ccf7385c21ad415c6e97b794202a3fc34ffa560cb6",
+      "rule_stage": "value",
+      "rule_stage_reason": "Direct constant or Firm Value assignment; no custom rule is required.",
+      "rule_definition_hash": null,
+      "source_attributes": [],
+      "confidence_score": 0.79,
+      "confidence_reason": "OWNERNAME is explicitly documented as an intentional SQL NULL constant. No source column lookup or owner resolution is applicable. The target specification confirms this is the intended behavior.",
+      "candidate_source_attributes": [],
+      "unmatched_reason": null,
+      "preprocessing_rule": null,
+      "preprocessing_rule_type": "Value",
+      "preprocessing_nl_rule": null,
+      "processing_order": null,
+      "description": null,
+      "used_inference_ids": [],
+      "used_recommendation_ids": [],
+      "used_learning_ids": [],
+      "mapping_mode": "constant",
+      "constant_value": "NULL",
+      "attribute_name": null,
+      "source_dependencies": [],
+      "value_binding_ids": [],
+      "transformation_classification": "direct",
+      "decision_basis": {
+        "citations": [],
+        "semantic_reason": "The target contract specifies intentional NULL; no source or concatenation applies. This is a constant null assignment."
+      },
+      "rule_intent": null,
+      "admitted_source_attributes": [
+        "mixed_source_bys7ue.\"NAME\"",
+        "mixed_source_bys7ue.\"ID\"",
+        "mixed_source_bys7ue.\"ACTIVE\""
+      ],
+      "precedent_reason": null,
+      "precedent_decision": null,
+      "pattern_decision": null,
+      "precedent_mapping_id": null,
+      "override_evidence": [],
+      "candidates": [
+        {
+          "original_confidence_score": 0.95,
+          "transformation_confidence_score": null,
+          "confidence_policy_version": "evidence-v1",
+          "confidence_provenance": {
+            "method": "weighted_observed_evidence",
+            "components": {
+              "meaning": {
+                "weight": 0.3,
+                "support": 0.0,
+                "applicable": true
+              },
+              "bindings": {
+                "weight": 0.25,
+                "support": null,
+                "applicable": false
+              },
+              "definition": {
+                "weight": 0.2,
+                "support": 1.0,
+                "applicable": true
+              },
+              "history": {
+                "weight": 0.15,
+                "support": null,
+                "applicable": false
+              },
+              "compatibility": {
+                "weight": 0.1,
+                "support": 0.5,
+                "applicable": true
+              }
+            },
+            "resolved_sources": 0,
+            "required_sources": 0,
+            "resolved_values": 0,
+            "required_values": 0,
+            "trusted_recipe_count": 0,
+            "applicable_cited_recipe_count": 0,
+            "cap": 0.79,
+            "score_source": "model_with_backend_caps",
+            "evidence_estimate": 0.4167,
+            "model_score": 0.95,
+            "source_model_score": 0.95,
+            "transformation_model_score": null
+          },
+          "rule_candidate_id": "68fd21f86be89d8de97596ccf7385c21ad415c6e97b794202a3fc34ffa560cb6",
+          "rule_stage": "value",
+          "rule_stage_reason": "Direct constant or Firm Value assignment; no custom rule is required.",
+          "rule_definition_hash": null,
+          "source_attributes": [],
+          "confidence_score": 0.79,
+          "confidence_reason": "OWNERNAME is explicitly documented as an intentional SQL NULL constant. No source column lookup or owner resolution is applicable. The target specification confirms this is the intended behavior.",
+          "candidate_source_attributes": [],
+          "unmatched_reason": null,
+          "preprocessing_rule": null,
+          "preprocessing_rule_type": "Value",
+          "preprocessing_nl_rule": null,
+          "processing_order": null,
+          "description": null,
+          "used_inference_ids": [],
+          "used_recommendation_ids": [],
+          "used_learning_ids": [],
+          "mapping_mode": "constant",
+          "constant_value": "NULL",
+          "attribute_name": null,
+          "source_dependencies": [],
+          "value_binding_ids": [],
+          "transformation_classification": "direct",
+          "decision_basis": {
+            "citations": [],
+            "semantic_reason": "The target contract specifies intentional NULL; no source or concatenation applies. This is a constant null assignment."
+          },
+          "rule_intent": null,
+          "admitted_source_attributes": [
+            "mixed_source_bys7ue.\"NAME\"",
+            "mixed_source_bys7ue.\"ID\"",
+            "mixed_source_bys7ue.\"ACTIVE\""
+          ],
+          "precedent_reason": null,
+          "precedent_decision": null,
+          "pattern_decision": null,
+          "precedent_mapping_id": null,
+          "override_evidence": [],
+          "adjusted_confidence_score": 0.79,
+          "scoring_issues": [
+            {
+              "code": "capture_evidence",
+              "message": "No valid packet citation; human review required",
+              "category": "evidence",
+              "severity": "warning"
+            }
+          ],
+          "scoring_policy_version": "draft-caps-v1",
+          "candidate_id": "98bbdcb1961709bedae6f336",
+          "validation_status": "valid",
+          "validation_errors": [],
+          "warnings": []
+        }
+      ],
+      "selected_candidate_id": "98bbdcb1961709bedae6f336",
+      "draft_candidate_id": "98bbdcb1961709bedae6f336",
+      "suggestions": []
+    }
+  },
+  "actual_rule_model_posts": 1,
+  "provider_run_ids": [
+    "20504516173-1343783598386250",
+    "20504516153-1343783598386242"
+  ],
+  "scratch_cleanup": "completed"
+}

@@ -19,7 +19,7 @@ export default function SourceTargetList({
   isSelected,
   onSelect,
 }: SourceTargetListProps) {
-  const { sources, targets } = useSttmBuilderContext();
+  const { sources, targets, drivingTableId } = useSttmBuilderContext();
   const items = type === 'source' ? sources : targets;
 
   const filteredItems = useMemo(() => {
@@ -40,13 +40,12 @@ export default function SourceTargetList({
       return baseItems;
     }
 
-    return [...baseItems].sort((left, right) => {
-      if (left.isSelected === right.isSelected) {
-        return 0;
-      }
-      return left.isSelected ? -1 : 1;
-    });
-  }, [items, searchTerm, type]);
+    // The driving table always comes first; the rest keep their order.
+    return [...baseItems].sort(
+      (left, right) =>
+        Number(right.tableId === drivingTableId) - Number(left.tableId === drivingTableId),
+    );
+  }, [drivingTableId, items, searchTerm, type]);
 
   const orderedIds = useMemo(
     () => filteredItems.map((item) => item.tableId),

@@ -1,18 +1,14 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { AiaBox, AiaButton, AiaCircularProgress, AiaPaper, AiaSwitch, AiaTooltip } from '@/components/ui';
+import { type ReactNode } from 'react';
+import { AiaBox, AiaButton, AiaCircularProgress, AiaPaper } from '@/components/ui';
 import { TOUR_TARGETS } from '@/features/tour/constants/tour-targets';
 
 import { SqlPreviewHeader } from './sql-preview-header';
 import { SqlPreviewSqlBlock } from './sql-preview-sql-block';
 import { SQL_PREVIEW_WORKSPACE_BG } from './sql-preview-styles';
-import { readablePreviewSql } from '@/features/sttm/mapping/relation-alias';
 
 export type MappingSqlPreviewProps = {
-  autoCompile?: boolean;
-  onAutoCompileChange?: (enabled: boolean) => void;
-  provisional?: boolean;
   sqlTitle?: string;
   targetLabel?: string | null;
   mappedCount: number;
@@ -20,7 +16,6 @@ export type MappingSqlPreviewProps = {
   filterCount: number;
   joinCount: number;
   generatedSql: string;
-  displayRelations?: Array<{ identity: string; alias: string; displaySeed?: string | null }>;
   suggestions?: string[];
   onCompile?: () => void;
   compileDisabled?: boolean;
@@ -36,16 +31,12 @@ export type MappingSqlPreviewProps = {
   readOnly?: boolean;
   statusPanel?: ReactNode;
   editableSql?: string;
-  editRequestId?: number;
   onEditableSqlChange?: (sql: string) => void;
   onReviewSqlChanges?: () => void | boolean | Promise<void | boolean>;
   reviewSqlChangesLoading?: boolean;
 };
 
 export function MappingSqlPreview({
-  autoCompile = false,
-  onAutoCompileChange,
-  provisional = false,
   sqlTitle = 'Generated SQL',
   targetLabel,
   mappedCount,
@@ -53,7 +44,6 @@ export function MappingSqlPreview({
   filterCount,
   joinCount,
   generatedSql,
-  displayRelations = [],
   suggestions,
   onCompile,
   compileDisabled = false,
@@ -69,15 +59,12 @@ export function MappingSqlPreview({
   readOnly = false,
   statusPanel,
   editableSql,
-  editRequestId = 0,
   onEditableSqlChange,
   onReviewSqlChanges,
   reviewSqlChangesLoading = false,
 }: MappingSqlPreviewProps) {
-  const [editing, setEditing] = useState(false);
-  useEffect(() => {
-    if (editRequestId > 0) setEditing(true);
-  }, [editRequestId]);
+  const visibleSql = editableSql ?? generatedSql;
+  const edited = visibleSql !== generatedSql;
   return (
     <AiaBox
       sx={{
@@ -105,7 +92,7 @@ export function MappingSqlPreview({
         }}
       >
         <SqlPreviewHeader
-          status={provisional ? 'draft' : 'neutral'}
+          status='neutral'
           title={sqlTitle}
           subtitle={targetLabel ?? undefined}
           stats={[
@@ -114,60 +101,20 @@ export function MappingSqlPreview({
             { id: 'filters', label: `${filterCount} FILTERS` },
             { id: 'joins', label: `${joinCount} JOINS` },
           ]}
-          showCopy={!provisional}
-          copyValue={generatedSql}
-          onCopy={onCopyGeneratedSql}
+          showCopy={Boolean(visibleSql.trim())}
+          copyValue={visibleSql}
+          onCopy={edited ? undefined : onCopyGeneratedSql}
           actions={
             !readOnly ? (
               <>
-                {onAutoCompileChange ? (
-                  <AiaTooltip title="Compile once edits settle. Validation still requires Compile & Validate.">
-                    <AiaBox component="label" sx={{ display: 'flex', alignItems: 'center', fontSize: '0.75rem', whiteSpace: 'nowrap', cursor: 'pointer' }}>
-                      Auto-compile
-                      <AiaSwitch size="small" checked={autoCompile}
-                        onChange={(_, checked) => onAutoCompileChange(checked)}
-                        slotProps={{ input: { 'aria-label': 'Auto-compile' } }} />
-                    </AiaBox>
-                  </AiaTooltip>
-                ) : null}
-                <AiaButton
-                  data-tour={TOUR_TARGETS.sttmEditSql}
-                  variant="outlined"
-                  size="small"
-                  onClick={() => {
-                    if (!editing) {
-                      // Seed a new draft from the one canonical query shown in
-                      // the preview. Parsed imports and row edits use this same
-                      // surface, so there is no second hidden SQL document.
-                      if (!(editableSql ?? '').trim()) {
-                        onEditableSqlChange?.(generatedSql);
-                      }
-                      setEditing(true);
-                    }
-                  }}
-                  disabled={editing || provisional}
-                  customColor="#e2e8f0"
-                  customBorderColor="rgba(148,163,184,0.28)"
-                >
-                  {editing ? 'Editing SQL' : 'Edit SQL'}
-                </AiaButton>
                 <AiaButton
                   data-tour={TOUR_TARGETS.sttmCompileValidate}
                   variant="outlined"
                   size="small"
-                  disabled={
-                    editing
-                      ? reviewSqlChangesLoading || !(editableSql ?? '').trim()
-                      : compileDisabled || compileLoading
-                  }
+                  disabled={compileLoading || reviewSqlChangesLoading || (edited ? !visibleSql.trim() : compileDisabled)}
                   onClick={() => {
-                    if (editing) {
-                      void Promise.resolve(onReviewSqlChanges?.()).then((applied) => {
-                        if (applied !== false) setEditing(false);
-                      });
-                    } else {
-                      onCompile?.();
-                    }
+                    if (edited) void onReviewSqlChanges?.();
+                    else onCompile?.();
                   }}
                   startIcon={
                     compileLoading || reviewSqlChangesLoading
@@ -177,13 +124,7 @@ export function MappingSqlPreview({
                   customColor="#e2e8f0"
                   customBorderColor="rgba(148,163,184,0.28)"
                 >
-                  {editing
-                    ? reviewSqlChangesLoading
-                      ? 'Compiling & validating...'
-                      : 'Compile, Validate & Sync'
-                    : compileLoading
-                      ? 'Compiling & validating...'
-                      : 'Compile & Validate'}
+                  {compileLoading || reviewSqlChangesLoading ? 'Validating…' : 'Validate SQL'}
                 </AiaButton>
                 {onOptimize ? (
                   <AiaButton
@@ -216,7 +157,7 @@ export function MappingSqlPreview({
           }
         />
 
-        <AiaBox sx={{ flex: 1, minHeight: 0, overflow: 'auto', px: 2.5, py: 2.25 }}>
+        <AiaBox data-tour={TOUR_TARGETS.sttmEditSql} sx={{ flex: 1, minHeight: 0, overflow: 'auto', px: 2.5, py: 2.25 }}>
           {statusPanel ? (
             <AiaBox sx={{ mb: 2 }}>
               {statusPanel}
@@ -224,8 +165,9 @@ export function MappingSqlPreview({
           ) : null}
 
           <SqlPreviewSqlBlock
-            sql={editing ? editableSql ?? generatedSql : readablePreviewSql(generatedSql, displayRelations)}
-            readOnly={!editing}
+            sql={visibleSql}
+            readOnly={readOnly}
+            formatOnDisplay={false}
             onChange={onEditableSqlChange}
             suggestions={suggestions}
             emptyText="-- Select source tables to generate SQL."

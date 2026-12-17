@@ -25,6 +25,9 @@ __pycache__/
 !docs/workbench-handoff-20261015.md
 !docs/automap-reconciliation-20261016.md
 !infra/snowflake/skills/**/*.md
+!services/sttm-builder/knowledge/skills/workbench-documents/SKILL.md
+!services/sttm-builder/knowledge/skills/workbench-spreadsheets/SKILL.md
+!services/sttm-builder/knowledge/skills/workbench-sql/SKILL.md
 node_modules/
 frontend/node_modules/
 frontend/.next/
@@ -44,6 +47,8 @@ DELTA-INSTALL.txt
 
 # Snowflake deploy envs
 infra/snowflake/env/*.env
+# Only the sanitized, guarded DEV CI profile is versioned.
+!infra/snowflake/env/client.dev.env
 infra/snowflake/env/*.backup*
 
 # Local release archives can contain client-specific configuration and are too

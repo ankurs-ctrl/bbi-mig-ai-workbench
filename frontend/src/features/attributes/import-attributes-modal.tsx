@@ -8,6 +8,7 @@ import {
   AiaButton,
   AiaIconButton,
   AiaStack,
+  useAiaAssistantDock,
 } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { CloseOutlinedIcon, FileUploadOutlinedIcon } from "@/utils/icons";
@@ -182,6 +183,7 @@ export default function ImportAttributesModal({
     onClose();
   };
 
+  const { dockWidth: assistantDockWidth } = useAiaAssistantDock();
   if (!open) {
     return null;
   }
@@ -196,6 +198,7 @@ export default function ImportAttributesModal({
       sx={{
         position: "fixed",
         inset: 0,
+        right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
         zIndex: 1400,
         display: "flex",
         alignItems: "center",

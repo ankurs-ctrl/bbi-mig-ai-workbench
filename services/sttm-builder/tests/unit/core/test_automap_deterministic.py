@@ -531,9 +531,19 @@ def test_constant_without_from_still_preserves_exact_current_definition():
     assert result.requires_authored_query
 
 
-def test_set_script_is_pending_not_partial_query_salvage():
-    result = only(request(sql="SET Firm='not-approved'; SELECT $Firm AS RESULT FROM DB.SRC.CONTACTS src"))
-    assert_pending(result, "invalid_sql")
+def test_set_script_preserves_the_full_authored_sql_after_preparation():
+    sql = "SET Firm='authored-default'; SELECT $Firm AS RESULT FROM DB.SRC.CONTACTS src"
+    resolution = resolve_authored_targets(request(sql=sql))
+    assert resolution.mapping_sql == sql
+    assert resolution.targets[0].status == "definition_preserved"
+    assert resolution.targets[0].mapping.preprocessing_rule == "'authored-default'"
+
+
+def test_preservation_proves_explicit_imported_projection_binding():
+    sql = 'SELECT src.ID AS "Result" FROM DB.SRC.CONTACTS src'
+    current = row(target_column="RESULT", expression="src.ID", imported_projection_sql_name='"Result"')
+    assert only(request([current], sql)).status == "definition_preserved"
+    assert_pending(only(request([{**current, "expression": "src.NAME"}], sql)), "baseline_conflict")
 
 
 def test_nested_cte_alias_is_not_a_global_physical_binding():

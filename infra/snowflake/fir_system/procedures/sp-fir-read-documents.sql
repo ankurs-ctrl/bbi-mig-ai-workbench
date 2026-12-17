@@ -37,6 +37,15 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
     }
 
     try:
+        admitted = session.sql('''SELECT a.*, context.EVIDENCE_PAYLOAD:document_asset:ATTRIBUTES AS DOCUMENT_ATTRIBUTES
+            FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
+            JOIN __STTM_METADATA_NAMESPACE__.TBL_AGENT_FIR_360 f ON f.FIR_RECORD_ID=a.FIR_RECORD_ID
+            JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_CONTEXT_EVIDENCE context ON context.EVIDENCE_CONTEXT_ID=f.EVIDENCE_CONTEXT_ID
+            WHERE a.RUN_ID=?''', [fir_run_id]).collect()
+        if not admitted:
+            return {'status': 'rejected', 'error': 'Expired, terminal, orphaned or invalid FIR scope.'}
+        if asset_id and not any(row['SQL_ASSET_ID'] == asset_id for row in admitted):
+            return {'status': 'rejected', 'error': 'Document outside admitted scope.'}
         if asset_id:
             rows = session.sql("""
                 SELECT
@@ -57,8 +66,7 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
                     CREATED_AT,
                     UPDATED_AT
                 FROM __STTM_METADATA_NAMESPACE__.TBL_WORKBENCH_CLIENT_SQL_ASSETS doc
-                WHERE SQL_ASSET_ID = ? AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
-                    JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+                WHERE SQL_ASSET_ID = ? AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
                     WHERE a.RUN_ID=? AND a.SQL_ASSET_ID=doc.SQL_ASSET_ID
                       AND a.PROJECT_ID=TO_VARCHAR(doc.PROJECT_ID))
             """, [asset_id, fir_run_id]).collect()
@@ -82,8 +90,7 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
                     CREATED_AT,
                     UPDATED_AT
                 FROM __STTM_METADATA_NAMESPACE__.TBL_WORKBENCH_CLIENT_SQL_ASSETS doc
-                WHERE STATUS = ? AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_RUN_EVIDENCE a
-                    JOIN __STTM_METADATA_NAMESPACE__.TBL_FIR_AGENT_BUDGET_LEDGER run ON run.RUN_ID=a.RUN_ID AND run.STATUS='running'
+                WHERE STATUS = ? AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
                     WHERE a.RUN_ID=? AND a.SQL_ASSET_ID=doc.SQL_ASSET_ID
                       AND a.PROJECT_ID=TO_VARCHAR(doc.PROJECT_ID))
                 ORDER BY CREATED_AT DESC
@@ -93,6 +100,12 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
         results['total_found'] = len(rows)
 
         for row in rows:
+            scopes = [item.as_dict() if hasattr(item, 'as_dict') else dict(item) for item in admitted
+                      if item['SQL_ASSET_ID'] == row['SQL_ASSET_ID'] and str(item['PROJECT_ID']) == str(row['PROJECT_ID'])]
+            identities = {(item['UPLOAD_REQUEST_ID'], item['PROCESSING_GENERATION']) for item in scopes}
+            if len(identities) != 1:
+                return {'status': 'rejected', 'error': 'Document read requires one admitted upload generation per asset.'}
+            upload_request_id, processing_generation = next(iter(identities))
             entity_ids = row['ENTITY_IDS']
             if isinstance(entity_ids, str):
                 try:
@@ -107,7 +120,7 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
                 except Exception:
                     pass
 
-            attributes = row['ATTRIBUTES']
+            attributes = scopes[0].get('DOCUMENT_ATTRIBUTES') or {}
             if isinstance(attributes, str):
                 try:
                     attributes = json.loads(attributes)
@@ -116,6 +129,8 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
 
             doc = {
                 'sql_asset_id': row['SQL_ASSET_ID'],
+                'upload_request_id': upload_request_id,
+                'processing_generation': processing_generation,
                 'project_id': row['PROJECT_ID'],
                 'entity_type': row['ENTITY_TYPE'],
                 'entity_ids': entity_ids,
@@ -136,16 +151,14 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
                 SELECT REFERENCE_ID, RAW_IDENTIFIER, REFERENCE_ROLE, RESOLUTION_STATUS,
                        RESOLVED_FQN, CANDIDATE_FQNS, SEMANTIC_TABLE_VIEW_ID,
                        SEMANTIC_STATUS, RESOLUTION_METHOD, RESOLUTION_CONFIDENCE
-                FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_ASSET_TABLE_REFERENCES
+                FROM __STTM_METADATA_NAMESPACE__.TBL_FIR_ASSET_TABLE_REFERENCES ref
                 WHERE SQL_ASSET_ID = ?
-                  AND COALESCE(ATTRIBUTES:verification_generation::STRING,'') = COALESCE((
-                    SELECT PROCESSING_ID FROM __STTM_METADATA_NAMESPACE__.TBL_SQL_UPLOAD_REQUESTS
-                    WHERE RESULT_PAYLOAD:asset_id::STRING = ?
-                      AND REQUEST_PAYLOAD:reuse_request_id IS NULL
-                    ORDER BY CREATED_AT DESC LIMIT 1
-                  ),'')
+                  AND EXISTS (SELECT 1 FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE a
+                    WHERE a.RUN_ID=? AND a.SQL_ASSET_ID=ref.SQL_ASSET_ID
+                      AND a.PROJECT_ID=TO_VARCHAR(ref.PROJECT_ID)
+                      AND a.PROCESSING_GENERATION=ref.ATTRIBUTES:verification_generation::VARCHAR)
                 ORDER BY REFERENCE_ROLE, RAW_IDENTIFIER
-            """, [row['SQL_ASSET_ID'], row['SQL_ASSET_ID']]).collect()
+            """, [row['SQL_ASSET_ID'], fir_run_id]).collect()
             references = []
             resolved_fqns = []
             for reference in reference_rows:
@@ -210,10 +223,10 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
                                VALIDATION_STATUS
                         FROM __STTM_METADATA_NAMESPACE__.TBL_WORKBENCH_INFERENCES
                         WHERE UPPER(SUBJECT_KEY) IN ({placeholders})
-                          AND STATUS = 'active'
+                          AND STATUS = 'active' AND TO_VARCHAR(PROJECT_ID)=?
                         ORDER BY CONFIDENCE DESC, UPDATED_AT DESC
                         LIMIT 100
-                    """, [str(fqn).upper() for fqn in resolved_fqns]).collect()
+                    """, [*[str(fqn).upper() for fqn in resolved_fqns], str(row['PROJECT_ID'])]).collect()
                 ]
             doc['table_references'] = references
             doc['table_semantics'] = table_semantics
@@ -272,5 +285,7 @@ def read_documents(session, limit_count: int = 10, status_filter: str = 'active'
         results['status'] = 'failed'
         results['error'] = str(e)
 
+    if not session.sql('SELECT RUN_ID FROM __STTM_METADATA_NAMESPACE__.VW_FIR_ACTIVE_EVIDENCE WHERE RUN_ID=? LIMIT 1', [fir_run_id]).collect():
+        return {'status': 'rejected', 'error': 'FIR invocation expired during read.'}
     return results
 $$;

@@ -62,7 +62,8 @@ export function createProjectItem(params: {
   return {
     id: `${slugify(trimmedName) || "project"}-${Date.now()}`,
     name: trimmedName,
-    description: trimmedDescription || "No description yet.",
+    // Saved as typed; an empty description shows a "No description" placeholder.
+    description: trimmedDescription,
     themeColor: params.color.color,
     themeBg: params.color.bg,
     themeBorder: params.color.color,
@@ -72,6 +73,8 @@ export function createProjectItem(params: {
     completeCount: 0,
     partialCount: 0,
     draftCount: 0,
+    firmValueCount: 0,
+    sqlUploadCount: 0,
     createdBy: person,
     lastModifiedBy: person,
     domain: params.domain?.trim() || undefined,

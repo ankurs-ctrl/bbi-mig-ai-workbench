@@ -1,0 +1,83 @@
+name: Deploy AI Migration Workbench - DEV
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-snowflake-workbench-deployment
+  cancel-in-progress: false
+
+env:
+  ENV_FILE: infra/snowflake/env/client.dev.env
+  AUTOMAP_USE_DURABLE_V2: 'false'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  deploy-workbench:
+    if: github.ref == 'refs/heads/develop' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: non-prod-snowflake-workbench
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout develop revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Bootstrap existing CI tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/bootstrap_client_spcs_tools.ps1
+          if (-not $? -or $LASTEXITCODE -ne 0) { throw 'CI tooling bootstrap failed.' }
+          ./.client-tools-venv/bin/python -m pip install snowflake-snowpark-python PyYAML
+          if ($LASTEXITCODE -ne 0) { throw 'Existing spec dependency installation failed.' }
+          (Resolve-Path './.client-tools-venv/bin').Path | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Offline DEV tests, destinations and both rendered specs
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python ./scripts/test_dev_cicd.py
+          if ($LASTEXITCODE -ne 0) { throw 'DEV offline tests failed.' }
+          python ./scripts/dev_cicd_guard.py --env-file $env:ENV_FILE --check-branch
+          if ($LASTEXITCODE -ne 0) { throw 'DEV destination/branch guard failed.' }
+          ./scripts/deploy_dev_cicd.ps1 -EnvFile $env:ENV_FILE -ImageTag '${{ github.run_id }}-${{ github.run_attempt }}'
+          if (-not $? -or $LASTEXITCODE -ne 0) { throw 'DEV offline rendering failed.' }
+
+      - name: Require existing NON_PROD key-pair secrets
+        env:
+          PKCS8_KEY_CONTENT: ${{ secrets.FFP_HDP_AI_ML_NON_PROD_01_PKCS8 }}
+          KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_NON_PROD_01_PP }}
+          PRIVATE_KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_NON_PROD_01_PP }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:PKCS8_KEY_CONTENT) -or [string]::IsNullOrWhiteSpace($env:KEY_PASSPHRASE)) {
+            throw 'Required NON_PROD key-pair secrets are missing.'
+          }
+          # Connection setup runs inside the sanitized DEV wrapper, before live checks.
+
+      - name: Verify existing parallel-v1 inventory, bootstrap, deploy and await both services
+        env:
+          PKCS8_KEY_CONTENT: ${{ secrets.FFP_HDP_AI_ML_NON_PROD_01_PKCS8 }}
+          KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_NON_PROD_01_PP }}
+          PRIVATE_KEY_PASSPHRASE: ${{ secrets.FFP_HDP_AI_ML_NON_PROD_01_PP }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:BUILDX_NO_DEFAULT_ATTESTATIONS = '1'
+          ./scripts/deploy_dev_cicd.ps1 -EnvFile $env:ENV_FILE -ImageTag '${{ github.run_id }}-${{ github.run_attempt }}' -Deploy
+          if (-not $? -or $LASTEXITCODE -ne 0) { throw 'DEV deployment/readiness gate failed.' }
+
+      - name: Remove ephemeral key material
+        if: always()
+        run: |
+          if (Test-Path '.secrets/client_rsa_pkcs8.p8') {
+            Remove-Item -LiteralPath '.secrets/client_rsa_pkcs8.p8' -Force
+          }
+          if (Test-Path '.secrets/sttm_bootstrap_rsa_pkcs8.p8') {
+            Remove-Item -LiteralPath '.secrets/sttm_bootstrap_rsa_pkcs8.p8' -Force
+          }

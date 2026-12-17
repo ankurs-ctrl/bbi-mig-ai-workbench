@@ -1,16 +1,20 @@
 "use client";
 
+import { QueuedDeepMessage } from "./queued-deep-message";
 import { useRef, useState } from "react";
 import { InputBase, ListItemIcon, ListItemText, MenuList } from "@mui/material";
 import {
   AiaBox,
   AiaDivider,
   AiaIconButton,
+  AiaButton,
   AiaMenu,
   AiaMenuItem,
   AiaStack,
+  AiaSelect,
 } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
+import { AIA_DATA_TABLE_FILTER_SELECT_SX } from "@/components/ui/aia-table/aia-data-table-styles";
 import { textStyleCssVars } from "@/config/typography-tokens";
 import { AI_AGENT_PAGE_CONTENT_MAX_WIDTH } from "@/features/ai-agent/ai-chat-layout-constants";
 import {
@@ -20,8 +24,12 @@ import {
   FileUploadOutlinedIcon,
   KeyboardArrowDownRoundedIcon,
   NorthIcon,
+  CloseRoundedIcon,
   SmartToyIcon,
 } from "@/utils/icons";
+
+import { useAiAgentSendApi, type AiAgentSendOptions } from "./use-ai-agent-send";
+import { ContextMeter } from "./context-meter";
 
 type ChatMode = "plan" | "agent";
 
@@ -59,14 +67,12 @@ const EFFORT_OPTIONS: EffortOption[] = [
   },
 ];
 
-const MODEL_OPTIONS: ModelOption[] = [
-  { id: "cortex", label: "Cortex" },
-];
-
 type AiAgentPageComposerProps = {
   value: string;
   onChange: (value: string) => void;
-  onSend: () => void;
+  onSend: (options?: AiAgentSendOptions) => void;
+  options?: AiAgentSendOptions;
+  onOptionsChange?: (options: AiAgentSendOptions) => void;
   disabled?: boolean;
   loading?: boolean;
   /** Centered under empty-state greeting vs docked at bottom of chat. */
@@ -80,6 +86,8 @@ export function AiAgentPageComposer({
   value,
   onChange,
   onSend,
+  options,
+  onOptionsChange,
   disabled = false,
   loading = false,
   placement = "docked",
@@ -89,13 +97,39 @@ export function AiAgentPageComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [plusAnchor, setPlusAnchor] = useState<null | HTMLElement>(null);
   const [modelAnchor, setModelAnchor] = useState<null | HTMLElement>(null);
-  const [chatMode, setChatMode] = useState<ChatMode>("agent");
-  const [effortId, setEffortId] = useState(EFFORT_OPTIONS[0].id);
-  const [modelId, setModelId] = useState<string | null>(null);
+  const [localOptions, setLocalOptions] = useState<AiAgentSendOptions>({ runMode: "auto", effort: "auto", modelName: null });
+  const execution = options ?? localOptions;
+  const changeOptions = onOptionsChange ?? setLocalOptions;
+  const chatMode: ChatMode = execution.runMode === "plan" ? "plan" : "agent";
+  const effortId = execution.effort === "light" ? "low" : execution.effort;
+  const modelId = execution.modelName;
+  const setChatMode = (mode: ChatMode) => changeOptions({ ...execution, runMode: mode === "plan" ? "plan" : "auto" });
+  const setModelId = (modelName: string | null) => changeOptions({ ...execution, modelName });
 
-  const canSend = !loading && !disabled && value.trim().length > 0;
+  const api = useAiAgentSendApi();
+  const assistantMode = api.assistantMode ?? "deep";
+  const deepMode = assistantMode === "deep";
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const queueMode = deepMode && Boolean(api.canQueue) && (loading || api.waitingForAnswer);
+  const queue = async (mode: 'queue' | 'steer') => {
+    if (!api.queueMessage || queueBusy || !value.trim()) return;
+    setQueueBusy(true);
+    setQueueError(null);
+    try {
+      await api.queueMessage(value.trim(), mode, execution);
+      onChange("");
+    } catch (error) {
+      setQueueError(error instanceof Error ? error.message : "Could not save the message.");
+    } finally {
+      setQueueBusy(false);
+    }
+  };
+  const submit = () => queueMode ? void queue('queue') : onSend(execution);
+  const modelOptions = (api.modelOptions ?? []).map(id => ({ id, label: id }));
+  const canSend = (!loading || queueMode) && !queueBusy && !disabled && (!deepMode || api.deepAvailable !== false) && !api.attachmentUploading && !api.inputBlocked && value.trim().length > 0;
   const selectedEffort = EFFORT_OPTIONS.find((option) => option.id === effortId);
-  const selectedModel = MODEL_OPTIONS.find((option) => option.id === modelId);
+  const selectedModel = modelOptions.find((option) => option.id === modelId);
   const selectionLabel = selectedModel?.label ?? selectedEffort?.label ?? "Auto";
 
   const closePlusMenu = () => setPlusAnchor(null);
@@ -112,6 +146,14 @@ export function AiAgentPageComposer({
       }}
     >
       <AiaBox sx={{ width: "100%", maxWidth: contentMaxWidth, mx: "auto" }}>
+        {deepMode && api.pendingMessages?.map(item => (
+          <QueuedDeepMessage key={item.id} item={item}
+            onSteer={api.isRunning && !api.waitingForAnswer ? api.steerQueuedMessage : undefined}
+            onRemove={api.removeQueuedMessage} />
+        ))}
+        {deepMode && (queueError || api.inboxError) && <AiaText role="alert" sx={{ color: '#b91c1c', fontSize: 12, mb: 0.5 }}>
+          {queueError || api.inboxError}
+        </AiaText>}
         <AiaBox
           sx={{
             display: "flex",
@@ -135,11 +177,11 @@ export function AiAgentPageComposer({
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                if (canSend) onSend();
+                if (canSend) submit();
               }
             }}
-            placeholder={placeholder}
-            disabled={disabled || loading}
+            placeholder={queueMode ? "Queue a follow-up or steer this run…" : placeholder}
+            disabled={disabled || queueBusy || (!deepMode && loading)}
             fullWidth
             sx={{
               ...textStyleCssVars("body"),
@@ -166,7 +208,7 @@ export function AiAgentPageComposer({
               size="small"
               aria-label="Add options"
               title="Add options"
-              disabled={disabled || loading}
+              disabled={disabled || loading || !deepMode}
               onClick={(event) => setPlusAnchor(event.currentTarget)}
               sx={{
                 width: 34,
@@ -181,8 +223,27 @@ export function AiAgentPageComposer({
               <AddRoundedIcon sx={{ fontSize: 20 }} />
             </AiaIconButton>
 
-            <AiaStack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
-              <AiaBox
+            <AiaStack direction="row" spacing={0.75} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+              {assistantMode === 'deep' && api.contextUsage ? <ContextMeter usage={api.contextUsage} /> : null}
+              <AiaSelect
+                value={assistantMode}
+                options={api.deepAvailable === true || assistantMode === 'deep'
+                  ? [{ label: "Quick Assistant", value: "quick" }, { label: "Deep Agent", value: "deep" }]
+                  : [{ label: "Quick Assistant", value: "quick" }]}
+                menuItemSx={{ fontSize: 12.5, py: 0.8, "& .MuiListItemText-primary": { fontSize: 12.5, lineHeight: 1.4 } }}
+                menuPlacement="above"
+                onChange={(next) => api.onAssistantModeChange?.((Array.isArray(next) ? next[0] : next) as "quick" | "deep")}
+                disabled={disabled || loading || api.isRunning || !api.onAssistantModeChange}
+                fullWidth={false}
+                size="small"
+                sx={{
+                  ...AIA_DATA_TABLE_FILTER_SELECT_SX,
+                  width: "auto",
+                  minWidth: 136,
+                  "& .MuiSelect-select": { ...AIA_DATA_TABLE_FILTER_SELECT_SX["& .MuiSelect-select"], fontSize: 12.5 },
+                }}
+              />
+              {deepMode && <AiaBox
                 component="button"
                 type="button"
                 disabled={disabled || loading}
@@ -207,12 +268,14 @@ export function AiAgentPageComposer({
                   {selectionLabel}
                 </AiaText>
                 <KeyboardArrowDownRoundedIcon sx={{ fontSize: 18, color: "#94A3B8" }} />
-              </AiaBox>
+              </AiaBox>}
 
-              <AiaIconButton
-                aria-label="Send message"
-                onClick={onSend}
-                disabled={!canSend}
+              {api.isRunning && api.cancel && (
+                <AiaIconButton aria-label="Stop agent" onClick={api.cancel}>
+                  <CloseRoundedIcon sx={{ fontSize: 20 }} />
+                </AiaIconButton>
+              )}
+              <AiaIconButton aria-label="Send message" onClick={submit} disabled={!canSend}
                 sx={{
                   width: 36,
                   height: 36,
@@ -234,12 +297,14 @@ export function AiAgentPageComposer({
           </AiaStack>
         </AiaBox>
 
+        {api.attachments?.map(file => <AiaText key={file.id} sx={{ fontSize: 12, px: 2 }}>{file.name}</AiaText>)}
         <input
           ref={fileInputRef}
           type="file"
           hidden
           multiple
-          onChange={() => {
+          onChange={async (event) => {
+            if (deepMode) for (const file of Array.from(event.target.files ?? [])) await api.attachFile?.(file);
             if (fileInputRef.current) fileInputRef.current.value = "";
           }}
         />
@@ -369,8 +434,7 @@ export function AiAgentPageComposer({
                   key={option.id}
                   selected={selected}
                   onClick={() => {
-                    setEffortId(option.id);
-                    setModelId(null);
+                    changeOptions({ ...execution, effort: option.id === "low" ? "light" : option.id as AiAgentSendOptions["effort"], modelName: null });
                     closeModelMenu();
                   }}
                   sx={{ alignItems: "flex-start", py: 1.1 }}
@@ -411,7 +475,7 @@ export function AiAgentPageComposer({
             >
               MODELS
             </AiaText>
-            {MODEL_OPTIONS.map((option) => {
+            {modelOptions.map((option) => {
               const selected = modelId === option.id;
               return (
                 <AiaMenuItem

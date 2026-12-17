@@ -12,15 +12,45 @@ from app.core.automap_transform import transformation_packet
 from app.schema.sttm_builder import STTMAgentRequestEnvelope
 
 
+class TransformationPreparationError(ValueError):
+    """A known pre-submission failure; never wraps transport/model execution."""
+    def __init__(self, cause):
+        import traceback
+        allowed = {'Expected one exact column reference', 'Unknown transformation source column', 'Ambiguous transformation source binding'}
+        message = str(cause) if str(cause) in allowed else 'Current bindings or packet shape could not be prepared.'
+        self.diagnostic = {'message': message, 'code': 'transformation_preparation_failed', 'error_type': type(cause).__name__,
+            'locations': [{'file': frame.filename.rsplit('/', 1)[-1], 'function': frame.name, 'line': frame.lineno}
+                          for frame in traceback.extract_tb(cause.__traceback__)[-8:]]}
+        super().__init__('Current transformation bindings or packet could not be prepared; no model request was submitted.')
+
+
 def specialist_messages(service, req, runtime):
+    from app.core.agent_payload_budget import AgentPayloadBudgetError
+    try:
+        return _specialist_messages(service, req, runtime)
+    except AgentPayloadBudgetError:
+        raise
+    except (ValueError, KeyError, TypeError) as error:
+        raise TransformationPreparationError(error) from error
+
+
+def _specialist_messages(service, req, runtime):
     from app.core.agent_payload_budget import AgentPayloadBudgetError
     try:
         projected = service.project_agent_payload(req, service._settings)
         return [{'role': 'user', 'content': [{'type': 'text', 'text': projected.text}]}], None
     except AgentPayloadBudgetError:
         if req.meta.get('automap_generation_policy') == 'draft-v3':
-            # The owning stage retries narrower target groups within the same budget.
-            raise
+            from app.core.automap_input_budget import fit_optional_history
+            from app.core.automap_retrieval import factor_exact_records, factor_exact_text_lines
+            raw = STTMAgentRequestEnvelope.from_builder_request(req).model_dump(mode='json', exclude_none=True)
+            packet = transformation_packet(raw, factor=False)
+            chars, size = input_limits(service._settings)
+            def render(value):
+                value = factor_exact_text_lines(factor_exact_records(value))
+                return wire_messages([{'role': 'user', 'content': [{'type': 'text', 'text': encoded(value)}]}])
+            messages, coverage = fit_optional_history(packet, render, max_chars=chars, max_bytes=size)
+            return messages, {'context_budget': coverage}
         pass
     runtime.check_active()
     raw = STTMAgentRequestEnvelope.from_builder_request(req).model_dump(mode='json', exclude_none=True)

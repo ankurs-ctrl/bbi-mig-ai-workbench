@@ -186,6 +186,14 @@ def _checked_sessions(provider, caller, forbidden, *, deadline_provider=None):
         except Exception as exc:
             _deadline_params(deadline)
             failure = RuntimeConfigurationError("Exclusive caller session unavailable")
+            from app.core.sql_failure import sql_failure_details
+            failure.sql_failure = sql_failure_details(exc)
+            failure.lease_stage = 'operation' if exc is operation_failure else 'provider_exit' if entered else 'acquire_or_identity'
+            failure.lease_error_type = type(exc).__name__
+            known = {'Session pool has been retired': 'pool_retired',
+                     'Snowflake session lease capacity is exhausted': 'pool_saturated',
+                     'Write connection capacity is exhausted; retry later': 'write_capacity_saturated'}
+            failure.lease_error_code = known.get(str(exc), 'lease_unavailable')
             # Only allowlisted operation metadata may cross this secrecy boundary.
             # Acquisition, identity checks and provider exit are never contention.
             if exc is operation_failure:
@@ -300,8 +308,10 @@ class ArchiveDeadlineExpired(RuntimeConfigurationError):
 class ArchiveStorageFailure(RuntimeConfigurationError):
     """Archive operation failed; expose only the underlying exception type."""
 
-    def __init__(self, message: str, *, cause_type: str) -> None:
+    def __init__(self, message: str, *, cause_type: str, sql_failure=None, control_outcome=None) -> None:
         self.cause_type = cause_type
+        self.sql_failure = sql_failure or {'error_type':cause_type}
+        self.control_outcome = control_outcome
         super().__init__(message)
 
 
@@ -540,6 +550,50 @@ class SnowflakeReductionArchive:
         except Exception as exc:
             raise ArchiveStorageFailure("Scoped archive read failed", cause_type=type(exc).__name__) from None
 
+    def put_verified(self, reference, text, *, on_read=None):
+        """Exact readback on the writing lease; durable only after COMMIT ACK.
+
+        Unknown acknowledgements use the existing content-addressed retry policy:
+        the next transaction reads existing content before any insert.
+        """
+        self.check_active()
+        self._params(reference)
+        self._validate(reference, text)
+        for attempt in range(self._storage_retry_attempts + 1):
+            try:
+                with self.checkpoint() as checkpoint:
+                    checkpoint.put(reference, text)
+                    if on_read is not None:on_read()
+                    if checkpoint.get(reference) != text:
+                        raise RuntimeConfigurationError('Archive readback differs from exact content')
+                return
+            except ArchiveStorageFailure:
+                if attempt == self._storage_retry_attempts:raise
+                self.check_active()
+
+    def put_many_verified(self, items, *, on_read=None):
+        """One bounded transaction and one exact readback for related artifacts."""
+        self.check_active()
+        if not self.can_put_many(items):
+            raise RuntimeConfigurationError("Archive write batch exceeds request budget")
+        items = dict(items)
+        for reference, text in items.items():
+            self._params(reference)
+            self._validate(reference, text)
+        for attempt in range(self._storage_retry_attempts + 1):
+            try:
+                with self.checkpoint() as checkpoint:
+                    checkpoint.put_many(items)
+                    if on_read is not None:
+                        on_read()
+                    if checkpoint.get_many(tuple(items)) != items:
+                        raise RuntimeConfigurationError("Archive readback differs from exact content")
+                return
+            except ArchiveStorageFailure:
+                if attempt == self._storage_retry_attempts:
+                    raise
+                self.check_active()
+
     def put(self, reference, text):
         self.check_active()
         self._params(reference)
@@ -583,6 +637,8 @@ class SnowflakeReductionArchive:
         is durable until this context exits successfully, including COMMIT ACK.
         """
         committed = False
+        commit_attempted = False
+        rollback_acknowledged = False
         body_error = None
         try:
             with self._session() as session:
@@ -599,12 +655,14 @@ class SnowflakeReductionArchive:
                         raise
                     if view.failed:
                         raise RuntimeConfigurationError("Archive checkpoint contains a failed operation")
+                    commit_attempted = True
                     self._sql(session, "COMMIT")
                     committed = True
                 except BaseException:
                     try:
                         session.sql("ROLLBACK", _emit_ast=False).collect(_emit_ast=False, statement_params={
                             "STATEMENT_TIMEOUT_IN_SECONDS": "5", "LOCK_TIMEOUT": "1"})
+                        rollback_acknowledged = True
                     except Exception:
                         pass
                     raise
@@ -617,7 +675,10 @@ class SnowflakeReductionArchive:
         except Exception as exc:
             if exc is body_error:
                 raise
-            raise ArchiveStorageFailure("Durable archive write failed", cause_type=type(exc).__name__) from None
+            from app.core.sql_failure import sql_failure_details
+            raise ArchiveStorageFailure("Durable archive write failed", cause_type=type(exc).__name__,
+                sql_failure=sql_failure_details(exc), control_outcome='commit_uncertain' if commit_attempted else
+                    'rolled_back' if rollback_acknowledged else 'rollback_uncertain') from None
 
 
 class _ArchiveCheckpoint:
@@ -805,9 +866,18 @@ def reconcile_parallel_runtime(bundle: ParallelRuntimeBundle, *, permit: Permit,
         snapshot = json.loads(archive.get(snapshot_archive_ref))
         if (snapshot.get("generation") != bundle.scope.snapshot_id
                 or type(snapshot.get("value")) is not dict
-                or snapshot["value"].get("protocol") != "automap_exact_snapshot_v1"
+                or snapshot["value"].get("protocol") not in {"automap_exact_snapshot_v1", "automap_prepared_snapshot_v2"}
                 or type(snapshot["value"].get("state")) is not dict):
             return ReconciliationResult(ReconciliationStatus.REJECTED)
+        if snapshot['value']['protocol'] == 'automap_prepared_snapshot_v2':
+            state = snapshot['value']['state']
+            if (state.get('packet_version') != 'automap-packet-v1'
+                    or not isinstance(state.get('shared_snapshot_id'), str) or not state['shared_snapshot_id']
+                    or not isinstance(state.get('root_request_id'), str) or not state['root_request_id']
+                    or any(not isinstance(state.get(key), str) or len(state[key]) != 64
+                        or any(c not in '0123456789abcdef' for c in state[key]) for key in (
+                            'prepared_context_hash', 'packet_digest', 'packet_message_digest', 'context_hash'))):
+                return ReconciliationResult(ReconciliationStatus.REJECTED)
         recovery.check_active()
         observation = bundle.backend.recover_thread(permit, recovery)
         if (type(observation) is not ThreadRecoveryObservation or observation.permit != permit
@@ -924,6 +994,11 @@ def build_parallel_runtime(service, *, req, decision, store, deadline, fast=Fals
         from app.core.automap_durable_admission import DurableRunAdmission
         admission_type = DurableRunAdmission
         admission_options['recovery_capacity'] = settings.automap_recovery_capacity
+        from app.core.automap_operation_tracking import operations_enabled, operation_table, OperationCallTracking
+        if fast and operations_enabled(settings, req):
+            admission_type = OperationCallTracking
+            permit_table = _fqn(operation_table(settings), 'operation table')
+            limits = replace(limits, max_workers=workers)
     admission = admission_type(session_factory=sessions, table=permit_table,
         account_namespace=namespace, pool_epoch=epoch, capacity=capacity, **admission_options)
     archive = SnowflakeReductionArchive(session_factory=sessions, table=archive_table,
@@ -983,9 +1058,13 @@ def build_fast_model_runtime(service, req, decision, store, deadline, *, finaliz
         if getattr(settings, 'automap_durable_runs_v2', False):
             backend.run_seconds = settings.automap_run_seconds
             backend.result_archive = bundle.archive
+            if finalization_deadline is not None:
+                backend.finalization_archive = bundle.archive.with_deadline(finalization_deadline)
             if specialist is not None:
                 specialist.run_seconds = settings.automap_run_seconds
                 specialist.result_archive = bundle.archive
+                if finalization_deadline is not None:
+                    specialist.finalization_archive = bundle.archive.with_deadline(finalization_deadline)
             from app.core.automap_run_recovery import recovery_coordinator
             recovery_coordinator.register(bundle, backend, specialist, settings)
         failure_archive = bundle.archive.with_deadline(finalization_deadline) if finalization_deadline is not None else None
