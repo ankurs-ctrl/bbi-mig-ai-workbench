@@ -354,6 +354,9 @@ def _bind_scope_sql(scope: dict[str, Any], bindings: list[SqlVariableBinding]) -
     def visit(value: Any, key: str = "") -> Any:
         if isinstance(value, dict):
             result = {name: visit(item, name) for name, item in value.items()}
+            authored = value.get("predicate")
+            if isinstance(authored, str) and result.get("predicate") != authored:
+                result["predicate_raw"] = authored
             if result.get("definition_sql") and "definition_hash" in result:
                 result["definition_hash"] = hashlib.sha256(result["definition_sql"].encode("utf-8")).hexdigest()
             return result

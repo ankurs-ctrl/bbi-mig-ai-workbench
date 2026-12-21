@@ -483,7 +483,7 @@ export function buildSqlUploadWorkspace(
         throw new Error("This join cannot be represented without changing its SQL. No partial graph was applied.");
       }
       return {id: `upload-join:${scope}:${index}`, joinType: joinType as JoinConfig["joinType"], leftTableId, rightTableId,
-        ...scopedJoinEditing(join as ScopedJoin, leftInstance, rightInstance, toWorkspaceSql(join.predicate)), source: "USER_DEFINED"};
+        ...scopedJoinEditing(join as ScopedJoin, leftInstance, rightInstance, toWorkspaceSql(join.predicate_raw ?? join.predicate)), source: "USER_DEFINED"};
     });
   }
 
