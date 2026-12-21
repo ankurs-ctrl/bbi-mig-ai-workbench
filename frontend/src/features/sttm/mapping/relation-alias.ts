@@ -123,7 +123,10 @@ export function readablePreviewSql(sql: string, nodes: Array<{ identity: string;
   const stems = new Map<string, string>();
   for (const node of nodes) {
     const match = node.alias.match(/^([a-z_][a-z0-9_]*)_([0-9a-z]{6})$/);
-    if (match && node.alias === relationAliasFor(node.identity, node.displaySeed)) stems.set(node.alias, match[1]);
+    // A CTE alias such as `cte_source` or `cte_user_master` also ends in six
+    // letters; only a suffix that is the identity digest is generated.
+    if (match && match[2] === identityDigest(node.identity.trim())
+      && node.alias === relationAliasFor(node.identity, node.displaySeed)) stems.set(node.alias, match[1]);
   }
   const counts = new Map<string, number>();
   for (const node of nodes) {

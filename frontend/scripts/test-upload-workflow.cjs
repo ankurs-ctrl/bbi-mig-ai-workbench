@@ -326,6 +326,14 @@ assert.equal(readablePreviewSql(instancePreview,[
   {identity:'sql-instance:fixture:D.S.COUNTRY_CODES:outer1:%22ccOther%22',alias:'"ccOther"'},
 ]),instancePreview,'authored instance aliases must never become encoded graph IDs in visible SQL');
 console.log('Readable preview aliases preserve literals, comments, physical identities and collisions.');
+// CTE aliases end in six letters too (`_source`, `_master`); they are names, not identity digests.
+const cteNodes = ['SOURCE','USER_MASTER'].map(name => {
+  const identity = `sql-cte:upload:${name}`;
+  return {identity, alias: relationAliasFor(identity, name)};
+});
+const cteSql = `SELECT ${cteNodes[0].alias}.ID FROM ${cteNodes[0].alias} JOIN ${cteNodes[1].alias} ON 1=1`;
+assert.equal(readablePreviewSql(cteSql, cteNodes), cteSql, 'CTE aliases must never be shortened');
+console.log('CTE aliases that end in six letters are not mistaken for identity digests.');
 
 const providerPath = path.resolve(__dirname,'../src/features/sttm/context/sttm-builder-context.tsx');
 const provider = ts.createSourceFile(providerPath,fs.readFileSync(providerPath,'utf8'),ts.ScriptTarget.Latest,true);
