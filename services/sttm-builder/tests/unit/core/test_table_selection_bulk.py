@@ -62,6 +62,69 @@ def test_attributes_are_loaded_with_two_set_based_queries_per_database() -> None
     assert result[1].columns[0].column_name == "CUSTOMER_ID"
 
 
+def _rows(sql_calls, schema_rows):
+    """Answer each catalog statement with the rows of the schema it filters."""
+    def query(sql, params=None):
+        statement = MagicMock()
+        schema = next((value for value in params or [] if value in schema_rows), None)
+        if "INFORMATION_SCHEMA.COLUMNS" in sql:
+            statement.collect.return_value = schema_rows.get(schema, [])
+        else:
+            statement.collect.return_value = []
+        sql_calls.append((sql, params))
+        return statement
+    return query
+
+
+def _column(schema, table, name, position=1):
+    return {"TABLE_SCHEMA": schema, "TABLE_NAME": table, "COLUMN_NAME": name, "DATA_TYPE": "NUMBER",
+            "IS_NULLABLE": "YES", "ORDINAL_POSITION": position, "COMMENT": None}
+
+
+def test_each_schema_is_read_with_its_own_statements_and_no_upper() -> None:
+    # One schema per statement and plain equality let Snowflake read only that
+    # schema's metadata; UPPER() or an OR across schemas scans the database.
+    service, session = _service()
+    calls: list = []
+    session.sql.side_effect = _rows(calls, {
+        "SRC": [_column("SRC", "CUSTOMER", "ID")],
+        "REF": [_column("REF", "STATE_CODES", "STATE_CODE"), _column("REF", "COUNTRY_CODES", "COUNTRY_CODE")],
+    })
+
+    result = service._list_attributes_for_tables_uncached(
+        ["DB.SRC.CUSTOMER", "DB.REF.STATE_CODES", "DB.REF.COUNTRY_CODES"]
+    )
+
+    assert len(calls) == 4
+    assert all("UPPER(" not in sql and " OR " not in sql for sql, _ in calls)
+    column_params = [params for sql, params in calls if "INFORMATION_SCHEMA.COLUMNS" in sql]
+    assert sorted(params[0] for params in column_params) == ["REF", "SRC"]
+    assert all(sum(value in {"REF", "SRC"} for value in params) == 1 for params in column_params)
+    assert [item.columns[0].column_name for item in result] == ["ID", "STATE_CODE", "COUNTRY_CODE"]
+
+
+def test_requested_spelling_still_matches_catalog_case_insensitively() -> None:
+    service, session = _service()
+    calls: list = []
+    session.sql.side_effect = _rows(calls, {"SRC": [_column("SRC", "CUSTOMER", "ID")]})
+
+    result = service._list_attributes_for_tables_uncached(["DB.src.customer"])
+
+    column_params = next(params for sql, params in calls if "INFORMATION_SCHEMA.COLUMNS" in sql)
+    assert {"src", "SRC", "customer", "CUSTOMER"} <= set(column_params)
+    assert result[0].columns[0].column_name == "ID"
+
+
+def test_rows_for_tables_that_were_not_requested_are_ignored() -> None:
+    service, session = _service()
+    calls: list = []
+    session.sql.side_effect = _rows(calls, {"SRC": [_column("SRC", "CUSTOMER", "ID"), _column("SRC", "OTHER", "X")]})
+
+    result = service._list_attributes_for_tables_uncached(["DB.SRC.CUSTOMER"])
+
+    assert [column.column_name for column in result[0].columns] == ["ID"]
+
+
 def test_table_browsing_uses_catalog_counts_without_scanning_source_data() -> None:
     service, session = _service()
     table_query = MagicMock()

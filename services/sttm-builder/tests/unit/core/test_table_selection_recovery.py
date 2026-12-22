@@ -81,7 +81,7 @@ def test_only_missing_table_is_recovered_and_optional_keys_are_retained():
 def test_missing_metadata_in_one_database_does_not_replace_another_database():
     service, session, cursor = _service()
 
-    def query(sql):
+    def query(sql, params=None):
         statement = MagicMock()
         statement.collect.return_value = []
         if 'FROM "NATIVE".INFORMATION_SCHEMA.COLUMNS' in sql:
