@@ -182,10 +182,11 @@ def test_real_fixture_row_regeneration_matches_backend_constant_contract(upload)
     assert len(query.args['joins']) == 5
     assert all(join.side == 'LEFT' for join in query.args['joins'])
     # No firm values were supplied by the fixture; compilation must not invent them.
+    # $LegacyHHcPrefix is used in the Legacy_ID__c expression, so it is unresolved too.
     assert not compiled.ready
     assert {name.upper().lstrip('$') for name in compiled.unresolved_placeholders} == {
         'TRANSACTIONFIRMID', 'PARENTOFFICEID', 'CLIENTSTARTDATE',
-        'HHRECORDTYPE', 'MASTER_PAYOUT_DATE',
+        'HHRECORDTYPE', 'MASTER_PAYOUT_DATE', 'LEGACYHHCPREFIX',
     }
     # The separate source-expression placeholder is retained verbatim too.
     assert '$LegacyHHcPrefix' in compiled.canonical_preview_sql

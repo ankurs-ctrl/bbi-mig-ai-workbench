@@ -1721,10 +1721,14 @@ class MappingSqlService:
             )
         return resolved
 
-    # String literals and quoted identifiers are matched first so that placeholders
-    # are only replaced in SQL code, never inside text.
+    # Comments, string literals and quoted identifiers are matched first so that
+    # placeholders are only replaced in SQL code, never inside text. A comment such
+    # as /* Client's */ must not open a string literal. Mirrors SQL_PLACEHOLDER_SCAN
+    # in frontend project-attribute-utils.ts.
     _SQL_PLACEHOLDER_SCAN = re.compile(
-        r"('(?:[^']|'')*')|(\"(?:[^\"]|\"\")*\")|(?<![A-Za-z0-9_$])(\$[A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_$])"
+        r"--[^\r\n]*|/\*.*?\*/|\$\$.*?\$\$"
+        r"|('(?:[^']|'')*')|(\"(?:[^\"]|\"\")*\")|(?<![A-Za-z0-9_$])(\$[A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_$])",
+        re.S,
     )
 
     @classmethod
