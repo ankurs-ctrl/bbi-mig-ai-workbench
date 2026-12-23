@@ -39,7 +39,6 @@ export function MappingChangeConfirmDialog({
       aria-modal="true"
       aria-busy={busy}
       aria-label={title}
-      onClick={busy ? undefined : onClose}
       sx={{
         position: 'fixed',
         inset: 0,

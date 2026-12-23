@@ -39,7 +39,6 @@ export function DerivedSourceConflictDialog({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={busy ? undefined : onClose}
       sx={{
         position: 'fixed',
         inset: 0,

@@ -1,5 +1,6 @@
 import type { STTMRecord } from "@/services/projectService";
-import { timestampOf, type AllMappingListItem } from "./all-mappings-data";
+import { relativeTimeFrom as relativeTime } from "@/utils/relative-time";
+import { timestampOf, type AllMappingListItem, type MappingPerson } from "./all-mappings-data";
 
 /** The project fields a mapping row shows. */
 type RowProject = { project_id: string; project_name: string };
@@ -24,17 +25,8 @@ function formatCreatedAt(value?: string | null) {
   })}`;
 }
 
-function relativeTime(value?: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  const deltaMs = Date.now() - date.getTime();
-  if (Number.isNaN(deltaMs)) return "—";
-  const minutes = Math.max(0, Math.floor(deltaMs / 60000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
+function personFor(name: string, at?: string | null): MappingPerson {
+  return { initials: initialsFor(name), name, timestamp: formatCreatedAt(at), ago: relativeTime(at) };
 }
 
 function statusForSttm(record: STTMRecord) {
@@ -68,6 +60,9 @@ export function mappingItemFromSttm(
       : typeof metadata.created_by === "string" && metadata.created_by.trim()
         ? metadata.created_by
         : null;
+  const creator = createdByName || record.created_by?.trim() || "AI Workbench";
+  // Older backends do not send updated_by; the creator is then the best known writer.
+  const modifier = record.updated_by?.trim() || creator;
   const target = record.target_table || "Target not selected";
   const mapped = `${record.mapped_count ?? 0}/${record.mapping_count ?? 0}`;
 
@@ -85,12 +80,9 @@ export function mappingItemFromSttm(
       `STTM draft for ${target}. ${mapped} mapped row${record.mapping_count === 1 ? "" : "s"}; latest semantic bundle ${
         record.semantic_bundle_id ? "is linked" : "has not been linked yet"
       }.`,
-    createdBy: {
-      initials: initialsFor(createdByName),
-      name: createdByName || "AI Workbench",
-    },
-    createdAt: formatCreatedAt(record.updated_at ?? record.created_at),
-    relativeTime: relativeTime(record.updated_at ?? record.created_at),
+    createdBy: personFor(creator, record.created_at),
+    lastModifiedBy: personFor(modifier, record.updated_at ?? record.created_at),
+    createdAtMs: timestampOf(record.created_at),
     lastActivityAt: timestampOf(record.updated_at ?? record.created_at),
     logicalTargetKey: typeof metadata.logical_target_table_key === "string" ? metadata.logical_target_table_key : undefined,
     sourceSystemKey: typeof metadata.source_system_key === "string" ? metadata.source_system_key : undefined,

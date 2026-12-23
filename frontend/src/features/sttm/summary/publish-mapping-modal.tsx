@@ -115,6 +115,8 @@ export default function PublishMappingModal({
   };
 
   const handleClose = () => {
+    // The mapping cannot be closed mid-publish; the call must finish first.
+    if (isPublishing) return;
     onClose();
     resetForm();
   };
@@ -191,7 +193,6 @@ export default function PublishMappingModal({
       role="dialog"
       aria-modal="true"
       aria-label="Publish Mapping"
-      onClick={handleClose}
       sx={{
         position: "fixed",
         inset: 0,

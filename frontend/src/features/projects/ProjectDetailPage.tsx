@@ -3,7 +3,7 @@
 import { AiaBox, AiaButton, AiaIconButton, AiaLoadingOverlay, AiaMenu, AiaMenuItem, AiaPaper, AiaTooltip } from '@/components/ui';
 import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
 import { AiaText } from '@/components/ui/aia-text';
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import CircularProgress from "@mui/material/CircularProgress";
 import {
   AddRoundedIcon,
@@ -14,16 +14,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Tab, Tabs } from "@mui/material";
 import { FirmValuesPanel } from "@/features/attributes/AttributesPage";
 import ProjectSqlUploads from "./project-sql-uploads";
-import { beginProjectVisit, endProjectVisit, keepOpenedProject, readOpenedProject } from "./project-open-data";
 import { AiaSearchbox } from "@/components/ui/aia-searchbox";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import {
-  getAllProjectsSummary,
-  getCachedProjectsSummary,
-  getRememberedProject,
-  subscribeProjectMetadata,
-  type ProjectRecord,
-} from "@/services/projectService";
+import { getRememberedProject } from "@/services/projectService";
+import { reloadWorkbenchSummary, useProjectFirmValues, useWorkbenchSummary } from "@/services/workbench-data";
 import AllMappingsTable from "@/features/mappings/all-mappings-table";
 import {
   SORT_OPTIONS,
@@ -77,10 +71,19 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
   const openSttmStatus = useAppSelector((s) => s.sttmBuilder.openSttmStatus);
   const openSttmTargetPage = useAppSelector((s) => s.sttmBuilder.openSttmTargetPage);
 
-  // Header details come from the Projects screen the user came from; no request is needed.
-  const [project, setProject] = useState<ProjectRecord | null>(() => getRememberedProject(projectId));
-  const [isLoading, setIsLoading] = useState(() => !getRememberedProject(projectId));
-  const [mappingsReload, setMappingsReload] = useState(0);
+  // Everything on this screen comes from the workbench data loaded at sign-in:
+  // opening the project and switching tabs ask the server nothing.
+  const { summary, isLoading: isLoadingWorkbench, isReloading } = useWorkbenchSummary();
+  const project = useMemo(
+    () =>
+      summary
+        ? summary.projects.find((item) => String(item.project_id) === String(projectId)) ?? null
+        : getRememberedProject(projectId),
+    [summary, projectId],
+  );
+  // A project just created appears once the lists have loaded again.
+  const isLoading = !project && (isLoadingWorkbench || isReloading);
+  const firmValues = useProjectFirmValues(projectId);
   const [isOpening, setIsOpening] = useState(false);
   const [isNewMappingOpen, setIsNewMappingOpen] = useState(false);
   const [mappingUpload, setMappingUpload] = useState<{
@@ -98,47 +101,7 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
     dispatch(clearOpenSttmNavigation());
   }, [dispatch]);
 
-  // Tabs reuse what was loaded for this visit: opening the project from the Projects
-  // screen loads all three first, and a tab loaded here is kept, so switching tabs
-  // asks the server nothing. Leaving the screen ends the visit.
-  const [visitedProjectId, setVisitedProjectId] = useState(() => {
-    beginProjectVisit(projectId);
-    return projectId;
-  });
-  if (visitedProjectId !== projectId) {
-    beginProjectVisit(projectId);
-    setVisitedProjectId(projectId);
-  }
-  useEffect(() => () => endProjectVisit(projectId), [projectId]);
-
-  // Header fallback: opened by link/bookmark without visiting the Projects screen in this tab.
-  useEffect(() => {
-    let cancelled = false;
-    if (!getRememberedProject(projectId)) {
-      setIsLoading(true);
-      getAllProjectsSummary()
-        .then(({ projects }) => {
-          if (!cancelled) setProject(projects.find((p) => String(p.project_id) === String(projectId)) ?? null);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) setIsLoading(false);
-        });
-    }
-    // After a mapping or project change elsewhere, refresh the header and the mappings.
-    const unsubscribe = subscribeProjectMetadata(() => {
-      const latest = getCachedProjectsSummary()?.projects.find((p) => String(p.project_id) === String(projectId));
-      if (!cancelled && latest) setProject(latest);
-      if (!cancelled) setMappingsReload((value) => value + 1);
-    });
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [projectId]);
-
-  // The Mappings tab is the first tab, so its first page loads as soon as the screen opens.
-  // The server searches, filters, sorts and pages this project's mappings.
+  // This project's mappings, searched, filtered, sorted and paged here.
   const mappings = useMappingsPage({
     projectId,
     status: statusFilter,
@@ -147,9 +110,7 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
     page,
     rowsPerPage,
     setPage,
-    reloadToken: mappingsReload,
     fallbackProjectName: project?.project_name ?? "",
-    preloaded: readOpenedProject(projectId, "mappings"),
   });
   const mappingsFailed = mappings.failed;
   const filteredSummary = mappings.totals;
@@ -181,16 +142,11 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
 
   const coveragePercent = project ? Math.round(project.coverage_percent || 0) : 0;
 
-  // Firm values start from the projects summary; once the tab loads its list, that live count is used.
-  const [liveFirmValueCount, setLiveFirmValueCount] = useState<number | null>(null);
   const tabCounts: Record<ProjectTab, number> = {
-    // Until this project's mappings arrive, use the count from the Projects screen.
-    // With no search or status filter, the server's total is this project's mapping count.
-    mappings:
-      !mappings.isFirstLoad && !mappings.failed && statusFilter === "all" && !mappings.appliedSearch
-        ? mappings.total
-        : project?.sttm_count ?? 0,
-    "firm-values": liveFirmValueCount ?? project?.firm_value_count ?? 0,
+    // Every mapping of the project, whatever the search or status filter shows.
+    mappings: mappings.isFirstLoad ? project?.sttm_count ?? 0 : mappings.allItems.length,
+    // The firm values list once it is loaded; the projects summary's count until then.
+    "firm-values": firmValues.data?.length ?? project?.firm_value_count ?? 0,
     "sql-uploads": project?.sql_upload_count ?? 0,
   };
 
@@ -345,17 +301,12 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
               embedded
               projectId={projectId}
               projectName={project.project_name}
-              onCountChange={setLiveFirmValueCount}
-              preloaded={readOpenedProject(projectId, "firmValues")}
-              onLoaded={(records) => keepOpenedProject(projectId, "firmValues", records)}
             />
           ) : null}
           {activeTab === "sql-uploads" && project ? (
             <ProjectSqlUploads
               projectId={projectId}
               projectName={project.project_name}
-              preloaded={readOpenedProject(projectId, "sqlUploads")}
-              onLoaded={(uploads) => keepOpenedProject(projectId, "sqlUploads", uploads)}
             />
           ) : null}
 
@@ -453,7 +404,7 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
             {mappingsFailed ? (
               <AiaBox sx={{ px: 2, py: 1.25, display: "flex", alignItems: "center", gap: 1.5, color: "#DC2626", fontSize: 13 }}>
                 <span>The mappings for this project could not be loaded.</span>
-                <AiaButton size="small" variant="outlined" color="error" onClick={() => setMappingsReload((value) => value + 1)}>
+                <AiaButton size="small" variant="outlined" color="error" onClick={() => void reloadWorkbenchSummary()}>
                   Retry
                 </AiaButton>
               </AiaBox>

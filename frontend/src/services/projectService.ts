@@ -1,3 +1,4 @@
+import { relativeTimeFrom } from "@/utils/relative-time";
 import { cacheScope, cacheRevision, onCacheIdentityChange, scopedStorageKey } from '@/services/session-cache-scope';
 import { API_ROUTES } from "@/api/routes";
 import { getAuthenticatedReadScope } from "@/services/authService";
@@ -9,7 +10,7 @@ import {
   postEnvelopeData,
   putEnvelopeData,
 } from "@/api/axiosInstance";
-import { normalizeProjectAttributeRecords } from "@/features/sttm/mapping/project-attribute-utils";
+import { normalizeProjectAttributeRecord, normalizeProjectAttributeRecords } from "@/features/sttm/mapping/project-attribute-utils";
 import { getProjectColorById, PROJECT_COLOR_OPTIONS } from "@/features/projects/project-color-options";
 import type { ProjectItem, ProjectPerson } from "@/features/projects/projects-data";
 
@@ -50,6 +51,9 @@ export type STTMRecord = {
   last_snapshot_id?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
+  /** Who created the mapping, and who changed it last (sent by newer backends). */
+  created_by?: string | null;
+  updated_by?: string | null;
   mapping_count: number;
   mapped_count: number;
   coverage_percent: number;
@@ -195,11 +199,10 @@ export type ProjectAttributeRecord = {
   updated_at?: string | null;
 };
 
-// Keep project lists, summaries, and immutable STTM snapshot pointers warm across
-// normal navigation, while periodically revalidating changes made by other tabs
-// or service instances. Local mutations patch or invalidate affected entries.
-// A freshness deadline schedules background work; cached values stay usable
-// for the verified session until a relevant mutation or identity invalidation.
+// Project lists, summaries, and immutable STTM snapshot pointers are loaded once and
+// kept across navigation (see services/workbench-data.ts). They are read again only
+// on the header's Refresh, a sign-in change, or after the user's own change: local
+// mutations patch or invalidate the affected entries. Nothing reloads on a timer.
 const PROJECT_METADATA_CACHE_TTL_MS = 5 * 60 * 1000;
 const PROJECTS_SESSION_CACHE_KEY = "aia-workbench:projects:list:v2";
 const PROJECT_SUMMARY_SESSION_CACHE_KEY = "aia-workbench:projects:summary:v2";
@@ -211,6 +214,24 @@ export function subscribeProjectMetadata(listener: () => void) {
   return () => { metadataListeners.delete(listener); };
 }
 function notifyProjectMetadata() { metadataListeners.forEach(listener => { try { listener(); } catch { /* Subscribers cannot fail a successful save. */ } }); }
+
+// The user's own change made the project/mapping lists out of date (a project or
+// mapping was created, published or restored). The shared workbench data reloads them.
+const summariesStaleListeners = new Set<() => void>();
+export function onProjectSummariesStale(listener: () => void) {
+  summariesStaleListeners.add(listener);
+  return () => { summariesStaleListeners.delete(listener); };
+}
+// A project's firm values were created, changed, deleted or imported.
+const attributesWrittenListeners = new Set<(projectId: string) => void>();
+export function onProjectAttributesWritten(listener: (projectId: string) => void) {
+  attributesWrittenListeners.add(listener);
+  return () => { attributesWrittenListeners.delete(listener); };
+}
+function projectAttributesWritten(projectId: string) {
+  invalidateProjectAttributeRequests();
+  attributesWrittenListeners.forEach(listener => { try { listener(projectId); } catch { /* Subscribers cannot fail a successful save. */ } });
+}
 let projectMetadataRevision = 0;
 let summaryMutationRevision = 0;
 const sttmDetailRevisions = new Map<string, number>();
@@ -298,6 +319,7 @@ export function invalidateProjectSummaries() {
     projectsCache = {...projectsCache, expiresAt: 0};
     writeSessionCache(PROJECTS_SESSION_CACHE_KEY,projectsCache);
   }
+  summariesStaleListeners.forEach(listener => { try { listener(); } catch { /* Subscribers cannot fail a successful save. */ } });
 }
 
 export function removeResourceFromListings(kind: 'project' | 'mapping', id: string) {
@@ -384,6 +406,7 @@ function personFor(name?: string | null, timestamp?: string | null): ProjectPers
   return {
     initials: initialsFor(name),
     name: name || "AI Workbench",
+    ago: relativeTimeFrom(timestamp),
     timestamp: formatTimestamp(timestamp),
   };
 }
@@ -447,7 +470,6 @@ export async function listProjects(refresh = false): Promise<ProjectRecord[]> {
     if (!summary) projectsCache=readSessionCache<ProjectRecord[]>(PROJECTS_SESSION_CACHE_KEY);
   }
   if (!refresh && hasSessionEntry(projectsCache)) {
-    if (projectsCache.expiresAt <= Date.now()) void listProjects(true).catch(() => {});
     return projectsCache.data;
   }
   if (projectsInFlight) {
@@ -808,6 +830,19 @@ export async function listProjectAttributes(
   }
 }
 
+/** Firm values of every active project, in one request (each record has its project_id). */
+export async function listAllProjectAttributes(): Promise<ProjectAttributeRecord[]> {
+  const payload = await getApiData<unknown>(API_ROUTES.projects.attributes("all"), {
+    skipGlobalError: true,
+    timeout: 45000,
+    headers: { "Cache-Control": "no-cache" },
+  });
+  const rows = Array.isArray(payload) ? payload : [];
+  return rows
+    .map((row) => normalizeProjectAttributeRecord(row))
+    .filter((row): row is ProjectAttributeRecord => Boolean(row));
+}
+
 export async function createProjectAttribute(
   projectId: string,
   payload: { attribute_name: string; attribute_type: string; attribute_value: string },
@@ -818,7 +853,7 @@ export async function createProjectAttribute(
     buildApiEnvelope("projects.attributes.create", payload, { project_id: projectId }),
     { signal, skipGlobalError: true },
   );
-  invalidateProjectAttributeRequests();
+  projectAttributesWritten(projectId);
   return result;
 }
 
@@ -846,7 +881,7 @@ export async function upsertProjectAttributes(
     ),
     { signal, skipGlobalError: true },
   );
-  invalidateProjectAttributeRequests();
+  projectAttributesWritten(projectId);
   return result;
 }
 
@@ -893,7 +928,7 @@ export async function updateProjectAttribute(
     }),
     { skipGlobalError: true },
   );
-  invalidateProjectAttributeRequests();
+  projectAttributesWritten(projectId);
   return result;
 }
 
@@ -904,7 +939,7 @@ export async function deleteProjectAttribute(
   await deleteApiData(API_ROUTES.projects.attribute(projectId, attributeId), {
     skipGlobalError: true,
   });
-  invalidateProjectAttributeRequests();
+  projectAttributesWritten(projectId);
 }
 
 export async function importProjectAttributes(
@@ -919,7 +954,7 @@ export async function importProjectAttributes(
     API_ROUTES.projects.importAttributes(projectId),
     buildApiEnvelope("projects.attributes.import", payload, { project_id: projectId }),
   );
-  invalidateProjectAttributeRequests();
+  projectAttributesWritten(projectId);
   return result;
 }
 
@@ -979,7 +1014,6 @@ export async function getProjectsPage(
 export async function getAllProjectsSummary(refresh = false): Promise<ProjectsSummary> {
   const cachedSummary = getCachedProjectsSummary();
   if (!refresh && cachedSummary) {
-    if (summaryCache && summaryCache.expiresAt <= Date.now()) void getAllProjectsSummary(true).catch(() => {});
     return cachedSummary;
   }
   if (summaryInFlight) {
@@ -1228,9 +1262,7 @@ export async function autosaveSttm(
       projectsCache = {data:nextSummaryCache.data.projects, expiresAt:nextSummaryCache.expiresAt};
       writeSessionCache(PROJECT_SUMMARY_SESSION_CACHE_KEY, nextSummaryCache);
       writeSessionCache(PROJECTS_SESSION_CACHE_KEY, projectsCache);
-      // The local timestamp moves the row to the top now; only the server knows the
-      // real modified time, so mark the summary stale and let it refresh in the background.
-      if (contentChanged) invalidateProjectSummaries();
+      // The local timestamp moves the row to the top now; the lists use this patched copy.
       notifyProjectMetadata();
     }
   }

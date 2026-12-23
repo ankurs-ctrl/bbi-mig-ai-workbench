@@ -267,6 +267,9 @@ class STTMRecord(BaseModel):
     last_snapshot_id: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    # Who created the mapping, and who changed it last (display names where known).
+    created_by: str | None = None
+    updated_by: str | None = None
     mapping_count: int = 0
     mapped_count: int = 0
     coverage_percent: float = 0

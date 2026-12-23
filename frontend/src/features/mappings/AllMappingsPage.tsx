@@ -11,11 +11,7 @@ import NewMappingDialog from "@/features/dashboard/NewMappingDialog";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AiaSearchbox } from "@/components/ui/aia-searchbox";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import {
-  getCachedProjectsSummary,
-  getMappingsPage,
-  subscribeProjectMetadata,
-} from "@/services/projectService";
+import { reloadWorkbenchSummary } from "@/services/workbench-data";
 import {
   clearOpenSttmNavigation,
 } from "@/features/sttm/store/sttm-builder-slice";
@@ -24,6 +20,7 @@ import {
   SORT_OPTIONS,
   STATUS_FILTERS,
   resolveStatusFilterFromParam,
+  sortMappings,
   type AllMappingListItem,
   type MappingSortOption,
   type MappingStatusFilter,
@@ -75,18 +72,12 @@ export default function AllMappingsPage() {
   const [projectAnchor, setProjectAnchor] = useState<null | HTMLElement>(null);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(MAPPINGS_DEFAULT_ROWS_PER_PAGE);
-  // Project choices: from the last projects summary until the first page brings the list.
-  const [cachedProjects] = useState(() => getCachedProjectsSummary()?.projects ?? []);
-  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     dispatch(clearOpenSttmNavigation());
   }, [dispatch]);
 
-  // A mapping or project changed elsewhere: load the current page again.
-  useEffect(() => subscribeProjectMetadata(() => setReloadToken((value) => value + 1)), []);
-
-  // The server searches, filters, sorts and pages; only the rows on screen are loaded.
+  // Searched, filtered, sorted and paged here from the workbench data loaded at sign-in.
   const mappings = useMappingsPage({
     projectId: "all",
     projectFilter,
@@ -96,41 +87,28 @@ export default function AllMappingsPage() {
     page,
     rowsPerPage,
     setPage,
-    reloadToken,
   });
   const isLoadingMappings = mappings.isFirstLoad;
 
-  // Completed mappings offered as examples in New Mapping; asked for when the dialog opens.
-  const [precedentMappings, setPrecedentMappings] = useState<{ id: string; name: string; projectName: string }[]>([]);
-  useEffect(() => {
-    if (!isNewMappingOpen) return;
-    const controller = new AbortController();
-    getMappingsPage("all", { status: "complete", limit: 200 }, controller.signal)
-      .then((result) =>
-        setPrecedentMappings(
-          result.items.map((item) => ({
-            id: item.sttm_id,
-            name: item.sttm_name || item.target_table || "Target not selected",
-            projectName: item.project_name ?? "",
-          })),
-        ),
-      )
-      .catch(() => {});
-    return () => controller.abort();
-  }, [isNewMappingOpen]);
+  // Completed mappings offered as examples in New Mapping (latest first, up to 200).
+  const precedentMappings = useMemo(
+    () =>
+      sortMappings(mappings.allItems.filter((item) => item.status === "Complete"), "latest-first")
+        .slice(0, 200)
+        .map((item) => ({ id: item.id, name: item.name, projectName: item.projectName })),
+    [mappings.allItems],
+  );
   const filteredSummary = mappings.totals;
 
   const projectOptions = useMemo<ProjectFilterOption[]>(() => {
-    const projects = mappings.projects.length
-      ? mappings.projects
-      : cachedProjects.map((project) => ({ project_id: project.project_id, project_name: project.project_name }));
+    const projects = mappings.projects;
     return projects.length
       ? [
           { value: PROJECT_FILTER_ALL, label: "All Projects" },
           ...projects.map((project) => ({ value: project.project_id, label: project.project_name })),
         ]
       : DEFAULT_PROJECT_FILTER_OPTIONS;
-  }, [cachedProjects, mappings.projects]);
+  }, [mappings.projects]);
 
   useEffect(() => {
     if (!isOpening) return;
@@ -358,7 +336,7 @@ export default function AllMappingsPage() {
                 sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 2, py: 1.25, borderBottom: "1px solid #FDE68A", bgcolor: "#FFFBEB" }}
               >
                 <AiaText sx={{ fontSize: 13, color: "#92400E" }}>The mappings could not be loaded.</AiaText>
-                <AiaButton size="small" variant="text" onClick={() => setReloadToken((value) => value + 1)}>
+                <AiaButton size="small" variant="text" onClick={() => void reloadWorkbenchSummary()}>
                   Retry
                 </AiaButton>
               </AiaBox>

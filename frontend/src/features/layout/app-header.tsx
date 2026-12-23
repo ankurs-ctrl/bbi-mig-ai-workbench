@@ -1,5 +1,5 @@
 "use client";
-import { AiaAvatar, AiaBox, AiaButton, AiaIconButton, AiaMenu, AiaMenuItem, AiaSwitch, AiaTooltip } from '@/components/ui';
+import { AiaAvatar, AiaBox, AiaButton, AiaIconButton, AiaLoadingOverlay, AiaMenu, AiaMenuItem, AiaSwitch, AiaTooltip } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 import { useStore } from 'react-redux';
 import type { RootState } from '@/store/store';
@@ -954,6 +954,9 @@ export default function AppHeader({
         } : null}
         onPublish={handlePublishMapping}
       />}
+      {/* While publishing, cover the whole app (above the publish pop-up and the
+          assistant panel) so nothing can be clicked until the call finishes. */}
+      <AiaLoadingOverlay blocking zIndex={1600} open={isPublishing} label="Publishing mapping…" />
       {publicationLearning ? <AiaBox role="status" sx={{ position: "fixed", bottom: 16, right: 16,
         maxWidth: 360, p: 1.5, bgcolor: "background.paper", border: "1px solid", borderColor: "divider", borderRadius: 2, zIndex: 1300 }}>
         <AiaText sx={{ fontSize: 13 }}>

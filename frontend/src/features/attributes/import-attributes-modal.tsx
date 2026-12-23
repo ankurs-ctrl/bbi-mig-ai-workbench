@@ -12,10 +12,7 @@ import {
 } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { CloseOutlinedIcon, FileUploadOutlinedIcon } from "@/utils/icons";
-import {
-  getAllProjectsSummary,
-  listProjectAttributes,
-} from "@/services/projectService";
+import { useAllFirmValues, useWorkbenchSummary } from "@/services/workbench-data";
 
 import AttributesTable from "./attributes-table";
 import {
@@ -49,11 +46,34 @@ export default function ImportAttributesModal({
 }: ImportAttributesModalProps) {
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
   const [selectedAttributeIds, setSelectedAttributeIds] = useState<string[]>([]);
-  const [projects, setProjects] = useState<AttributeProjectOption[]>([]);
-  const [isLoadingProjects, setIsLoadingProjects] = useState(false);
-  const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [tableRows, setTableRows] = useState<HardcodedAttribute[]>([]);
-  const [isLoadingAttributes, setIsLoadingAttributes] = useState(false);
+  // Projects and their firm values come from the workbench data loaded at sign-in.
+  const { summary, isLoading: isLoadingProjects, failed: projectsFailed } = useWorkbenchSummary();
+  const firmValues = useAllFirmValues();
+  const projects = useMemo<AttributeProjectOption[]>(
+    () => (summary?.projects ?? []).map((record) => ({ id: record.project_id, name: record.project_name })),
+    [summary],
+  );
+  const projectsError = projectsFailed
+    ? "Unable to load projects. Check that the backend API is available."
+    : !firmValues.all && firmValues.status === "failed"
+      ? "Unable to load firm values."
+      : null;
+  const isLoadingAttributes = selectedProjectIds.length > 0 && !firmValues.all && firmValues.status !== "failed";
+  const tableRows = useMemo<HardcodedAttribute[]>(
+    () =>
+      selectedProjectIds.flatMap((projectId) =>
+        (firmValues.byProject?.get(String(projectId)) ?? []).map((record) => ({
+          id: record.attribute_id,
+          attributeName: record.attribute_name,
+          attributeType: record.attribute_type as HardcodedAttribute["attributeType"],
+          projectId: record.project_id,
+          projectName: record.project_name ?? "",
+          importProjectName: record.source_project_name ?? null,
+          attributeValue: record.attribute_value,
+        })),
+      ),
+    [firmValues.byProject, selectedProjectIds],
+  );
 
   const importableProjects = useMemo(
     () => filterImportableProjects(projects, currentProjectId, currentProjectName),
@@ -69,83 +89,12 @@ export default function ImportAttributesModal({
     [importableProjects],
   );
 
+  // Each time the dialog opens, start with nothing selected.
   useEffect(() => {
-    if (!open) {
-      return;
-    }
-
+    if (!open) return;
     setSelectedProjectIds([]);
     setSelectedAttributeIds([]);
-    setProjectsError(null);
-    setIsLoadingProjects(true);
-
-    let cancelled = false;
-    getAllProjectsSummary()
-      .then(({ projects: records }) => {
-        if (cancelled) {
-          return;
-        }
-        setProjects(
-          records.map((record) => ({
-            id: record.project_id,
-            name: record.project_name,
-          })),
-        );
-      })
-      .catch((error) => {
-        if (cancelled) {
-          return;
-        }
-        if (process.env.NODE_ENV === "development") {
-          console.warn("Failed to load projects for import attributes.", error);
-        }
-        setProjects([]);
-        setProjectsError("Unable to load projects. Check that the backend API is available.");
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoadingProjects(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
   }, [open]);
-
-  useEffect(() => {
-    if (!open || selectedProjectIds.length === 0) {
-      setTableRows([]);
-      return;
-    }
-    let cancelled = false;
-    setIsLoadingAttributes(true);
-    Promise.all(selectedProjectIds.map((projectId) => listProjectAttributes(projectId)))
-      .then((groups) => {
-        if (cancelled) return;
-        setTableRows(groups.flatMap((records) => records.map((record) => ({
-          id: record.attribute_id,
-          attributeName: record.attribute_name,
-          attributeType: record.attribute_type as HardcodedAttribute["attributeType"],
-          projectId: record.project_id,
-          projectName: record.project_name ?? "",
-          importProjectName: record.source_project_name ?? null,
-          attributeValue: record.attribute_value,
-        }))));
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setTableRows([]);
-          setProjectsError(error instanceof Error ? error.message : "Unable to load firm values.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingAttributes(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, selectedProjectIds]);
 
   useEffect(() => {
     const visibleIds = new Set(tableRows.map((row) => row.id));
@@ -206,8 +155,8 @@ export default function ImportAttributesModal({
         p: 2,
       }}
     >
+      {/* Backdrop: clicking it does not close the popup. */}
       <AiaBox
-        onClick={handleClose}
         sx={{
           position: "absolute",
           inset: 0,

@@ -428,3 +428,24 @@ def test_bootstrap_upgrades_existing_upload_table_before_seeding_admission():
         upgrade = sql.index(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS PROCESSING_ID")
         seed = sql.index(f"MERGE INTO {table}")
         assert upgrade < seed
+
+
+def test_saved_upload_picker_lists_every_project_with_all():
+    from unittest.mock import Mock
+    from app.routers import upload
+
+    session = Mock()
+    session.sql.return_value.collect.return_value = [
+        {"PROJECT_ID": 501, "REQUEST_ID": "r1", "FILENAME": "orders.sql", "CREATED_AT": None, "COPY_NUMBER": 1},
+        {"PROJECT_ID": 502, "REQUEST_ID": "r2", "FILENAME": "orders.sql", "CREATED_AT": None, "COPY_NUMBER": 2},
+    ]
+    result = upload.list_saved_sql_uploads(SimpleNamespace(session=session), Settings(), "all", "")
+    query, binds = session.sql.call_args.args
+    # No project filter; still only the caller's own uploads, newest 30 per project.
+    assert "request.PROJECT_ID=?" not in query and len(binds) == 2 and binds[-1] == ""
+    assert "REQUESTED_BY=CURRENT_USER()" in query and "REQUESTED_ROLE=CURRENT_ROLE()" in query
+    assert "PARTITION BY request.PROJECT_ID, LOWER(" in query and "<= 30" in query
+    assert result == {"uploads": [
+        {"project_id": "501", "request_id": "r1", "filename": "orders.sql", "created_at": None},
+        {"project_id": "502", "request_id": "r2", "filename": "orders (1).sql", "created_at": None},
+    ]}

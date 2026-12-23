@@ -50,7 +50,6 @@ export function SttmNoticeDialog({
       role="alertdialog"
       aria-modal="true"
       aria-label={title}
-      onClick={onClose}
       sx={{
         position: 'fixed',
         inset: 0,

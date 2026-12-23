@@ -80,7 +80,6 @@ export function WorkspaceRemoveConfirmDialog({
       role="dialog"
       aria-modal="true"
       aria-label={copy.title}
-      onClick={onClose}
       sx={{
         position: 'fixed',
         inset: 0,

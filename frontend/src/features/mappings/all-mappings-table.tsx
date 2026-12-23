@@ -21,7 +21,7 @@ import {
 } from '@/utils/icons';
 
 import AdminResourceActions from '@/features/administration/resources/AdminResourceActions';
-import type { AllMappingListItem } from "./all-mappings-data";
+import type { AllMappingListItem, MappingPerson } from "./all-mappings-data";
 import MappingStatusBadge from "./mapping-status-badge";
 import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
 import {
@@ -36,7 +36,7 @@ const TABLE_COLUMNS = [
   { key: "mapping", label: "MAPPING", align: "left" as const, tourTarget: TOUR_TARGETS.mappingsColumnMapping },
   { key: "aiSummary", label: "AI SUMMARY", align: "left" as const, tourTarget: TOUR_TARGETS.mappingsColumnAiSummary },
   { key: "createdBy", label: "CREATED BY", align: "left" as const, tourTarget: TOUR_TARGETS.mappingsColumnCreatedBy },
-  { key: "dateTime", label: "DATE & TIME", align: "left" as const },
+  { key: "lastModifiedBy", label: "LAST MODIFIED BY", align: "left" as const },
   { key: "open", label: "ACTIONS", align: "right" as const },
 ];
 
@@ -74,6 +74,17 @@ type AllMappingsTableProps = {
   onUploadExcel: (item: AllMappingListItem) => void;
   isLoading?: boolean;
 };
+
+/** Who, then when, then how long ago — the same layout as the projects table. */
+function PersonCell({ person }: { person: MappingPerson }) {
+  return (
+    <AiaBox sx={{ minWidth: 0 }}>
+      <AiaText sx={mappingsBodyEmphasisSx}>{person.name}</AiaText>
+      <AiaText sx={{ ...mappingsMutedTextSx, whiteSpace: "nowrap" }}>{person.timestamp}</AiaText>
+      <AiaText sx={{ ...mappingsMutedTextSx, whiteSpace: "nowrap" }}>{person.ago}</AiaText>
+    </AiaBox>
+  );
+}
 
 export default function AllMappingsTable({ rows, onOpen, onUploadSql, onUploadExcel, isLoading = false }: AllMappingsTableProps) {
   return (
@@ -155,15 +166,12 @@ export default function AllMappingsTable({ rows, onOpen, onUploadSql, onUploadEx
                 <AiaText sx={mappingsBodyCellSx}>{item.aiSummary}</AiaText>
               </AiaTableCellPrimitive>
 
-              <AiaTableCellPrimitive sx={{ minWidth: 110 }}>
-                <AiaText sx={mappingsBodyCellSx}>{item.createdBy.name}</AiaText>
+              <AiaTableCellPrimitive sx={{ minWidth: 150 }}>
+                <PersonCell person={item.createdBy} />
               </AiaTableCellPrimitive>
 
-              <AiaTableCellPrimitive sx={{ minWidth: 130, whiteSpace: "nowrap", overflowWrap: "normal" }}>
-                <AiaText sx={mappingsBodyEmphasisSx}>{item.createdAt}</AiaText>
-                <AiaText className="mt-0.5" sx={mappingsMutedTextSx}>
-                  {item.relativeTime}
-                </AiaText>
+              <AiaTableCellPrimitive sx={{ minWidth: 150 }}>
+                <PersonCell person={item.lastModifiedBy} />
               </AiaTableCellPrimitive>
 
               <AiaTableCellPrimitive
