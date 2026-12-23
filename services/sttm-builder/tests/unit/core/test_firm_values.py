@@ -233,3 +233,23 @@ def test_review_choices_label_firm_values_and_accept_a_typed_value() -> None:
     )
     assert choices[0].label == "Firm value TransactionFirmID = 001Qi (used in TMD)"
     assert choices[-1].selection_payload["firm_value"] == {"name": "TransactionFirmID", "type": "TEXT"}
+
+
+def test_list_project_attributes_all_reads_every_active_project():
+    from unittest.mock import Mock
+    from app.core.project_service import ProjectService
+
+    service = object.__new__(ProjectService)
+    service.ensure_storage_exists = lambda: None
+    service._session = Mock()
+    service._session.sql.return_value.collect.return_value = []
+    service._settings = SimpleNamespace(
+        snowflake_project_attributes_table="TBL_PROJECT_ATTRIBUTES", snowflake_projects_table="TBL_PROJECTS",
+    )
+    service._qualified_name = lambda name: f"DB.SCH.{name}"
+    assert service.list_project_attributes("all") == []
+    every = service._session.sql.call_args.args[0]
+    assert "a.PROJECT_ID) = " not in every and "NOT IN ('ARCHIVED', 'DELETED')" in every
+    service.list_project_attributes("101")
+    one = service._session.sql.call_args.args[0]
+    assert "TO_VARCHAR(a.PROJECT_ID) = '101'" in one

@@ -121,6 +121,57 @@ class SqlUploadJobs:
             uploads.append({"request_id": row["REQUEST_ID"], "filename": label, "created_at": row["CREATED_AT"]})
         return uploads
 
+    def list_saved_all(self, sttm_id: str = "") -> list[dict]:
+        """The caller's recent reusable previews in every project, newest 30 per project.
+
+        Each upload carries its ``project_id``; names and copy numbers match ``list_saved``.
+        """
+        try:
+            rows = self.session.sql(f"""
+                SELECT request.PROJECT_ID, request.REQUEST_ID,
+                       preview.RESULT_PAYLOAD:filename::STRING AS FILENAME,
+                       request.CREATED_AT,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY request.PROJECT_ID, LOWER(preview.RESULT_PAYLOAD:filename::STRING)
+                           ORDER BY request.CREATED_AT, request.REQUEST_ID
+                       ) AS COPY_NUMBER
+                FROM {self.table} request
+                JOIN {self.table} preview
+                  ON preview.REQUEST_ID = COALESCE(request.REQUEST_PAYLOAD:reuse_request_id::STRING, request.REQUEST_ID)
+                 AND preview.PROJECT_ID = request.PROJECT_ID
+                 AND preview.REQUESTED_BY = request.REQUESTED_BY
+                 AND preview.REQUESTED_ROLE = request.REQUESTED_ROLE
+                WHERE request.REQUESTED_BY=CURRENT_USER()
+                  AND request.REQUESTED_ROLE=CURRENT_ROLE() AND request.PROCESSOR_VERSION=?
+                  AND preview.PROCESSOR_VERSION=request.PROCESSOR_VERSION
+                  AND NULLIF(preview.PROCESSING_ID, '') IS NOT NULL
+                  AND COALESCE(preview.REQUEST_PAYLOAD:options:sttm_id::STRING, '')=?
+                  AND preview.RESULT_PAYLOAD:asset_id::STRING IS NOT NULL
+                  AND preview.RESULT_PAYLOAD:filename::STRING IS NOT NULL
+                QUALIFY ROW_NUMBER() OVER (
+                    PARTITION BY request.PROJECT_ID
+                    ORDER BY request.CREATED_AT DESC, request.REQUEST_ID DESC
+                ) <= 30
+                ORDER BY request.PROJECT_ID, request.CREATED_AT DESC, request.REQUEST_ID DESC
+            """, [PROCESSOR_VERSION, sttm_id]).collect()
+        except Exception as exc:
+            if is_upload_configuration_error(exc):
+                raise UploadConfigurationError("SQL upload request storage is unavailable") from exc
+            raise
+        uploads = []
+        for row in rows:
+            filename = row["FILENAME"]
+            stem, dot, extension = filename.rpartition(".")
+            copy_index = int(row["COPY_NUMBER"]) - 1
+            label = filename if not copy_index else f"{stem or filename} ({copy_index}){dot}{extension}"
+            uploads.append({
+                "project_id": str(row["PROJECT_ID"]),
+                "request_id": row["REQUEST_ID"],
+                "filename": label,
+                "created_at": row["CREATED_AT"],
+            })
+        return uploads
+
     def accept(self, **kwargs):
         # A provisioned singleton serializes only short admission transactions.
         # Snowflake standard tables do not enforce UNIQUE/PK constraints.

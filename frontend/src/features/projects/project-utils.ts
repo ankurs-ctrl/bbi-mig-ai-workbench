@@ -89,3 +89,54 @@ export function createProjectItem(params: {
     selectedTargetTables: params.selectedTargetTables,
   };
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// The date as the server's search read it, e.g. "24 Nov 2026" (UTC).
+function searchableDate(value?: string | null): string {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  return `${String(date.getUTCDate()).padStart(2, "0")} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+}
+
+/**
+ * True when any column of the projects table shows the search text, with the rules the
+ * server used: text columns (name, description, created by and the dates) match on
+ * contained text; a number ("33") matches the mapping, firm value, SQL upload or coverage
+ * count, and "50%" matches coverage only.
+ */
+export function projectMatchesSearch(
+  record: {
+    project_name: string;
+    description?: string | null;
+    created_by?: string | null;
+    created_at?: string | null;
+    updated_at?: string | null;
+    sttm_count: number;
+    total_mappings: number;
+    coverage_percent: number;
+    sql_upload_count?: number;
+  },
+  firmValueCount: number,
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const description = (record.description ?? "").trim();
+  const text = [
+    record.project_name ?? "",
+    /^no description yet\.?$/i.test(description) ? "" : description,
+    record.created_by || "AI Workbench",
+    searchableDate(record.created_at),
+    searchableDate(record.updated_at || record.created_at),
+  ]
+    .join(" ")
+    .toLowerCase();
+  if (text.includes(q)) return true;
+  const number = /^(\d+)\s*(%?)$/.exec(q);
+  if (!number) return false;
+  const value = Number(number[1]);
+  const coverage = Math.round(record.coverage_percent || 0);
+  if (number[2]) return coverage === value;
+  return [record.total_mappings || record.sttm_count || 0, firmValueCount, record.sql_upload_count || 0, coverage].includes(value);
+}

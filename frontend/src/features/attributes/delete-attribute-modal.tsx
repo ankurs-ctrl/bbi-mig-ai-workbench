@@ -84,8 +84,8 @@ export default function DeleteAttributeModal({
         p: 2,
       }}
     >
+      {/* Backdrop: clicking it does not close the popup. */}
       <AiaBox
-        onClick={onClose}
         sx={{
           position: "absolute",
           inset: 0,

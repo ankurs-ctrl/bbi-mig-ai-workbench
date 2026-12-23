@@ -1,12 +1,18 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import { getMappingsPage, type MappingsPage } from "@/services/projectService";
+import { useEffect, useMemo } from "react";
+import { useWorkbenchSummary } from "@/services/workbench-data";
 import { mappingItemFromSttm } from "./mapping-rows";
-import type { AllMappingListItem, MappingSortOption, MappingStatusFilter } from "./all-mappings-data";
+import {
+  buildMappingStatusSummary,
+  filterMappings,
+  serialNumbersByCreation,
+  sortMappings,
+  type AllMappingListItem,
+  type MappingSortOption,
+  type MappingStatusFilter,
+} from "./all-mappings-data";
 
 export const MAPPINGS_DEFAULT_ROWS_PER_PAGE = 50;
-const SEARCH_DELAY_MS = 300;
-const NO_TOTALS = { total: 0, complete: 0, partial: 0, draft: 0 };
 
 type UseMappingsPageArgs = {
   /** A project id, or "all" for every project. */
@@ -19,20 +25,14 @@ type UseMappingsPageArgs = {
   page: number;
   rowsPerPage: number;
   setPage: (page: number) => void;
-  /** Change it to load the current page again (after a mapping changes elsewhere, or Retry). */
-  reloadToken?: number;
-  /** Project name to show when the server does not send one. */
+  /** Project name to show when the project is not in the loaded list. */
   fallbackProjectName?: string;
-  /**
-   * The first page (no search, filter or sort), already loaded; it is shown without
-   * asking the server until the list is reloaded.
-   */
-  preloaded?: MappingsPage;
 };
 
 /**
- * One page of mappings from the server: it searches, filters, sorts and pages them,
- * so only the rows on screen are sent. Typing in search waits briefly before asking.
+ * One page of mappings from the workbench data loaded at sign-in. Searching,
+ * filtering, sorting and paging happen here in the browser, with the same rules the
+ * server used, so changing any of them asks the server nothing.
  */
 export function useMappingsPage({
   projectId,
@@ -43,89 +43,66 @@ export function useMappingsPage({
   page,
   rowsPerPage,
   setPage,
-  reloadToken = 0,
   fallbackProjectName = "",
-  preloaded,
 }: UseMappingsPageArgs) {
-  const [debouncedSearch, setDebouncedSearch] = useState(search.trim());
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(search.trim()), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [search]);
+  const { summary, isLoading, failed } = useWorkbenchSummary();
 
-  const requestKey = JSON.stringify({
-    projectId,
-    q: debouncedSearch,
-    status,
-    sort,
-    offset: page * rowsPerPage,
-    limit: rowsPerPage,
-    project: projectFilter,
-    reloadToken,
-  });
-  const preloadedKey = JSON.stringify({
-    projectId,
-    q: "",
-    status: "all",
-    sort: "latest-first",
-    offset: 0,
-    limit: MAPPINGS_DEFAULT_ROWS_PER_PAGE,
-    project: "all",
-    reloadToken: 0,
-  });
-  const usePreloaded = Boolean(preloaded) && requestKey === preloadedKey;
-  const [result, setResult] = useState<{ key: string; data: MappingsPage } | null>(null);
-  const [failedKey, setFailedKey] = useState<string | null>(null);
+  // Every mapping in scope, numbered by creation order within that scope.
+  const all = useMemo(() => {
+    if (!summary) return null;
+    const names = new Map(summary.projects.map((project) => [String(project.project_id), project.project_name]));
+    const records =
+      projectId === "all"
+        ? summary.sttms.filter((record) => names.has(String(record.project_id)))
+        : summary.sttms.filter((record) => String(record.project_id) === String(projectId));
+    const serials = serialNumbersByCreation(records);
+    const items = records.map((record) =>
+      mappingItemFromSttm(
+        record,
+        {
+          project_id: String(record.project_id),
+          project_name: names.get(String(record.project_id)) ?? fallbackProjectName,
+        },
+        serials.get(record.sttm_id) ?? 0,
+      ),
+    );
+    const projects = summary.projects
+      .map((project) => ({ project_id: String(project.project_id), project_name: project.project_name }))
+      .sort((a, b) => (a.project_name < b.project_name ? -1 : a.project_name > b.project_name ? 1 : 0));
+    return { items, projects };
+  }, [summary, projectId, fallbackProjectName]);
 
-  useEffect(() => {
-    if (usePreloaded) return;
-    const controller = new AbortController();
-    // getMappingsPage reads only the query fields it knows.
-    const request = JSON.parse(requestKey);
-    getMappingsPage(request.projectId, request, controller.signal)
-      .then((data) => setResult({ key: requestKey, data }))
-      .catch(() => {
-        if (!controller.signal.aborted) setFailedKey(requestKey);
-      });
-    return () => controller.abort();
-  }, [requestKey, usePreloaded]);
-
-  const failed = failedKey === requestKey;
-  const current = result?.key === requestKey ? result.data : usePreloaded ? preloaded : undefined;
-  const isFetching = !current && !failed;
-  const data = failed ? null : current ?? result?.data ?? null;
+  const appliedSearch = search.trim();
+  const matches = useMemo<AllMappingListItem[]>(
+    () => (all ? sortMappings(filterMappings(all.items, status, appliedSearch, projectFilter), sort) : []),
+    [all, status, appliedSearch, projectFilter, sort],
+  );
+  const totals = useMemo(() => buildMappingStatusSummary(matches), [matches]);
+  const rows = useMemo(
+    () => matches.slice(page * rowsPerPage, (page + 1) * rowsPerPage),
+    [matches, page, rowsPerPage],
+  );
 
   // A page past the end (rows were removed, or fewer matches): go to the last page.
   useEffect(() => {
-    if (isFetching || !data || page === 0) return;
-    if (data.items.length === 0 && data.total > 0) {
-      setPage(Math.max(0, Math.ceil(data.total / rowsPerPage) - 1));
+    if (page > 0 && rows.length === 0 && matches.length > 0) {
+      setPage(Math.max(0, Math.ceil(matches.length / rowsPerPage) - 1));
     }
-  }, [data, isFetching, page, rowsPerPage, setPage]);
-
-  const rows = useMemo<AllMappingListItem[]>(
-    () =>
-      (data?.items ?? []).map((item) =>
-        mappingItemFromSttm(
-          item,
-          { project_id: item.project_id, project_name: item.project_name || fallbackProjectName },
-          item.serial,
-        ),
-      ),
-    [data, fallbackProjectName],
-  );
+  }, [matches.length, page, rows.length, rowsPerPage, setPage]);
 
   return {
     rows,
-    total: data?.total ?? 0,
-    totals: data?.totals ?? NO_TOTALS,
-    projects: data?.projects ?? [],
-    /** True while the page on screen is not yet the one asked for. */
-    isLoading: isFetching,
-    /** True until the first page has arrived. */
-    isFirstLoad: !result && !failed && !usePreloaded,
+    total: matches.length,
+    totals,
+    projects: all?.projects ?? [],
+    /** Every mapping in scope, before search, filters and paging. */
+    allItems: all?.items ?? [],
+    /** Kept for the table's loading look; the rows are always ready once loaded. */
+    isLoading: false,
+    /** True until the workbench data has loaded once. */
+    isFirstLoad: isLoading,
     failed,
     /** The search text the shown rows were matched against. */
-    appliedSearch: debouncedSearch,
+    appliedSearch,
   };
 }

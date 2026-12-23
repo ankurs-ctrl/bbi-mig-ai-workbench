@@ -8,6 +8,7 @@ import { AiChatRailTab, AiChatSidebarPanel } from "@/features/ai-agent/ai-chat-s
 import { useAiChatLayout } from "@/features/ai-agent/ai-chat-layout-context";
 import { APP_NAV_ROUTES } from "./app-sidebar-types";
 import { recordShownScreen } from "@/services/screen-history";
+import { startWorkbenchData } from "@/services/workbench-data";
 import AppSidebar from "./app-sidebar";
 import type { AppNavItem } from "./app-sidebar-types";
 
@@ -34,6 +35,12 @@ export default function AppShell({
   useEffect(() => {
     recordShownScreen(pathname);
   }, [pathname]);
+
+  // Load the projects, mappings, firm values and SQL uploads once after sign-in,
+  // whichever screen opens first; the screens then read them without requests.
+  useEffect(() => {
+    startWorkbenchData();
+  }, []);
 
   useEffect(() => {
     const node = workspaceRef.current;

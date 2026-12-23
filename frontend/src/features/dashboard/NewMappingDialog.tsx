@@ -47,6 +47,7 @@ import {
   getAllProjectsSummary,
   upsertProjectAttributes,
 } from "@/services/projectService";
+import { reloadProjectSqlUploads, useProjectSqlUploads } from "@/services/workbench-data";
 
 const uploadFieldTypography = { fontFamily: APP_FONT_FAMILY, fontSize: 13, lineHeight: 1.5 };
 
@@ -397,8 +398,12 @@ export default function NewMappingDialog({
     return () => registerModalTour(null);
   }, [open, registerModalTour, stageTourId]);
 
+  // A project's own uploads come from the workbench data loaded at sign-in; uploads for
+  // one existing mapping are not part of it and are asked for.
+  const projectSqlUploads = useProjectSqlUploads(existingSttmId ? "" : selectedProjectId);
+  const storedSql = existingSttmId ? null : projectSqlUploads;
   useEffect(() => {
-    if (!open || !filePickerOpen || !isSqlPicker || !selectedProjectId) return;
+    if (!open || !filePickerOpen || !isSqlPicker || !selectedProjectId || !existingSttmId) return;
     const controller = new AbortController();
     setSavedSql([]);
     setSavedSqlStatus("loading");
@@ -414,6 +419,10 @@ export default function NewMappingDialog({
     }).catch(() => { if (!controller.signal.aborted) setSavedSqlStatus("unavailable"); });
     return () => controller.abort();
   }, [open, filePickerOpen, isSqlPicker, selectedProjectId, existingSttmId]);
+  const shownSql = storedSql ? storedSql.data ?? [] : savedSql;
+  const shownSqlStatus: "loading" | "ready" | "unavailable" = storedSql
+    ? storedSql.data ? "ready" : storedSql.status === "failed" ? "unavailable" : "loading"
+    : savedSqlStatus;
   const recoveryIdentityRequest = useRef<Promise<string | null> | null>(null);
 
   const [recoveryIdentity, setRecoveryIdentity] = useState<string | null>(null);
@@ -616,7 +625,10 @@ export default function NewMappingDialog({
           throw new Error(failure?.detail?.message ?? failure?.error?.detail
             ?? (typeof failure?.detail === "string" ? failure.detail : `SQL upload failed (HTTP ${accepted.status}).`));
         }
-        if (await recoverSqlUpload(requestId, project, identity, controller.signal) && reparse) {
+        const recovered = await recoverSqlUpload(requestId, project, identity, controller.signal);
+        // The project's SQL Uploads tab lists this file now.
+        if (project !== 'default') void reloadProjectSqlUploads(project);
+        if (recovered && reparse) {
           setSqlEditText(null);
           setValueConflicts([]);
         }
@@ -935,13 +947,6 @@ export default function NewMappingDialog({
         role="dialog"
         aria-modal="true"
         aria-label="New Mapping"
-        onClick={(event) => {
-          // The precedent multi-select uses a portal. Its option clicks bubble
-          // through the React tree and must not close/reset the mapping form.
-          if (event.target === event.currentTarget) {
-            handleClose();
-          }
-        }}
         sx={{
           position: "fixed",
           inset: 0,
@@ -1156,9 +1161,9 @@ export default function NewMappingDialog({
                       onClick={() => handleUploadSelection(isSqlPicker ? sqlInputRef.current : excelInputRef.current)}
                       sx={{ borderRadius: "14px", textTransform: "none" }}>Browse Files</AiaButton>
                   </AiaStack>
-                ) : savedSql.length ? (
+                ) : shownSql.length ? (
                   <AiaStack sx={{ maxHeight: 300, overflowY: "auto", border: "1px solid #e2e8f0", borderRadius: 2 }}>
-                    {savedSql.map(item => (
+                    {shownSql.map(item => (
                       <AiaButton key={item.request_id} variant="text" onClick={() => void previewSavedUpload(item.request_id)}
                         sx={{ justifyContent: "flex-start", gap: 1.25, px: 1.5, py: 1.25, minWidth: 0,
                           textTransform: "none", textAlign: "left", borderRadius: 0,
@@ -1178,10 +1183,10 @@ export default function NewMappingDialog({
                   <AiaStack spacing={1} sx={{ alignItems: "center", p: 3, textAlign: "center", bgcolor: "#f8fafc", borderRadius: 2 }}>
                     <FolderOpenOutlinedIcon sx={{ fontSize: 26, color: "#64748b" }} />
                     <AiaText role="status" sx={{ color: "#64748b", fontSize: 13 }}>
-                      {savedSqlStatus === "loading" ? "Loading saved uploads…" : savedSqlStatus === "unavailable"
+                      {shownSqlStatus === "loading" ? "Loading saved uploads…" : shownSqlStatus === "unavailable"
                         ? "Saved uploads are unavailable." : "No saved SQL files for this selection."}
                     </AiaText>
-                    {savedSqlStatus !== "loading" && (
+                    {shownSqlStatus !== "loading" && (
                       <AiaButton onClick={() => setSqlPickerTab("upload")} sx={{ textTransform: "none" }}>Upload a File</AiaButton>
                     )}
                   </AiaStack>

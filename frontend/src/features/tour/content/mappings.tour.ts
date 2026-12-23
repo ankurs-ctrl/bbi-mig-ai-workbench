@@ -102,8 +102,8 @@ export const mappingsTour: TourDefinition = {
     {
       id: "mappings-column-created-by",
       screen: "Mappings",
-      title: "Created By & Date",
-      body: "Who owns the mapping, and when it was last updated shown as both an exact timestamp and a relative age, so recent activity is easy to spot.",
+      title: "Created By & Last Modified By",
+      body: "Who created the mapping and when, and next to it who changed it last and when. Each shows the exact date and time and how long ago, so recent activity is easy to spot.",
       target: tourSelector(TOUR_TARGETS.mappingsColumnCreatedBy),
       placement: "bottom",
       route: ROUTE,

@@ -1498,7 +1498,13 @@ class ProjectService:
         return self._project_from_row(rows[0].as_dict(), counts=self._project_counts().get(project_id, {}) if include_counts else {})
 
     def list_project_attributes(self, project_id: str) -> list[ProjectAttributeRecord]:
+        """A project's active firm values; with ``all``, those of every active project."""
         self.ensure_storage_exists()
+        scope = (
+            "COALESCE(p.STATUS, 'ACTIVE') NOT IN ('ARCHIVED', 'DELETED')"
+            if project_id == "all"
+            else f"TO_VARCHAR(a.PROJECT_ID) = {self._quote_literal(project_id)}"
+        )
         rows = self._session.sql(
             f"""
             SELECT
@@ -1510,7 +1516,7 @@ class ProjectService:
               ON TO_VARCHAR(p.PROJECT_ID) = TO_VARCHAR(a.PROJECT_ID)
             LEFT JOIN {self._projects_table} source_project
               ON TO_VARCHAR(source_project.PROJECT_ID) = TO_VARCHAR(a.SOURCE_PROJECT_ID)
-            WHERE TO_VARCHAR(a.PROJECT_ID) = {self._quote_literal(project_id)}
+            WHERE {scope}
               AND COALESCE(a.STATUS, 'ACTIVE') = 'ACTIVE'
             ORDER BY UPPER(a.ATTRIBUTE_NAME), a.CREATED_AT
             """
@@ -2326,13 +2332,33 @@ class ProjectService:
             ).collect()
         return self.list_mapping_links(sttm_id)
 
+    @staticmethod
+    def _first_text(*values: Any) -> str | None:
+        for value in values:
+            text = str(value if value is not None else "").strip()
+            if text:
+                return text
+        return None
+
+    @staticmethod
+    def _is_user_number(value: Any) -> bool:
+        return str(value or "").strip().lstrip("+-").isdigit()
+
     def _with_template_creator_names(self, mappings: list[STTMRecord]) -> list[STTMRecord]:
+        """Replace user numbers with display names for template creators and for the
+        created by / last modified by people, with one batched profile lookup."""
         pending = {
             str(item.metadata.get("actor_user_id") or "").strip()
             for item in mappings
             if item.metadata.get("bootstrap_origin") == "project_template"
             and not str(item.metadata.get("created_by_name") or "").strip()
-            and str(item.metadata.get("actor_user_id") or "").strip().lstrip("+-").isdigit()
+            and self._is_user_number(item.metadata.get("actor_user_id"))
+        }
+        pending |= {
+            str(value).strip()
+            for item in mappings
+            for value in (item.created_by, item.updated_by)
+            if self._is_user_number(value)
         }
         if not pending:
             return mappings
@@ -2360,7 +2386,17 @@ class ProjectService:
             name = resolved.get(str(item.metadata.get("actor_user_id") or "").strip())
             if (name and item.metadata.get("bootstrap_origin") == "project_template"
                     and not str(item.metadata.get("created_by_name") or "").strip()):
-                item = item.model_copy(update={"metadata": {**item.metadata, "created_by_name": name}})
+                item = item.model_copy(update={
+                    "metadata": {**item.metadata, "created_by_name": name},
+                    "created_by": name,
+                })
+            people = {
+                field: resolved[str(value).strip()]
+                for field, value in (("created_by", item.created_by), ("updated_by", item.updated_by))
+                if self._is_user_number(value) and resolved.get(str(value).strip())
+            }
+            if people:
+                item = item.model_copy(update=people)
             result.append(item)
         return result
 
@@ -3883,6 +3919,11 @@ class ProjectService:
             last_snapshot_id=str(row.get("LAST_SNAPSHOT_ID") or "") or None,
             created_at=row.get("CREATED_DATETIME"),
             updated_at=row.get("LAST_MODIFIED_DATETIME"),
+            created_by=self._first_text(metadata.get("created_by_name"), metadata.get("actor_user_id"),
+                                        metadata.get("created_by")),
+            # ACTOR_USER_ID holds the last writer's name even where an older schema keeps
+            # LAST_MODIFIED_BY as a number (and so stores NULL for a username).
+            updated_by=self._first_text(row.get("ACTOR_USER_ID"), row.get("LAST_MODIFIED_BY")),
             mapping_count=total,
             mapped_count=mapped,
             coverage_percent=round((mapped / total) * 100, 2) if total else 0,

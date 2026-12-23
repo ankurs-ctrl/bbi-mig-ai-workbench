@@ -1,22 +1,17 @@
-import { subscribeProjectMetadata, type ProjectsSummaryTotals } from "@/services/projectService";
 import { onScreenShown, screenShownBefore } from "@/services/screen-history";
 import { cacheScope, onCacheIdentityChange } from "@/services/session-cache-scope";
-import type { ProjectItem } from "./projects-data";
 import type { ProjectsView } from "./ProjectsHeader";
 
 /**
- * What the Projects screen showed when a project was opened from it: the list, the
- * page, search and view, and the scroll position. Going back from that project's
- * screen shows it again as it was, with no request. Arriving from any other screen,
- * or after a project or mapping changed, the Projects screen loads as usual.
+ * How the Projects screen looked when a project was opened from it: search, view,
+ * page, rows per page and scroll position. Going back from that project's screen
+ * shows it the same way. Arriving from any other screen starts it afresh.
+ * (The projects themselves come from the shared workbench data.)
  */
 export type ProjectsScreenMemory = {
   scope: string | null;
   view: ProjectsView;
-  projects: ProjectItem[];
-  serverResult: { key: string; items: ProjectItem[]; total: number; totals: ProjectsSummaryTotals } | null;
   searchQuery: string;
-  debouncedQuery: string;
   page: number;
   rowsPerPage: number;
   pageScrollTop: number;
@@ -29,10 +24,6 @@ let memory: ProjectsScreenMemory | null = null;
 // Kept only while the user is on the project's screen; any other screen ends it.
 onScreenShown((path) => {
   if (!PROJECT_VIEW.test(path)) memory = null;
-});
-// A project or mapping changed: the remembered list may be out of date.
-subscribeProjectMetadata(() => {
-  memory = null;
 });
 onCacheIdentityChange(() => {
   memory = null;

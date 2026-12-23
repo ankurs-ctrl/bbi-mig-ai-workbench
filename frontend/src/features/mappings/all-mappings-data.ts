@@ -1,5 +1,15 @@
 export type MappingListStatus = "Complete" | "Partial" | "Draft";
 
+/** A person column of the mappings table: who, when, and how long ago. */
+export type MappingPerson = {
+  initials: string;
+  name: string;
+  /** "13 Dec 2026 · 11:10", or "—" when unknown. */
+  timestamp: string;
+  /** "9d ago", or "—" when unknown. */
+  ago: string;
+};
+
 export type AllMappingListItem = {
   id: string;
   index: number;
@@ -9,12 +19,10 @@ export type AllMappingListItem = {
   projectId: string;
   projectName: string;
   aiSummary: string;
-  createdBy: {
-    initials: string;
-    name: string;
-  };
-  createdAt: string;
-  relativeTime: string;
+  createdBy: MappingPerson;
+  lastModifiedBy: MappingPerson;
+  /** Epoch ms of creation (0 when unknown). */
+  createdAtMs: number;
   /** Epoch ms of the last update (or creation); drives "Latest first" ordering. */
   lastActivityAt: number;
   logicalTargetKey?: string;
@@ -109,6 +117,9 @@ export function filterMappings(
       item.projectName,
       item.aiSummary,
       item.createdBy.name,
+      item.lastModifiedBy.name,
+      searchableDate(item.createdAtMs),
+      searchableDate(item.lastActivityAt),
     ]
       .join(" ")
       .toLowerCase();
@@ -124,7 +135,7 @@ export function sortMappings(
   const sorted = [...items];
 
   if (sortBy === "name-asc") {
-    return sorted.sort((a, b) => a.name.localeCompare(b.name));
+    return sorted.sort((a, b) => compareText(a.name.toLowerCase(), b.name.toLowerCase()));
   }
 
   if (sortBy === "mapping-no") {
@@ -134,6 +145,19 @@ export function sortMappings(
   return sorted.sort(
     (a, b) => b.lastActivityAt - a.lastActivityAt || b.index - a.index,
   );
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The date as the lists show it, e.g. "24 Nov 2026" (UTC), so a search can match it. */
+export function searchableDate(epochMs: number): string {
+  if (!epochMs) return "";
+  const date = new Date(epochMs);
+  return `${String(date.getUTCDate()).padStart(2, "0")} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
 export function timestampOf(value?: string | null): number {

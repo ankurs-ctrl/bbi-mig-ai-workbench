@@ -1025,10 +1025,13 @@ def sql_upload_recovery_identity(client: Annotated[SnowflakeClient, Depends(get_
 def list_saved_sql_uploads(
     client: Annotated[SnowflakeClient, Depends(get_upload_snowflake_client, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
-    project_id: str = Query(...),
+    project_id: str = Query(..., description="A project id, or 'all' for every project (each upload then has its project_id)."),
     sttm_id: str = Query(""),
 ):
-    return {"uploads": SqlUploadJobs(client.session, settings).list_saved(project_id, sttm_id)}
+    jobs = SqlUploadJobs(client.session, settings)
+    if project_id == "all":
+        return {"uploads": jobs.list_saved_all(sttm_id)}
+    return {"uploads": jobs.list_saved(project_id, sttm_id)}
 
 
 @router.get('/sql/requests/{request_id}')

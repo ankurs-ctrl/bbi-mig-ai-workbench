@@ -131,8 +131,8 @@ export function TourOverlay() {
         pointerEvents: "auto",
       }}
     >
+      {/* Backdrop: clicking it does not close the tour; use the close button. */}
       <AiaBox
-        onClick={close}
         sx={{
           position: "absolute",
           inset: 0,

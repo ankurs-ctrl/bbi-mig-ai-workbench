@@ -1,5 +1,4 @@
 "use client";
-/* eslint-disable react-hooks/set-state-in-effect -- Modal/page state is reset when project context changes. */
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -27,7 +26,8 @@ import {
 } from "@/services/projectService";
 import { parseAppError } from "@/api/errors/app-error";
 import { authService } from "@/services/authService";
-import { belongsToProject, notifyProjectAttributesChanged, rememberFirmValueEdit, STTM_PROJECT_ATTRIBUTES_CHANGED_EVENT } from "@/features/sttm/mapping/project-attribute-utils";
+import { belongsToProject, notifyProjectAttributesChanged, rememberFirmValueEdit } from "@/features/sttm/mapping/project-attribute-utils";
+import { reloadProjectFirmValues, setProjectFirmValues, useProjectFirmValues } from "@/services/workbench-data";
 
 function toHardcodedAttribute(record: ProjectAttributeRecord): HardcodedAttribute {
   return {
@@ -46,32 +46,33 @@ type FirmValuesPanelProps = {
   projectName: string;
   /** Shown inside the project screen's Firm Values tab instead of as its own page. */
   embedded?: boolean;
-  /** Called with the number of firm values once they have loaded, and after each change. */
-  onCountChange?: (count: number) => void;
-  /** Firm values already loaded on this visit; shown without asking the server again. */
-  preloaded?: ProjectAttributeRecord[];
-  /** Called with the firm values each time they load, so they can be kept for this visit. */
-  onLoaded?: (records: ProjectAttributeRecord[]) => void;
 };
 
-/** Firm values of one project; used by the /attributes page and the project screen's tab. */
+/**
+ * Firm values of one project; used by the /attributes page and the project screen's tab.
+ * The list comes from the workbench data loaded at sign-in; a change made here updates it.
+ */
 export function FirmValuesPanel({
   projectId,
   projectName,
   embedded = false,
-  onCountChange,
-  preloaded,
-  onLoaded,
 }: FirmValuesPanelProps) {
   const router = useRouter();
 
-  const [attributes, setAttributes] = useState<HardcodedAttribute[]>(() => (preloaded ?? []).map(toHardcodedAttribute));
-  // Only Retry or a change loads again once the list is here.
-  const [hasPreloaded] = useState(() => Boolean(preloaded));
-  const onLoadedRef = useRef(onLoaded);
+  const stored = useProjectFirmValues(projectId);
+  const attributes = useMemo(() => (stored.data ?? []).map(toHardcodedAttribute), [stored.data]);
+  // The latest list, for changes that finish after a request.
+  const recordsRef = useRef<ProjectAttributeRecord[]>([]);
   useEffect(() => {
-    onLoadedRef.current = onLoaded;
-  }, [onLoaded]);
+    recordsRef.current = stored.data ?? [];
+  }, [stored.data]);
+  const updateRecords = useCallback(
+    (change: (records: ProjectAttributeRecord[]) => ProjectAttributeRecord[]) => {
+      recordsRef.current = change(recordsRef.current);
+      setProjectFirmValues(projectId, recordsRef.current);
+    },
+    [projectId],
+  );
   const [modalMode, setModalMode] = useState<"create" | "edit">("create");
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -79,10 +80,11 @@ export function FirmValuesPanel({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deletingAttributes, setDeletingAttributes] = useState<HardcodedAttribute[]>([]);
   const [deleteResult, setDeleteResult] = useState<FirmValueDeleteResult | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [valueNotice, setValueNotice] = useState<string | null>(null);
-  const [reloadToken, setReloadToken] = useState(0);
-  const [hasLoaded, setHasLoaded] = useState(() => Boolean(preloaded));
+  const loadError =
+    actionError ?? (stored.status === "failed" ? "Unable to load firm values from the metadata service." : null);
+  const isLoadingList = Boolean(projectId) && !stored.data && stored.status !== "failed";
   // Labels of firm value requests still running; while any remain, the whole
   // app is blocked so the user cannot leave or change data mid-request.
   const [pendingRequests, setPendingRequests] = useState<string[]>([]);
@@ -110,60 +112,6 @@ export function FirmValuesPanel({
     });
   }, []);
 
-  const loadAttributes = useCallback(async () => {
-    if (!projectId) {
-      setAttributes([]);
-      return;
-    }
-    setLoadError(null);
-    try {
-      const records = await trackRequest(
-        "Loading firm values…",
-        listProjectAttributes(projectId, undefined, { bypassCache: true }),
-      );
-      setAttributes(records.map(toHardcodedAttribute));
-      setHasLoaded(true);
-      onLoadedRef.current?.(records);
-    } catch (error) {
-      setAttributes([]);
-      setLoadError(
-        error instanceof Error
-          ? error.message
-          : "Unable to load firm values from the metadata service.",
-      );
-    }
-  }, [projectId, trackRequest]);
-
-  useEffect(() => {
-    if (!projectId) {
-      setAttributes([]);
-      return;
-    }
-    if (hasPreloaded && reloadToken === 0) return;
-    void loadAttributes();
-  }, [hasPreloaded, loadAttributes, projectName, reloadToken]);
-
-  useEffect(() => {
-    if (!projectId) {
-      return;
-    }
-    const refresh = () => {
-      void loadAttributes();
-    };
-    const handleAttributesChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ projectId?: string }>).detail;
-      if (!detail?.projectId || detail.projectId === projectId) {
-        refresh();
-      }
-    };
-    window.addEventListener(STTM_PROJECT_ATTRIBUTES_CHANGED_EVENT, handleAttributesChanged);
-    window.addEventListener("pageshow", refresh);
-    return () => {
-      window.removeEventListener(STTM_PROJECT_ATTRIBUTES_CHANGED_EVENT, handleAttributesChanged);
-      window.removeEventListener("pageshow", refresh);
-    };
-  }, [loadAttributes, projectId]);
-
   const filteredAttributes = useMemo(
     () =>
       projectId
@@ -171,10 +119,6 @@ export function FirmValuesPanel({
         : attributes,
     [attributes, projectId],
   );
-
-  useEffect(() => {
-    if (hasLoaded) onCountChange?.(filteredAttributes.length);
-  }, [filteredAttributes.length, hasLoaded, onCountChange]);
 
   const firmValueIdentities = useMemo(
     () =>
@@ -227,8 +171,8 @@ export function FirmValuesPanel({
         attribute_type: item.attributeType,
         attribute_value: item.attributeValue,
       }));
-      setAttributes((current) => current.map((row) =>
-        row.id === editingAttribute.id ? toHardcodedAttribute(record) : row,
+      updateRecords((current) => current.map((row) =>
+        row.attribute_id === editingAttribute.id ? record : row,
       ));
       rememberFirmValueEdit({
         projectId,
@@ -274,7 +218,7 @@ export function FirmValuesPanel({
         return created;
       })(),
     );
-    setAttributes((current) => [...records.map(toHardcodedAttribute), ...current]);
+    updateRecords((current) => [...records, ...current]);
     notifyProjectAttributesChanged(projectId);
   };
 
@@ -304,11 +248,11 @@ export function FirmValuesPanel({
       ).then(() => listProjectAttributes(projectId, undefined, { bypassCache: true })),
     )
       .then((records) => {
-        setAttributes(records.map(toHardcodedAttribute));
+        updateRecords(() => records);
         notifyProjectAttributesChanged(projectId);
       })
       .catch((error) => {
-        setLoadError(error instanceof Error ? error.message : "Unable to import firm values.");
+        setActionError(error instanceof Error ? error.message : "Unable to import firm values.");
       });
   };
 
@@ -370,7 +314,7 @@ export function FirmValuesPanel({
         );
         const removed = new Set(deleted.map((item) => item.id));
         if (removed.size) {
-          setAttributes((current) => current.filter((item) => !removed.has(item.id)));
+          updateRecords((current) => current.filter((item) => !removed.has(item.attribute_id)));
           setSelectedIds((current) => current.filter((id) => !removed.has(id)));
           notifyProjectAttributesChanged(projectId);
         }
@@ -468,7 +412,10 @@ export function FirmValuesPanel({
                 size="small"
                 variant="outlined"
                 color="error"
-                onClick={() => setReloadToken((value) => value + 1)}
+                onClick={() => {
+                  setActionError(null);
+                  void reloadProjectFirmValues(projectId);
+                }}
                 sx={{ textTransform: "none", minWidth: 0 }}
               >
                 Retry
@@ -523,7 +470,7 @@ export function FirmValuesPanel({
 
       <AiaLoadingOverlay
         blocking
-        open={pendingRequests.length > 0}
+        open={pendingRequests.length > 0 || isLoadingList}
         label={pendingRequests[pendingRequests.length - 1] ?? "Loading firm values…"}
         zIndex={MODAL_ABOVE_AI_CHAT_Z_INDEX}
       />

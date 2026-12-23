@@ -196,14 +196,6 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
       role="dialog"
       aria-modal="true"
       aria-label="New Project"
-      onClick={(event) => {
-        // MUI Select menus render through a React portal. Portal click events
-        // still bubble through this component tree, so an unconditional close
-        // resets linkedProjectIds immediately after the user selects precedent.
-        if (event.target === event.currentTarget) {
-          handleClose();
-        }
-      }}
       sx={{
         position: "fixed",
         inset: 0,
