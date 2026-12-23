@@ -14,6 +14,7 @@ import {
 import { useAiChatLayout } from '@/features/ai-agent/ai-chat-layout-context';
 import AIAgentPanel from '@/features/ai-agent/deep-agent-panel';
 import { AiChatHistoryPanel } from '@/features/ai-agent/ai-chat-history-panel';
+import { AiChatBusyOverlay } from '@/features/ai-agent/ai-chat-busy-overlay';
 import { guidanceForRow } from '../sttm/mapping/mapping-review-model';
 import { AiChatNotificationsPanel } from '@/features/ai-agent/ai-chat-notifications-panel';
 import { AiChatSidebarHeader } from '@/features/ai-agent/ai-chat-sidebar-header';
@@ -174,6 +175,7 @@ export function AiChatSidebarPanel() {
         activeSessionId,
         historyLoading,
         historyError,
+        historyBusyLabel,
         recentSessions,
         resolvedRecommendationIds,
         effectiveSidebarWidth,
@@ -294,6 +296,7 @@ export function AiChatSidebarPanel() {
                     <AIAgentPanel variant="sidebar" expanded={isFullscreen} />
                 </AiaBox>
             </AiaBox>
+            <AiChatBusyOverlay label={historyBusyLabel} />
         </AiaBox>
     );
 }

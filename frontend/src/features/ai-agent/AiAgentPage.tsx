@@ -11,6 +11,7 @@ import {
 import { AiaText } from "@/components/ui/aia-text";
 import AIAgentPanel from "@/features/ai-agent/deep-agent-panel";
 import { AiAgentEmptyState } from "@/features/ai-agent/ai-agent-empty-state";
+import { AiChatBusyOverlay } from "@/features/ai-agent/ai-chat-busy-overlay";
 import {
   AiAgentProjectTree,
   GENERAL_PROJECT_VALUE,
@@ -97,6 +98,7 @@ function AiAgentPageContent() {
     sessions,
     historyLoading,
     historyError,
+    historyBusyLabel,
     activeSessionId,
     agentPageProjectId,
     setAgentPageProjectId,
@@ -401,8 +403,11 @@ function AiAgentPageContent() {
         display: "flex",
         overflow: "hidden",
         backgroundColor: "#FFFFFF",
+        position: "relative",
       }}
     >
+      {/* Covers the chats list and the chat only; the app header and menu stay usable. */}
+      <AiChatBusyOverlay label={historyBusyLabel} />
       <AiaBox
         component="aside"
         aria-label="AI Agent projects and chats"

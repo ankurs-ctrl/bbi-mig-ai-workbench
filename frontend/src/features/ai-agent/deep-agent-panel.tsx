@@ -2531,7 +2531,10 @@ export default function AIAgentPanel({
           error: error instanceof Error ? error.message : 'Failed to restore conversation',
         }));
       }).finally(() => {
-        if (restoreSequenceRef.current === restoreSequence) setRestoringConversation(false);
+        if (restoreSequenceRef.current !== restoreSequence) return;
+        setRestoringConversation(false);
+        // Lets the chat history stop its "Opening chat…" spinner.
+        window.dispatchEvent(new CustomEvent('aia:assistant-conversation-restored'));
       });
     };
     window.addEventListener('aia:restore-assistant-conversation', restore);

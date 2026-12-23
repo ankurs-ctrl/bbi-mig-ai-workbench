@@ -51,6 +51,8 @@ type AiChatLayoutContextValue = {
     historyLoading: boolean;
     historyError: string | null;
     sessionLoading: boolean;
+    /** What the chat panel is busy with ("Opening chat…", "Archiving chat…"), or null. */
+    historyBusyLabel: string | null;
     activeSessionId: string | null;
     selectedRecommendationId: string | null;
     resolvedRecommendationIds: ReadonlySet<string>;
@@ -108,6 +110,30 @@ export function AiChatLayoutProvider({ children }: { children: ReactNode }) {
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
     const [sessionLoading, setSessionLoading] = useState(false);
     const sessionLoadRequestRef = useRef(0);
+    // A deep chat is reopened by the chat panel itself; it reports back when done.
+    const [deepRestoring, setDeepRestoring] = useState(false);
+    // Chat history menu actions (pin, rename, archive, delete) still waiting on the server.
+    const [pendingActions, setPendingActions] = useState<Array<{ id: number; label: string }>>([]);
+    const actionSeqRef = useRef(0);
+    const trackHistoryAction = useCallback(<T,>(label: string, work: () => Promise<T>): Promise<T> => {
+        const id = ++actionSeqRef.current;
+        setPendingActions(current => [...current, { id, label }]);
+        return work().finally(() => setPendingActions(current => current.filter(item => item.id !== id)));
+    }, []);
+    useEffect(() => {
+        const done = () => setDeepRestoring(false);
+        window.addEventListener('aia:assistant-conversation-restored', done);
+        return () => window.removeEventListener('aia:assistant-conversation-restored', done);
+    }, []);
+    useEffect(() => {
+        if (!deepRestoring) return;
+        // Never leave the panel blocked if no chat panel answers.
+        const timer = window.setTimeout(() => setDeepRestoring(false), 120000);
+        return () => window.clearTimeout(timer);
+    }, [deepRestoring]);
+    const historyBusyLabel = sessionLoading || deepRestoring
+        ? 'Opening chat…'
+        : pendingActions[pendingActions.length - 1]?.label ?? null;
     const [selectedRecommendationId, setSelectedRecommendationId] = useState<string | null>(null);
     const [resolvedRecommendationIds, setResolvedRecommendationIds] = useState<Set<string>>(
         () => new Set(),
@@ -446,6 +472,7 @@ export function AiChatLayoutProvider({ children }: { children: ReactNode }) {
         restoreRequest.current++;
         sessionLoadRequestRef.current += 1;
         setSessionLoading(false);
+        setDeepRestoring(false);
         upsertCurrentSession();
         setActiveSessionId(null);
         resetChatSession();
@@ -494,8 +521,10 @@ export function AiChatLayoutProvider({ children }: { children: ReactNode }) {
             const request = ++restoreRequest.current;
             sessionLoadRequestRef.current = request;
             setSessionLoading(false);
+            setDeepRestoring(false);
             const revision = cacheRevision();
             if (session.mode === 'deep' && session.backendConversationId) {
+                setDeepRestoring(true);
                 setActiveSessionId(session.id);
                 setPanelView('chat');
                 window.dispatchEvent(new CustomEvent('aia:restore-assistant-conversation', {
@@ -541,7 +570,7 @@ export function AiChatLayoutProvider({ children }: { children: ReactNode }) {
         [restoreChatSession, scopedIdentity, sessions, chatLoading],
     );
 
-    const handleDeleteSession = useCallback(async (session: StoredChatSession, archive = false) => {
+    const deleteSessionNow = useCallback(async (session: StoredChatSession, archive = false) => {
         if (!scopedIdentity || !sessions.some(item => item.id === session.id)) return;
         if (saveInFlight.current.has(JSON.stringify([scopedIdentity, session.id]))
             || (session.id === activeSessionId && chatLoading)) {
@@ -572,9 +601,15 @@ export function AiChatLayoutProvider({ children }: { children: ReactNode }) {
         }
     }, [activeSessionId, chatLoading, resetChatSession, scopedIdentity, sessions]);
 
+    const handleDeleteSession = useCallback(
+        (session: StoredChatSession, archive = false) =>
+            trackHistoryAction(archive ? 'Archiving chat…' : 'Deleting chat…', () => deleteSessionNow(session, archive)),
+        [deleteSessionNow, trackHistoryAction],
+    );
+
     const handleArchiveSession = useCallback((session: StoredChatSession) => handleDeleteSession(session, true), [handleDeleteSession]);
 
-    const handleUpdateSession = useCallback(async (session: StoredChatSession, changes: { title?: string; projectId?: string | null; pinned?: boolean }) => {
+    const updateSessionNow = useCallback(async (session: StoredChatSession, changes: { title?: string; projectId?: string | null; pinned?: boolean }) => {
         if (!scopedIdentity || !sessions.some(item => item.id === session.id)) return;
         const revision = cacheRevision();
         const updated = session.backendConversationId
@@ -596,6 +631,17 @@ export function AiChatLayoutProvider({ children }: { children: ReactNode }) {
             persistChatSessions(session.storageScope, loadStoredChatSessions(session.storageScope).map((item) => item.id === session.id ? { ...item, ...patch } : item));
         }
     }, [scopedIdentity, sessions]);
+
+    const handleUpdateSession = useCallback(
+        (session: StoredChatSession, changes: { title?: string; projectId?: string | null; pinned?: boolean }) =>
+            trackHistoryAction(
+                changes.pinned !== undefined ? (changes.pinned ? 'Pinning chat…' : 'Unpinning chat…')
+                    : changes.title !== undefined ? 'Renaming chat…'
+                        : 'Updating chat…',
+                () => updateSessionNow(session, changes),
+            ),
+        [trackHistoryAction, updateSessionNow],
+    );
 
     const renameSession = useCallback(
         (sessionId: string, title: string) => {
@@ -717,6 +763,7 @@ export function AiChatLayoutProvider({ children }: { children: ReactNode }) {
             historyLoading,
             historyError,
             sessionLoading,
+            historyBusyLabel,
             activeSessionId,
             selectedRecommendationId,
             resolvedRecommendationIds,
@@ -762,6 +809,7 @@ export function AiChatLayoutProvider({ children }: { children: ReactNode }) {
             historyLoading,
             historyError,
             sessionLoading,
+            historyBusyLabel,
             activeSessionId,
             selectedRecommendationId,
             resolvedRecommendationIds,
