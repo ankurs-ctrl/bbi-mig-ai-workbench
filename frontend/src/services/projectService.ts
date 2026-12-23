@@ -1,7 +1,6 @@
-import { relativeTimeFrom } from "@/utils/relative-time";
 import { cacheScope, cacheRevision, onCacheIdentityChange, scopedStorageKey } from '@/services/session-cache-scope';
 import { API_ROUTES } from "@/api/routes";
-import { getAuthenticatedReadScope } from "@/services/authService";
+import { getAuthenticatedReadScope, getStoredDisplayName } from "@/services/authService";
 import {
   buildApiEnvelope,
   deleteApiData,
@@ -23,6 +22,8 @@ export type ProjectRecord = {
   status: string;
   created_by?: string | null;
   created_at?: string | null;
+  /** Who made the latest change to the project or any of its mappings. */
+  updated_by?: string | null;
   updated_at?: string | null;
   sttm_count: number;
   complete_count: number;
@@ -406,7 +407,6 @@ function personFor(name?: string | null, timestamp?: string | null): ProjectPers
   return {
     initials: initialsFor(name),
     name: name || "AI Workbench",
-    ago: relativeTimeFrom(timestamp),
     timestamp: formatTimestamp(timestamp),
   };
 }
@@ -435,7 +435,7 @@ export function projectDescriptionText(value?: string | null) {
 export function projectRecordToItem(record: ProjectRecord): ProjectItem {
   const color = colorForRecord(record);
   const createdBy = personFor(record.created_by, record.created_at);
-  const modifiedBy = personFor(record.created_by, record.updated_at ?? record.created_at);
+  const modifiedBy = personFor(record.updated_by || record.created_by, record.updated_at ?? record.created_at);
 
   return {
     id: record.project_id,
@@ -1214,6 +1214,12 @@ export async function autosaveSttm(
   // A real edit moves the mapping to the top of "Latest first" lists; a save that
   // matched the latest snapshot (e.g. reopening a mapping) must not.
   const contentChanged = result.content_changed !== false;
+  // The signed-in user made this change: show them as the mapping's and the project's
+  // last modifier now, as the server will after the next Refresh.
+  const myName = getStoredDisplayName();
+  const lastChange = contentChanged
+    ? {updated_at:new Date().toISOString(), ...(myName ? {updated_by:myName} : {})}
+    : null;
   if (!summaryCache) {
     getCachedProjectsSummary();
   }
@@ -1239,7 +1245,7 @@ export async function autosaveSttm(
             mapped_count:mappedCount ?? sttm.mapped_count,
             coverage_percent:mappingRows?.length ? Math.round(((mappedCount ?? 0)/mappingRows.length)*100)
               : mappingRows ? 0 : sttm.coverage_percent,
-            ...(contentChanged ? {updated_at:new Date().toISOString()} : {}),
+            ...(lastChange ?? {}),
           };
           return JSON.stringify(next) === JSON.stringify(sttm) ? sttm : {...next,last_snapshot_id:result.snapshot_id};
         }),
@@ -1255,8 +1261,9 @@ export async function autosaveSttm(
         if (!affected || !prior || project.project_id !== affected.project_id) return project;
         const total = project.total_mappings + (affected.mapping_count ?? 0) - (prior.mapping_count ?? 0);
         const mapped = project.mapped_count + (affected.mapped_count ?? 0) - (prior.mapped_count ?? 0);
-        if (total === project.total_mappings && mapped === project.mapped_count) return project;
-        return {...project,total_mappings:total,mapped_count:mapped,coverage_percent:total ? Math.round(mapped/total*10000)/100 : 0};
+        if (total === project.total_mappings && mapped === project.mapped_count)
+          return lastChange ? {...project,...lastChange} : project;
+        return {...project,...lastChange,total_mappings:total,mapped_count:mapped,coverage_percent:total ? Math.round(mapped/total*10000)/100 : 0};
       });
       summaryCache = nextSummaryCache;
       projectsCache = {data:nextSummaryCache.data.projects, expiresAt:nextSummaryCache.expiresAt};

@@ -120,6 +120,9 @@ class ProjectRecord(BaseModel):
     status: str = "ACTIVE"
     created_by: str | None = None
     created_at: datetime | None = None
+    # The person behind the latest change to the project or any of its mappings,
+    # and ``updated_at`` is when that change happened.
+    updated_by: str | None = None
     updated_at: datetime | None = None
     sttm_count: int = 0
     complete_count: int = 0

@@ -1,13 +1,11 @@
 export type MappingListStatus = "Complete" | "Partial" | "Draft";
 
-/** A person column of the mappings table: who, when, and how long ago. */
+/** A person column of the mappings table: who and when. */
 export type MappingPerson = {
   initials: string;
   name: string;
   /** "13 Dec 2026 · 11:10", or "—" when unknown. */
   timestamp: string;
-  /** "9d ago", or "—" when unknown. */
-  ago: string;
 };
 
 export type AllMappingListItem = {

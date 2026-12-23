@@ -53,9 +53,6 @@ export default function ProjectCardMeta({ label, person }: ProjectCardMetaProps)
           <AiaText sx={{ fontSize: 11, color: "#94A3B8", lineHeight: 1.25 }}>
             {person.timestamp}
           </AiaText>
-          {person.ago ? (
-            <AiaText sx={{ fontSize: 11, color: "#94A3B8", lineHeight: 1.25 }}>{person.ago}</AiaText>
-          ) : null}
         </AiaBox>
       </AiaBox>
     </AiaBox>

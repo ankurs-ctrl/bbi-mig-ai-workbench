@@ -4,8 +4,6 @@ export type ProjectPerson = {
   initials: string;
   name: string;
   timestamp: string;
-  /** "9d ago"; absent for people made locally before the server answers. */
-  ago?: string;
 };
 
 export type ProjectItem = {

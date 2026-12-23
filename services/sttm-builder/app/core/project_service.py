@@ -1411,16 +1411,18 @@ class ProjectService:
             return []
         counts = self._project_counts()
         extra = self._project_list_counts()
-        return [
+        activity = self._project_last_activity()
+        return self._with_project_people_names([
             self._project_from_row(
                 row,
                 counts={
                     **counts.get(str(row.get("PROJECT_ID")), {}),
                     **extra.get(str(row.get("PROJECT_ID")), {}),
+                    **activity.get(str(row.get("PROJECT_ID")), {}),
                 },
             )
             for row in projects
-        ]
+        ])
 
     def page_projects(
         self, query: str = "", offset: int = 0, limit: int | None = None
@@ -1495,7 +1497,86 @@ class ProjectService:
         ).collect()
         if not rows:
             return None
-        return self._project_from_row(rows[0].as_dict(), counts=self._project_counts().get(project_id, {}) if include_counts else {})
+        counts = {
+            **self._project_counts().get(project_id, {}),
+            **self._project_last_activity(project_id).get(str(project_id), {}),
+        } if include_counts else {}
+        return self._with_project_people_names([self._project_from_row(rows[0].as_dict(), counts=counts)])[0]
+
+    def _project_last_activity(self, project_id: str | None = None) -> dict[str, dict[str, Any]]:
+        """The latest mapping change in each project and who made it.
+
+        A project is never edited directly, so its last change is its newest mapping
+        change. Mappings are filtered the same way the project's mapping count is.
+        """
+        columns = self._table_columns(self._sttm_table)
+        if columns and not {"PROJECT_ID", "LAST_MODIFIED_DATETIME"}.issubset(columns):
+            return {}
+        # The same person the All Mappings screen shows as "last modified by".
+        actor_parts = [
+            f"NULLIF(TRIM(TO_VARCHAR(s.{column})), '')"
+            for column in ("ACTOR_USER_ID", "LAST_MODIFIED_BY")
+            if not columns or column in columns
+        ]
+        if not columns or "STTM_METADATA" in columns:
+            actor_parts += [
+                f"NULLIF(TRIM(s.STTM_METADATA:{key}::STRING), '')"
+                for key in ("created_by_name", "actor_user_id", "created_by")
+            ]
+        actor_sql = f"COALESCE({', '.join(actor_parts)})" if actor_parts else "NULL"
+        suppressed = (
+            "AND COALESCE(s.RUNTIME_SUPPRESSED, FALSE) = FALSE "
+            if not columns or "RUNTIME_SUPPRESSED" in columns else ""
+        )
+        status = (
+            "AND COALESCE(s.STATUS, 'DRAFT') NOT IN "
+            "('SUPERSEDED', 'IMPORTING', 'IMPORT_FAILED', 'ARCHIVED', 'DELETED') "
+            if not columns or "STATUS" in columns else ""
+        )
+        project_filter = "AND TO_VARCHAR(s.PROJECT_ID) = ? " if project_id is not None else ""
+        sql = (
+            "SELECT TO_VARCHAR(s.PROJECT_ID) AS PROJECT_ID, "
+            "s.LAST_MODIFIED_DATETIME AS LAST_ACTIVITY_AT, "
+            f"{actor_sql} AS LAST_ACTIVITY_BY "
+            f"FROM {self._sttm_table} s "
+            f"WHERE s.LAST_MODIFIED_DATETIME IS NOT NULL {suppressed}{status}{project_filter}"
+            "QUALIFY ROW_NUMBER() OVER (PARTITION BY s.PROJECT_ID "
+            "ORDER BY s.LAST_MODIFIED_DATETIME DESC) = 1"
+        )
+        try:
+            result = self._session.sql(sql, params=[str(project_id)]) if project_id is not None else self._session.sql(sql)
+            rows = [row.as_dict() for row in result.collect()]
+        except Exception as exc:
+            logger.warning("Project last activity unavailable; showing the project's own dates: %s", exc)
+            return {}
+        return {
+            str(row.get("PROJECT_ID")): {
+                "LAST_ACTIVITY_AT": row.get("LAST_ACTIVITY_AT"),
+                "LAST_ACTIVITY_BY": row.get("LAST_ACTIVITY_BY"),
+            }
+            for row in rows
+        }
+
+    def _with_project_people_names(self, projects: list[ProjectRecord]) -> list[ProjectRecord]:
+        """Replace user numbers and sign-in names in created by / last modified by with display names."""
+        pending = {
+            str(value).strip()
+            for item in projects
+            for value in (item.created_by, item.updated_by)
+            if self._is_user_ref(value)
+        }
+        resolved = self._user_display_names(pending)
+        if not resolved:
+            return projects
+        result = []
+        for item in projects:
+            people = {
+                field: resolved[str(value).strip()]
+                for field, value in (("created_by", item.created_by), ("updated_by", item.updated_by))
+                if self._is_user_ref(value) and resolved.get(str(value).strip())
+            }
+            result.append(item.model_copy(update=people) if people else item)
+        return result
 
     def list_project_attributes(self, project_id: str) -> list[ProjectAttributeRecord]:
         """A project's active firm values; with ``all``, those of every active project."""
@@ -2344,9 +2425,70 @@ class ProjectService:
     def _is_user_number(value: Any) -> bool:
         return str(value or "").strip().lstrip("+-").isdigit()
 
+    @staticmethod
+    def _is_user_ref(value: Any) -> bool:
+        """A user number or a sign-in name such as ``AJITHB`` (no spaces), not a display name."""
+        text = str(value or "").strip()
+        return bool(text) and not any(char.isspace() for char in text)
+
+    def _user_display_names(self, user_refs: set[str]) -> dict[str, str]:
+        """Display names for user numbers and sign-in names, in one users-table lookup.
+
+        Keys are the refs as given; refs without a match are left out. {} when unavailable.
+        """
+        user_refs = {ref for ref in user_refs if self._is_user_ref(ref)}
+        if not user_refs:
+            return {}
+        table = getattr(self._settings, "qualified_users_table", None)
+        if not table:
+            return {}
+        try:
+            columns = self._table_columns(table)
+            display_columns = [column for column in ("DISPLAY_NAME", "SNOWFLAKE_USER", "USERNAME", "USER_NAME") if column in columns]
+            if "USER_ID" not in columns or not display_columns:
+                return {}
+            numbers = sorted(ref for ref in user_refs if self._is_user_number(ref))
+            # Sign-in names match only where the table records them.
+            logins = sorted({ref.upper() for ref in user_refs if not self._is_user_number(ref)}) if "SNOWFLAKE_USER" in columns else []
+            if not numbers and not logins:
+                return {}
+            names = [f"NULLIF(TRIM(TO_VARCHAR({column})), '')" for column in display_columns]
+            display_sql = names[0] if len(names) == 1 else f"COALESCE({', '.join(names)})"
+            conditions = []
+            if numbers:
+                conditions.append(f"TO_VARCHAR(USER_ID) IN ({', '.join('?' for _ in numbers)})")
+            if logins:
+                conditions.append(f"UPPER(TO_VARCHAR(SNOWFLAKE_USER)) IN ({', '.join('?' for _ in logins)})")
+            login_sql = "UPPER(TO_VARCHAR(SNOWFLAKE_USER))" if "SNOWFLAKE_USER" in columns else "NULL"
+            rows = self._session.sql(
+                f"SELECT TO_VARCHAR(USER_ID) AS CREATOR_ID, {login_sql} AS CREATOR_LOGIN, {display_sql} AS CREATOR_NAME "
+                f"FROM {table} WHERE {' OR '.join(conditions)}",
+                params=[*numbers, *logins],
+            ).collect()
+        except Exception as exc:
+            logger.debug("User display names unavailable: %s", exc)
+            return {}
+        by_number: dict[str, str] = {}
+        by_login: dict[str, str] = {}
+        for row in rows:
+            data = row.as_dict()
+            name = str(data.get("CREATOR_NAME") or "").strip()
+            if not name:
+                continue
+            by_number[str(data.get("CREATOR_ID") or "")] = name
+            if data.get("CREATOR_LOGIN"):
+                by_login[str(data["CREATOR_LOGIN"])] = name
+        resolved = {}
+        for ref in user_refs:
+            name = by_number.get(ref) if self._is_user_number(ref) else by_login.get(ref.upper())
+            if name:
+                resolved[ref] = name
+        return resolved
+
     def _with_template_creator_names(self, mappings: list[STTMRecord]) -> list[STTMRecord]:
-        """Replace user numbers with display names for template creators and for the
-        created by / last modified by people, with one batched profile lookup."""
+        """Replace user numbers with display names for template creators, and user numbers
+        or sign-in names with display names for the created by / last modified by people,
+        with one batched profile lookup."""
         pending = {
             str(item.metadata.get("actor_user_id") or "").strip()
             for item in mappings
@@ -2358,28 +2500,12 @@ class ProjectService:
             str(value).strip()
             for item in mappings
             for value in (item.created_by, item.updated_by)
-            if self._is_user_number(value)
+            if self._is_user_ref(value)
         }
         if not pending:
             return mappings
-        table = getattr(self._settings, "qualified_users_table", None)
-        if not table:
-            return mappings
-        try:
-            columns = self._table_columns(table)
-            display_columns = [column for column in ("DISPLAY_NAME", "SNOWFLAKE_USER", "USERNAME", "USER_NAME") if column in columns]
-            if "USER_ID" not in columns or not display_columns:
-                return mappings
-            names = [f"NULLIF(TRIM(TO_VARCHAR({column})), '')" for column in display_columns]
-            display_sql = names[0] if len(names) == 1 else f"COALESCE({', '.join(names)})"
-            rows = self._session.sql(
-                f"SELECT TO_VARCHAR(USER_ID) AS CREATOR_ID, {display_sql} AS CREATOR_NAME "
-                f"FROM {table} WHERE TO_VARCHAR(USER_ID) IN ({', '.join('?' for _ in pending)})",
-                params=sorted(pending),
-            ).collect()
-            resolved = {str(row.as_dict().get("CREATOR_ID") or ""): str(row.as_dict().get("CREATOR_NAME") or "").strip() for row in rows}
-        except Exception as exc:
-            logger.debug("Template creator display names unavailable: %s", exc)
+        resolved = self._user_display_names(pending)
+        if not resolved:
             return mappings
         result = []
         for item in mappings:
@@ -2393,7 +2519,7 @@ class ProjectService:
             people = {
                 field: resolved[str(value).strip()]
                 for field, value in (("created_by", item.created_by), ("updated_by", item.updated_by))
-                if self._is_user_number(value) and resolved.get(str(value).strip())
+                if self._is_user_ref(value) and resolved.get(str(value).strip())
             }
             if people:
                 item = item.model_copy(update=people)
@@ -3812,23 +3938,44 @@ class ProjectService:
                 names.setdefault(legacy_id, local_user)
         return names
 
+    @staticmethod
+    def _is_later(value: Any, than: Any) -> bool:
+        """True when ``value`` is a later time than ``than`` (or ``than`` is missing)."""
+        if not than:
+            return True
+        try:
+            if isinstance(value, datetime) and isinstance(than, datetime):
+                return value.replace(tzinfo=None) > than.replace(tzinfo=None)
+            return str(value) > str(than)
+        except TypeError:
+            return False
+
     def _project_from_row(self, row: dict[str, Any], *, counts: dict[str, Any]) -> ProjectRecord:
         total = int(counts.get("TOTAL_MAPPINGS") or 0)
         mapped = int(counts.get("MAPPED_COUNT") or 0)
         metadata = self._coerce_json(row.get("PROJECT_METADATA"), {})
+        created_by = str(
+            row.get("CREATED_BY_NAME")
+            or metadata.get("created_by_name")
+            or row.get("CREATED_BY")
+            or ""
+        ) or None
+        # The latest change is the project's own, or a newer change to one of its mappings.
+        updated_at = row.get("LAST_MODIFIED_DATETIME") or row.get("CREATED_DATETIME")
+        updated_by = created_by
+        activity_at = counts.get("LAST_ACTIVITY_AT")
+        if activity_at and self._is_later(activity_at, updated_at):
+            updated_at = activity_at
+            updated_by = self._first_text(counts.get("LAST_ACTIVITY_BY")) or created_by
         return ProjectRecord(
             project_id=str(row.get("PROJECT_ID") or ""),
             project_name=str(row.get("PROJECT_NAME") or ""),
             description=str(row.get("DESCRIPTION") or "") or None,
             status=str(row.get("STATUS") or "ACTIVE"),
-            created_by=str(
-                row.get("CREATED_BY_NAME")
-                or metadata.get("created_by_name")
-                or row.get("CREATED_BY")
-                or ""
-            ) or None,
+            created_by=created_by,
             created_at=row.get("CREATED_DATETIME"),
-            updated_at=row.get("LAST_MODIFIED_DATETIME"),
+            updated_by=updated_by,
+            updated_at=updated_at,
             sttm_count=int(counts.get("STTM_COUNT") or 0),
             complete_count=int(counts.get("COMPLETE_COUNT") or 0),
             partial_count=int(counts.get("PARTIAL_COUNT") or 0),

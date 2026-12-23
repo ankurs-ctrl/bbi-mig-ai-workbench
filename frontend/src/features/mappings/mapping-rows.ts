@@ -1,5 +1,4 @@
 import type { STTMRecord } from "@/services/projectService";
-import { relativeTimeFrom as relativeTime } from "@/utils/relative-time";
 import { timestampOf, type AllMappingListItem, type MappingPerson } from "./all-mappings-data";
 
 /** The project fields a mapping row shows. */
@@ -26,7 +25,7 @@ function formatCreatedAt(value?: string | null) {
 }
 
 function personFor(name: string, at?: string | null): MappingPerson {
-  return { initials: initialsFor(name), name, timestamp: formatCreatedAt(at), ago: relativeTime(at) };
+  return { initials: initialsFor(name), name, timestamp: formatCreatedAt(at) };
 }
 
 function statusForSttm(record: STTMRecord) {

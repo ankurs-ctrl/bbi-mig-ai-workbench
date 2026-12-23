@@ -75,13 +75,12 @@ type AllMappingsTableProps = {
   isLoading?: boolean;
 };
 
-/** Who, then when, then how long ago — the same layout as the projects table. */
+/** Who, then when — the same layout as the projects table. */
 function PersonCell({ person }: { person: MappingPerson }) {
   return (
     <AiaBox sx={{ minWidth: 0 }}>
       <AiaText sx={mappingsBodyEmphasisSx}>{person.name}</AiaText>
       <AiaText sx={{ ...mappingsMutedTextSx, whiteSpace: "nowrap" }}>{person.timestamp}</AiaText>
-      <AiaText sx={{ ...mappingsMutedTextSx, whiteSpace: "nowrap" }}>{person.ago}</AiaText>
     </AiaBox>
   );
 }

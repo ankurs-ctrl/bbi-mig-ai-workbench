@@ -98,7 +98,6 @@ function PersonCell({ person }: { person: ProjectPerson }) {
     <AiaBox sx={{ minWidth: 0 }}>
       <AiaText sx={{ ...mappingsBodyEmphasisSx, whiteSpace: 'nowrap' }}>{person.name}</AiaText>
       <AiaText sx={{ ...mappingsMutedTextSx, whiteSpace: 'nowrap' }}>{person.timestamp}</AiaText>
-      {person.ago ? <AiaText sx={{ ...mappingsMutedTextSx, whiteSpace: 'nowrap' }}>{person.ago}</AiaText> : null}
     </AiaBox>
   );
 }
