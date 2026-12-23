@@ -9,6 +9,8 @@ import {
   AiaIconButton,
   AiaStack,
   useAiaAssistantDock,
+  AiaPopupLayer,
+  AIA_POPUP_Z_INDEX,
 } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { CloseOutlinedIcon, FileUploadOutlinedIcon } from "@/utils/icons";
@@ -140,7 +142,7 @@ export default function ImportAttributesModal({
   const canImport = selectedAttributeIds.length > 0;
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="dialog"
       aria-modal="true"
       aria-label="Import Attributes"
@@ -148,7 +150,7 @@ export default function ImportAttributesModal({
         position: "fixed",
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1400,
+        zIndex: AIA_POPUP_Z_INDEX,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -358,6 +360,6 @@ export default function ImportAttributesModal({
           </AiaButton>
         </AiaBox>
       </AiaBox>
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

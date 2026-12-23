@@ -1,7 +1,7 @@
 "use client";
 import {scopedStorageKey} from '@/services/session-cache-scope';
 import ProjectDescription from "./project-description";
-import { AiaBox, AiaButton, AiaIconButton, AiaSelect, AiaStack, AiaInput, useAiaAssistantDock } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaSelect, AiaStack, AiaInput, useAiaAssistantDock, AiaPopupLayer, AIA_POPUP_Z_INDEX } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
 import { useEffect, useMemo, useState } from "react";
@@ -192,7 +192,7 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
   }
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="dialog"
       aria-modal="true"
       aria-label="New Project"
@@ -200,7 +200,7 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
         position: "fixed",
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1400,
+        zIndex: AIA_POPUP_Z_INDEX,
         px: 2,
         py: 4,
         display: "flex",
@@ -607,6 +607,6 @@ export default function NewProjectModal({ open, onClose, onCreate, availableProj
           </AiaButton>
         </AiaBox>
       </AiaBox>
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

@@ -2,7 +2,7 @@
 
 import CircularProgress from "@mui/material/CircularProgress";
 
-import { AiaBox, AiaButton, useAiaAssistantDock } from "@/components/ui";
+import { AiaBox, AiaButton, useAiaAssistantDock, AiaPopupLayer, AIA_POPUP_Z_INDEX } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { WarningAmberRoundedIcon } from "@/utils/icons";
 
@@ -58,7 +58,7 @@ export default function FirmValueUsageConfirm({
   const otherMappings = mappings.filter((name) => name !== currentMappingName);
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="dialog"
       aria-modal="true"
       aria-label="Update firm value everywhere?"
@@ -66,7 +66,7 @@ export default function FirmValueUsageConfirm({
         position: "fixed",
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1500,
+        zIndex: AIA_POPUP_Z_INDEX,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -181,6 +181,6 @@ export default function FirmValueUsageConfirm({
           </AiaButton>
         </AiaBox>
       </AiaBox>
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

@@ -1,8 +1,9 @@
 "use client";
 import axios from "axios";
 import { Tab, Tabs } from "@mui/material";
+import { reportApplicationError, showErrorMessage } from "@/api/errors/error-bus";
 import { SqlEditor } from "@/components/sql";
-import { AiaBox, AiaButton, AiaIconButton, AiaSelect, AiaStack, useAiaAssistantDock } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaSelect, AiaStack, useAiaAssistantDock, AiaPopupLayer, AIA_POPUP_Z_INDEX } from '@/components/ui';
 import { AiaInput } from '@/components/ui/aia-input';
 import { AiaText } from '@/components/ui/aia-text';
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -329,7 +330,7 @@ export default function NewMappingDialog({
         );
       } catch (error) {
         if (isAbortError(error)) return;
-        alert(error instanceof Error ? error.message : "Unable to create mapping.");
+        showErrorMessage(error, { title: "Unable to create mapping", fallbackMessage: "Unable to create mapping." });
       } finally {
         setUploading(false);
       }
@@ -539,15 +540,15 @@ export default function NewMappingDialog({
     if (!file) return;
 
     if (type === "sql" && !file.name.toLowerCase().endsWith(".sql")) {
-      alert("Choose a .sql file.");
+      reportApplicationError({ title: "Wrong file type", message: "Choose a .sql file.", icon: "warning" });
       return;
     }
     if (type === "excel" && !/\.(xlsx|xls|csv)$/i.test(file.name)) {
-      alert("Choose an .xlsx, .xls, or .csv file.");
+      reportApplicationError({ title: "Wrong file type", message: "Choose an .xlsx, .xls, or .csv file.", icon: "warning" });
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      alert("File exceeds 5MB limit");
+      reportApplicationError({ title: "File too large", message: "File exceeds 5MB limit.", icon: "warning" });
       return;
     }
 
@@ -652,7 +653,7 @@ export default function NewMappingDialog({
         } catch {
           // Keep the backend text response.
         }
-        alert(detail || `Upload failed (${response.status})`);
+        reportApplicationError({ title: "Upload failed", message: detail || `Upload failed (${response.status})` });
         return;
       }
 
@@ -664,7 +665,7 @@ export default function NewMappingDialog({
       if (controller.signal.aborted || isAbortError(error)) return;
       const message = error instanceof Error ? error.message : "Upload failed. Please try again.";
       if (type === "sql") setUploadRecoveryNotice(message);
-      else alert(message);
+      else reportApplicationError({ title: "Upload failed", message });
     } finally {
       if (abortControllerRef.current === controller) {
         setUploading(false);
@@ -943,7 +944,7 @@ export default function NewMappingDialog({
 
   return (
     <>
-      <AiaBox
+      <AiaPopupLayer
         role="dialog"
         aria-modal="true"
         aria-label="New Mapping"
@@ -951,7 +952,7 @@ export default function NewMappingDialog({
           position: "fixed",
           inset: 0,
           right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-          zIndex: 1400,
+          zIndex: AIA_POPUP_Z_INDEX,
           px: { xs: 1, sm: 2 },
           py: { xs: 1, sm: 2 },
           display: "flex",
@@ -1695,7 +1696,7 @@ export default function NewMappingDialog({
           )}
           </AiaBox>
         </AiaBox>
-      </AiaBox>
+      </AiaPopupLayer>
 
       <input
         ref={sqlInputRef}

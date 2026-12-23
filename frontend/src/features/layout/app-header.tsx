@@ -1,5 +1,6 @@
 "use client";
 import { AiaAvatar, AiaBox, AiaButton, AiaIconButton, AiaLoadingOverlay, AiaMenu, AiaMenuItem, AiaSwitch, AiaTooltip } from '@/components/ui';
+import { showErrorMessage } from '@/api/errors/error-bus';
 import { AiaText } from '@/components/ui/aia-text';
 import { useStore } from 'react-redux';
 import type { RootState } from '@/store/store';
@@ -637,7 +638,8 @@ export default function AppHeader({
 
     } catch (error) {
       console.error("Publish mapping failed", error);
-      window.alert(error instanceof Error ? error.message : "Failed to publish mapping.");
+      // The app's own pop-up, opened after (so above) the publish pop-up.
+      showErrorMessage(error, { title: "Publish failed", fallbackMessage: "Failed to publish mapping." });
     } finally {
       setIsPublishing(false);
     }

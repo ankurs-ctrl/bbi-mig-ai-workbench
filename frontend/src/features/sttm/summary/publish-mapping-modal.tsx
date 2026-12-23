@@ -1,5 +1,5 @@
 "use client";
-import { AiaBox, AiaButton, AiaIconButton, AiaStack, useAiaAssistantDock } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaStack, useAiaAssistantDock, AiaPopupLayer, AIA_POPUP_Z_INDEX } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
 import { useState } from "react";
@@ -189,7 +189,7 @@ export default function PublishMappingModal({
   }
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="dialog"
       aria-modal="true"
       aria-label="Publish Mapping"
@@ -197,7 +197,7 @@ export default function PublishMappingModal({
         position: "fixed",
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1400,
+        zIndex: AIA_POPUP_Z_INDEX,
         px: 2,
         py: 4,
         display: "flex",
@@ -624,6 +624,6 @@ export default function PublishMappingModal({
           </AiaButton>
         </AiaBox>
       </AiaBox>
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

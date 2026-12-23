@@ -1,6 +1,6 @@
 'use client';
 
-import { AiaBox, AiaButton, AiaIconButton, useAiaAssistantDock } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, useAiaAssistantDock, AiaPopupLayer, AIA_POPUP_Z_INDEX } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 import { CloseOutlinedIcon } from '@/utils/icons';
 import { textStyleCssVars } from '@/config/typography-tokens';
@@ -34,7 +34,7 @@ export function MappingChangeConfirmDialog({
   }
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="dialog"
       aria-modal="true"
       aria-busy={busy}
@@ -43,7 +43,7 @@ export function MappingChangeConfirmDialog({
         position: 'fixed',
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1400,
+        zIndex: AIA_POPUP_Z_INDEX,
         px: 2,
         py: 4,
         display: 'flex',
@@ -163,6 +163,6 @@ export function MappingChangeConfirmDialog({
           </AiaButton>
         </AiaBox>
       </AiaBox>
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

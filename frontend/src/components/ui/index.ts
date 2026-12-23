@@ -31,6 +31,7 @@ export {
   AiaDialogContent,
   AiaDialogActions,
 } from './aia-dialog';
+export { AiaPopupLayer, AIA_POPUP_Z_INDEX } from './aia-popup-layer';
 export { AiaAssistantDockContext, useAiaAssistantDock, type AiaAssistantDockState } from './aia-assistant-dock';
 
 export { AiaTooltip } from './aia-tooltip';

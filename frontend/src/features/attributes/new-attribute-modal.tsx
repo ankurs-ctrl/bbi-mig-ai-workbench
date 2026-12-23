@@ -10,6 +10,8 @@ import {
   AiaSelect,
   AiaStack,
   useAiaAssistantDock,
+  AiaPopupLayer,
+  AIA_POPUP_Z_INDEX,
 } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { AddRoundedIcon, CloseOutlinedIcon, LockOutlinedIcon } from "@/utils/icons";
@@ -429,7 +431,7 @@ export default function NewAttributeModal({
   const submitLabel = isEdit ? "Save" : "Add";
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -437,7 +439,7 @@ export default function NewAttributeModal({
         position: "fixed",
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1400,
+        zIndex: AIA_POPUP_Z_INDEX,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -764,6 +766,6 @@ export default function NewAttributeModal({
           void handleSubmit(true);
         }}
       />
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

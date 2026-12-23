@@ -1,6 +1,6 @@
 "use client";
 
-import { AiaBox, AiaButton, useAiaAssistantDock } from "@/components/ui";
+import { AiaBox, AiaButton, useAiaAssistantDock, AiaPopupLayer, AIA_POPUP_Z_INDEX } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { textStyleCssVars } from "@/config/typography-tokens";
 import { CheckCircleRoundedIcon } from "@/utils/icons";
@@ -47,7 +47,7 @@ export default function PublishSuccessDialog({
   if (!open) return null;
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="publish-success-title"
@@ -56,7 +56,7 @@ export default function PublishSuccessDialog({
         position: "fixed",
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1500,
+        zIndex: AIA_POPUP_Z_INDEX,
         px: 2,
         display: "flex",
         alignItems: "center",
@@ -160,6 +160,6 @@ export default function PublishSuccessDialog({
           </AiaButton>
         </AiaBox>
       </AiaBox>
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

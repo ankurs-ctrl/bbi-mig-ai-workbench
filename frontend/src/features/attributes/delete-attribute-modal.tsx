@@ -5,6 +5,8 @@ import {
   AiaButton,
   AiaIconButton,
   useAiaAssistantDock,
+  AiaPopupLayer,
+  AIA_POPUP_Z_INDEX,
 } from "@/components/ui";
 import { AiaText } from "@/components/ui/aia-text";
 import { CloseOutlinedIcon } from "@/utils/icons";
@@ -69,7 +71,7 @@ export default function DeleteAttributeModal({
     : "Delete Attribute?";
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -77,7 +79,7 @@ export default function DeleteAttributeModal({
         position: "fixed",
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1400,
+        zIndex: AIA_POPUP_Z_INDEX,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -218,6 +220,6 @@ export default function DeleteAttributeModal({
           )}
         </AiaBox>
       </AiaBox>
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

@@ -1,4 +1,4 @@
-import { parseAppError, type AppError, type AppErrorParseOverrides, type AppErrorPayload } from './app-error';
+import { AppError, parseAppError, type AppErrorIcon, type AppErrorParseOverrides, type AppErrorPayload } from './app-error';
 
 type ErrorListener = (payload: AppErrorPayload | null) => void;
 
@@ -56,6 +56,19 @@ export function reportApplicationError(
     icon: payload.icon ?? 'error',
     ...payload,
   });
+}
+
+/**
+ * Show a failure in the app's own message pop-up (never the browser's alert).
+ * An API error the request already showed is not shown twice.
+ */
+export function showErrorMessage(
+  error: unknown,
+  options: { title: string; fallbackMessage: string; icon?: AppErrorIcon },
+): AppError {
+  if (error instanceof AppError) return showAppError(error);
+  const message = error instanceof Error && error.message ? error.message : options.fallbackMessage;
+  return reportApplicationError({ title: options.title, message, icon: options.icon ?? 'error' });
 }
 
 export function handleApiClientError(

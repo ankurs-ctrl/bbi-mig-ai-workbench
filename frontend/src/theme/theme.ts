@@ -2,6 +2,8 @@ import { createTheme } from "@mui/material/styles";
 import { CLIENT_CONFIG as config } from '@/config/client.config';
 import { tokenLineHeight } from '@/config/typography-tokens';
 
+import { AIA_POPUP_Z_INDEX } from '@/components/ui/aia-popup-layer';
+
 import { APP_FONT_FAMILY } from './fonts';
 
 export type AppThemeMode = "light" | "dark";
@@ -58,6 +60,12 @@ export function getAppTheme(mode: AppThemeMode) {
 
     shape: {
       borderRadius: 4,
+    },
+
+    // MUI dialogs and menus share the hand-built pop-ups' layer, so whichever pop-up
+    // opened last is on top (see AiaPopupLayer).
+    zIndex: {
+      modal: AIA_POPUP_Z_INDEX,
     },
 
     components: {

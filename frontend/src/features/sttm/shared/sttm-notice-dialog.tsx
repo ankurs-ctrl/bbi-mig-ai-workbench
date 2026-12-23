@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, type ReactNode } from 'react';
-import { AiaBox, AiaButton, AiaIconButton, useAiaAssistantDock } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, useAiaAssistantDock, AiaPopupLayer, AIA_POPUP_Z_INDEX } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 import { CloseOutlinedIcon } from '@/utils/icons';
 import { textStyleCssVars } from '@/config/typography-tokens';
@@ -46,7 +46,7 @@ export function SttmNoticeDialog({
   const colors = TONE_COLORS[tone];
 
   return (
-    <AiaBox
+    <AiaPopupLayer
       role="alertdialog"
       aria-modal="true"
       aria-label={title}
@@ -54,7 +54,7 @@ export function SttmNoticeDialog({
         position: 'fixed',
         inset: 0,
         right: assistantDockWidth ? `${assistantDockWidth}px` : 0,
-        zIndex: 1400,
+        zIndex: AIA_POPUP_Z_INDEX,
         px: 2,
         py: 4,
         display: 'flex',
@@ -183,6 +183,6 @@ export function SttmNoticeDialog({
           ) : null}
         </AiaBox>
       </AiaBox>
-    </AiaBox>
+    </AiaPopupLayer>
   );
 }

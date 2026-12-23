@@ -102,7 +102,8 @@ export function parseAppError(
     (statusCode ? `Request failed (${statusCode})` : DEFAULT_ERROR_TITLE);
 
   const transportMessage = (() => {
-    if (statusCode !== undefined) return undefined;
+    // Application errors (reportApplicationError) pass null: there is no request.
+    if (statusCode !== undefined || typeof error !== 'object' || error === null) return undefined;
     const axiosError = error as {
       code?: unknown;
       config?: { method?: unknown; url?: unknown };
@@ -129,7 +130,8 @@ export function parseAppError(
 
   const subHeader =
     overrides.subHeader ??
-    (envelopeError?.type ? String(envelopeError.type) : undefined) ??
+    // "about:blank" is the API's placeholder for "no error type": not worth showing.
+    (envelopeError?.type && String(envelopeError.type) !== 'about:blank' ? String(envelopeError.type) : undefined) ??
     (statusCode && statusCode >= 400 ? 'API request error' : undefined);
 
   const subMessage =
