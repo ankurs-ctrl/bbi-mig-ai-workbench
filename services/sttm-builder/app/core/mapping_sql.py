@@ -653,6 +653,8 @@ class MappingSqlService:
             bindings.setdefault(value, binding)
         resolved_placeholders = self._resolved_placeholder_sql(graph)
         body, binding_notes = self._bind_connected_cte_outputs(body.model_copy(update={"relation_graph": graph}), nodes, alias_to_id)
+        body, passthrough_notes = self._bind_unjoined_passthrough_bases(body, nodes)
+        binding_notes = [*binding_notes, *passthrough_notes]
         unresolved_placeholders: set[str] = set()
         required_relation_ids: set[str] = set()
         select_items: list[str] = []
@@ -893,14 +895,17 @@ class MappingSqlService:
                     join_connector(condition.connector, applies=index > 0),
                     f"{left_alias}.{left_column} {operator} {right_alias}.{right_column}",
                 ))
-            if edge.additional_predicate:
-                self._reject_query_level_expression(edge.additional_predicate, target="join predicate")
-                self._validate_expression_aliases(edge.additional_predicate, alias_to_id, nodes)
-                predicate_relations = self._expression_relation_ids(edge.additional_predicate, alias_to_id)
+            # Uploaded scripts can leave commented-out SQL on the last join
+            # (for example a disabled "-- WHERE (...)"); comments never execute.
+            additional_predicate = self._strip_sql_comments(edge.additional_predicate or "").strip()
+            if additional_predicate:
+                self._reject_query_level_expression(additional_predicate, target="join predicate")
+                self._validate_expression_aliases(additional_predicate, alias_to_id, nodes)
+                predicate_relations = self._expression_relation_ids(additional_predicate, alias_to_id)
                 unavailable = predicate_relations - joined - {attach_id}
                 if unavailable:
                     raise ValueError(f"Join edge {edge.edge_id} references relations not yet joined: {', '.join(sorted(unavailable))}")
-                predicates.append(("AND", f"({edge.additional_predicate.strip()})"))
+                predicates.append(("AND", f"({additional_predicate})"))
             if not predicates:
                 raise ValueError(f"Join edge {edge.edge_id} has no conditions.")
             on_predicate = predicates[0][1]
@@ -1828,9 +1833,19 @@ class MappingSqlService:
         """An exact Snowflake single-quoted string literal for ``value``."""
         return "'" + str(value).replace("\\", "\\\\").replace("'", "''") + "'"
 
-    @staticmethod
-    def _reject_query_level_expression(expression: str, *, target: str) -> None:
-        scrubbed = re.sub(r"'(?:''|[^'])*'", "''", expression)
+    # String literals and quoted identifiers are matched first, so comment
+    # markers inside text (for example '%/*%') are never treated as comments.
+    _SQL_COMMENT_SCAN = re.compile(r"('(?:''|[^'])*')|(\"(?:\"\"|[^\"])*\")|--[^\r\n]*|/\*.*?\*/", re.S)
+
+    @classmethod
+    def _strip_sql_comments(cls, sql: str) -> str:
+        return cls._SQL_COMMENT_SCAN.sub(lambda match: match.group(0) if match.group(1) or match.group(2) else " ", sql)
+
+    @classmethod
+    def _reject_query_level_expression(cls, expression: str, *, target: str) -> None:
+        scrubbed = cls._SQL_COMMENT_SCAN.sub(
+            lambda match: "''" if match.group(1) else match.group(0) if match.group(2) else " ", expression
+        )
         if re.search(r"(?is)(?:^|[;\s])(SELECT|WITH|FROM|JOIN|WHERE|QUALIFY|GROUP\s+BY|HAVING|ORDER\s+BY)(?:\s|$)", scrubbed):
             raise ValueError(f"Query-level SQL is not allowed inside {target}.")
         if ";" in scrubbed:
@@ -2351,8 +2366,13 @@ class MappingSqlService:
                 continue
             node = nodes[relation_id]
             available = MappingSqlService._relation_output_columns(node)
+            passthrough_base = None if available else MappingSqlService._passthrough_base(node, nodes)
+            # A `SELECT * FROM <table>` CTE exposes exactly its table's columns.
+            source = nodes[passthrough_base] if passthrough_base else node
+            if passthrough_base:
+                available = MappingSqlService._relation_output_columns(source)
             if not available:
-                if node.kind in {RelationNodeKind.DERIVED_SOURCE, RelationNodeKind.CTE}:
+                if node.kind in {RelationNodeKind.DERIVED_SOURCE, RelationNodeKind.CTE} and not passthrough_base:
                     raise ValueError(
                         f"Derived relation {node.relation_id} has no validated output-column contract."
                     )
@@ -2360,10 +2380,10 @@ class MappingSqlService:
             quoted = bool(column.this.args.get("quoted"))
             exact_names = {
                 str(item.get("name") or item.get("column_name") or "").strip().strip('"')
-                for item in node.output_columns if isinstance(item, dict)
+                for item in source.output_columns if isinstance(item, dict)
             }
-            if not exact_names and node.sql_text:
-                statement = parse_one(node.sql_text, read="snowflake")
+            if not exact_names and source.sql_text:
+                statement = parse_one(source.sql_text, read="snowflake")
                 select = statement if isinstance(statement, exp.Select) else statement.find(exp.Select)
                 exact_names = {item.alias_or_name for item in select.expressions} if select else set()
             if (column.name not in exact_names if quoted else column.name.upper() not in available):
@@ -2445,15 +2465,145 @@ class MappingSqlService:
                 progressed = True
         return connected, ordered
 
+    @staticmethod
+    def _passthrough_base(node: RelationNode, nodes: dict[str, RelationNode]) -> str | None:
+        """The one physical relation a derived `SELECT * FROM <table>` returns unchanged.
+
+        Every SELECT in the SQL must be a bare `*` with no filter, join, DISTINCT,
+        grouping or limit, so the CTE has the table's exact columns and rows.
+        """
+        from app.core.cte_bindings import identifier_key
+
+        if node.definition_relation_id:
+            # A second occurrence (USER_MASTER mu, USER_MASTER createuser) shares one definition.
+            definition = nodes.get(node.definition_relation_id)
+            if definition is None or definition.definition_relation_id:
+                return None
+            return MappingSqlService._passthrough_base(definition, nodes)
+        if node.kind == RelationNodeKind.PHYSICAL_TABLE or not node.sql_text or len(node.base_relation_ids) != 1:
+            return None
+        base = nodes.get(node.base_relation_ids[0])
+        if base is None or base.kind != RelationNodeKind.PHYSICAL_TABLE or base.table is None:
+            return None
+        try:
+            statements = parse(node.sql_text, read="snowflake")
+            base_key = tuple(identifier_key(part) for part in parse_one(base.table.qualified_name, read="snowflake").parts)
+        except (ParseError, TokenError):
+            return None
+        if len(statements) != 1 or not isinstance(statements[0], exp.Select):
+            return None
+        tree = statements[0]
+        if any(tree.find_all(exp.Union, exp.Intersect, exp.Except)) or any(
+            with_clause.args.get("recursive") for with_clause in tree.find_all(exp.With)
+        ):
+            return None
+        for select in tree.find_all(exp.Select):
+            star = select.expressions[0] if len(select.expressions) == 1 else None
+            if not isinstance(star, exp.Star) or any(star.args.values()):
+                return None
+            if any(value for key, value in select.args.items() if key not in {"expressions", "from_", "with_"}):
+                return None
+        physical = [table for table in tree.find_all(exp.Table) if table.catalog and table.db]
+        if len(physical) != 1 or tuple(identifier_key(part) for part in physical[0].parts) != base_key:
+            return None
+        return base.relation_id
+
+    @staticmethod
+    def _compile_driver(body, nodes) -> str | None:
+        driver = body.driving_relation_id if body.driving_relation_id in nodes else None
+        if driver is None:
+            driver = next((key for key, node in nodes.items() if node.table and key == node.table.qualified_name
+                           and '"' not in key and key.upper() == str(body.driving_relation_id).upper()), None)
+        return driver
+
+    @classmethod
+    def _bind_unjoined_passthrough_bases(cls, body, nodes):
+        """Read an unjoined physical table through the one joined `SELECT *` CTE over it.
+
+        An uploaded script joins its lookup CTE (USER_MASTER mu), while the table
+        the CTE wraps is also selected. A mapping bound to that unjoined table has
+        no join of its own; the joined pass-through returns the same columns and
+        rows. Executable copies only; persisted rules and graph remain unchanged.
+        """
+        from app.core.cte_bindings import identifier_key
+
+        driver = cls._compile_driver(body, nodes)
+        if driver is None:
+            return body, []
+        connected, _ = cls._connected_join_plan(driver, set(nodes), body.relation_graph.edges)
+        wrappers: dict[str, list[str]] = {}
+        for relation_id in sorted(connected):
+            base = cls._passthrough_base(nodes[relation_id], nodes)
+            if base and base not in connected:
+                wrappers.setdefault(base, []).append(relation_id)
+        # Two joined pass-throughs of one table (owner, creator) are distinct roles.
+        targets = {base: ids[0] for base, ids in wrappers.items() if len(ids) == 1}
+        if not targets:
+            return body, []
+        qualifier_keys: dict[str, list[tuple[str, ...]]] = {}
+        for relation_id, node in nodes.items():
+            names = [node.alias, *([node.table.qualified_name] if node.table else [])]
+            keys = []
+            for name in names:
+                try:
+                    keys.append(tuple(identifier_key(part) for part in parse_one(name, read="snowflake").parts))
+                except (ParseError, TokenError):
+                    continue
+            qualifier_keys[relation_id] = keys
+        notes = []
+
+        def adapt(text, target):
+            if not text:
+                return text
+            try:
+                tree = parse_one(text, read="snowflake")
+            except (ParseError, TokenError):
+                return text
+            if any(tree.find_all(exp.Select)):
+                return text
+            changed = False
+            for column in list(tree.find_all(exp.Column)):
+                qualifier = tuple(identifier_key(part) for part in column.parts[:-1])
+                if not qualifier:
+                    continue
+                owners = {relation_id for relation_id, keys in qualifier_keys.items()
+                          if any(len(qualifier) <= len(key) and key[-len(qualifier):] == qualifier for key in keys)}
+                if len(owners) != 1 or next(iter(owners)) not in targets:
+                    continue
+                base = next(iter(owners))
+                wrapper = nodes[targets[base]]
+                replacement = parse_one(f"{wrapper.alias}.{column.this.sql(dialect='snowflake')}", read="snowflake")
+                notes.append(
+                    f"Target {target}: executable binding {column.sql(dialect='snowflake')} -> "
+                    f"{replacement.sql(dialect='snowflake')} ({nodes[base].table.qualified_name} is not joined; "
+                    "read through its joined SELECT * CTE; authored rule unchanged)."
+                )
+                if column is tree:
+                    tree = replacement
+                else:
+                    column.replace(replacement)
+                changed = True
+            return tree.sql(dialect="snowflake") if changed else text
+
+        mappings = []
+        for mapping in body.mappings:
+            if mapping.mapping_mode != "source":
+                mappings.append(mapping)
+                continue
+            mappings.append(mapping.model_copy(update={
+                "expression": adapt(mapping.expression, mapping.target_column),
+                "source_column": adapt(mapping.source_column, mapping.target_column),
+                "source_columns": [adapt(value, mapping.target_column) for value in mapping.source_columns],
+                "source_dependencies": [adapt(value, mapping.target_column) for value in mapping.source_dependencies],
+            }))
+        return body.model_copy(update={"mappings": mappings}), list(dict.fromkeys(notes))
+
     @classmethod
     def _bind_connected_cte_outputs(cls, body, nodes, alias_to_id):
         """Adapt executable copies only; persisted rules and graph remain unchanged."""
         from app.core.cte_bindings import direct_output_bindings, identifier_key
 
-        driver = body.driving_relation_id if body.driving_relation_id in nodes else None
-        if driver is None:
-            driver = next((key for key, node in nodes.items() if node.table and key == node.table.qualified_name
-                           and '"' not in key and key.upper() == str(body.driving_relation_id).upper()), None)
+        driver = cls._compile_driver(body, nodes)
         if driver is None or nodes[driver].kind != RelationNodeKind.DERIVED_SOURCE:
             return body, []
         connected, _ = cls._connected_join_plan(driver, set(nodes), body.relation_graph.edges)

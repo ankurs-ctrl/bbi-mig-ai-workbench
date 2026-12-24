@@ -694,9 +694,9 @@ export const dbService = {
   ): Promise<MappingSqlCompileResponse> => {
     return postEnvelopeData<MappingSqlCompileResponse>(
       "/v1/workbench/mapping-sql/compile",
+      // The compiler reads the graph from data only; repeating it in context doubled the body.
       buildApiEnvelope("mapping_sql.compile", payload, {
         target_table: payload.target_table ?? null,
-        relation_graph: payload.relation_graph,
       }),
       { timeout: 120000, skipGlobalError: true },
     );
