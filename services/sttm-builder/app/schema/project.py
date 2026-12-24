@@ -281,6 +281,10 @@ class STTMRecord(BaseModel):
     coverage_percent: float = 0
     metadata: dict[str, Any] = Field(default_factory=dict)
     linked_mapping_ids: list[str] = Field(default_factory=list)
+    # Fixed mapping numbers (creation order, archived and deleted mappings keep their
+    # place): across all projects, and within the mapping's project. Set on list reads.
+    serial: int | None = None
+    project_serial: int | None = None
 
 
 class STTMListItem(STTMRecord):

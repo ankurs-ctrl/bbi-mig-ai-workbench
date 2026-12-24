@@ -64,6 +64,13 @@ export type STTMRecord = {
   coverage_percent: number;
   metadata?: JsonRecord | null;
   linked_mapping_ids?: string[];
+  /**
+   * Fixed mapping numbers from the server (creation order; deleted and archived
+   * mappings keep their place, so numbers never shift): across all projects, and
+   * within the mapping's project. Sent by newer backends on list reads.
+   */
+  serial?: number | null;
+  project_serial?: number | null;
 };
 
 export type STTMDetail = {
