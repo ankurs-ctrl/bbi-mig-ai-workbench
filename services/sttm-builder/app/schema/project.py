@@ -273,6 +273,9 @@ class STTMRecord(BaseModel):
     # Who created the mapping, and who changed it last (display names where known).
     created_by: str | None = None
     updated_by: str | None = None
+    # True while a publish of this mapping is running: set when it starts, cleared when it ends.
+    publish_in_progress: bool = False
+    publish_started_at: datetime | None = None
     mapping_count: int = 0
     mapped_count: int = 0
     coverage_percent: float = 0

@@ -29,6 +29,10 @@ function personFor(name: string, at?: string | null): MappingPerson {
 }
 
 function statusForSttm(record: STTMRecord) {
+  // Checked first: a mapping published before still says COMPLETE while a new publish runs.
+  if (record.publish_in_progress) {
+    return "Publishing" as const;
+  }
   const normalized = record.status?.toUpperCase();
   if (normalized === "COMPLETE" || normalized === "COMPLETED" || normalized === "PUBLISHED") {
     return "Complete" as const;

@@ -4,7 +4,7 @@ import { showErrorMessage } from '@/api/errors/error-bus';
 import { AiaText } from '@/components/ui/aia-text';
 import { useStore } from 'react-redux';
 import type { RootState } from '@/store/store';
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import {
@@ -46,9 +46,22 @@ import {
   getPostSaveJobStatus,
   listProjects,
   invalidateProjectSummaries,
-  publishSttm,
   type ProjectRecord,
 } from "@/services/projectService";
+import { SttmNoticeDialog } from "@/features/sttm/shared/sttm-notice-dialog";
+import {
+  getActivePublish,
+  setPublishTrackingMapping,
+  startPublishTracking,
+  stopPublishTracking,
+  useActivePublish,
+} from "@/features/sttm/summary/publishing-tracker";
+import {
+  isPublishInProgressError,
+  publishMappingAndConfirm,
+  PUBLISH_SLOW_NOTICE_MS,
+  PUBLISH_SLOW_REMINDER_MS,
+} from "@/features/sttm/summary/publish-request";
 import {
   buildWorkbenchContextSnapshot,
   tableRefFromQualifiedName,
@@ -174,6 +187,37 @@ export default function AppHeader({
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [publishProjectOptions, setPublishProjectOptions] = useState<PublishProjectItem[]>([]);
   const [isPublishing, setIsPublishing] = useState(false);
+  // A slow publish: the soft "still publishing" notice is open; it has been shown;
+  // the user chose to carry on with other work while it finishes.
+  const [publishSlowNotice, setPublishSlowNotice] = useState(false);
+  const [publishSlowSeen, setPublishSlowSeen] = useState(false);
+  const [publishInBackground, setPublishInBackground] = useState(false);
+  // Soft notice when a publish is asked for while another one is still running.
+  const [publishBlockedMessage, setPublishBlockedMessage] = useState<string | null>(null);
+  const publishTimers = useRef<number[]>([]);
+  const activePublish = useActivePublish();
+  const clearPublishTimers = () => {
+    publishTimers.current.forEach((timer) => window.clearTimeout(timer));
+    publishTimers.current = [];
+  };
+  const schedulePublishSlowNotice = (delay: number) => {
+    publishTimers.current.push(window.setTimeout(() => {
+      setPublishSlowNotice(true);
+      setPublishSlowSeen(true);
+    }, delay));
+  };
+  useEffect(() => () => {
+    publishTimers.current.forEach((timer) => window.clearTimeout(timer));
+  }, []);
+  /** Tells the user a publish is still running; false when none is. */
+  const noticeIfPublishRunning = () => {
+    const running = getActivePublish();
+    if (!running) return false;
+    setPublishBlockedMessage(
+      `\u201c${running.mappingName}\u201d is still being published. You can publish again once it has finished. We'll let you know when it's done.`,
+    );
+    return true;
+  };
   const [publicationLearning, setPublicationLearning] = useState<{
     sttmId: string; jobId: string; status: string;
   } | null>(null);
@@ -442,7 +486,7 @@ export default function AppHeader({
   };
 
   const handlePublishMapping = async (payload: PublishMappingPayload) => {
-    if (isPublishing) {
+    if (isPublishing || noticeIfPublishRunning()) {
       return;
     }
 
@@ -459,6 +503,8 @@ export default function AppHeader({
       }
     };
     setIsPublishing(true);
+    startPublishTracking(payload.mappingName);
+    schedulePublishSlowNotice(PUBLISH_SLOW_NOTICE_MS);
     try {
       let projectId = payload.publishMode === "version" && activeSttmId
         ? activeProjectId
@@ -582,6 +628,12 @@ export default function AppHeader({
             },
           })).sttm_id;
 
+      setPublishTrackingMapping(sttmId);
+      // The published version before this publish; a higher one later means it finished.
+      const previousVersion = payload.publishMode === "version" && activeSttmId
+        ? publishedMapping?.version ?? 0
+        : 0;
+
       const publicationGraph = buildCompilerRelationGraph({
         semanticContext: semanticContextItems,
         sourceTables: resolvedSourceTables.map(table => ({...tableRefFromQualifiedName(table.qualifiedName)!,
@@ -598,7 +650,7 @@ export default function AppHeader({
 
       publishSnapshot.relation_graph = publicationGraph;
       assertCurrentSubmission();
-      const publishResult = await publishSttm(sttmId, {
+      const publishResult = await publishMappingAndConfirm(sttmId, {
         revision_note: "Published from AIA Migration Workbench UI.",
         workspace_snapshot: publishSnapshot,
         semantic_bundle_id: semanticBundleId,
@@ -606,19 +658,25 @@ export default function AppHeader({
           source: "ui_publish_modal",
           semantic_view_name: semanticViewName,
         },
-      });
+      }, previousVersion);
+      // The user may have opened another mapping while this one published in the background.
+      const current = store.getState().sttmBuilder;
+      const sameWorkspace = current.activeSttmId === submission.activeSttmId
+        && current.activeProjectId === submission.activeProjectId;
 
       if (publishResult.learning_job_id) {
         setPublicationLearning({ sttmId, jobId: String(publishResult.learning_job_id),
           status: String(publishResult.learning_status ?? "queued") });
       }
-      dispatch(setPublishedMappingIdentity({
-        projectId,
-        sttmId,
-        sttmName: payload.mappingName,
-        projectName: payload.projectName || activeProjectName || null,
-        snapshotId: String(publishResult.snapshot_id ?? "") || null,
-      }));
+      if (sameWorkspace) {
+        dispatch(setPublishedMappingIdentity({
+          projectId,
+          sttmId,
+          sttmName: payload.mappingName,
+          projectName: payload.projectName || activeProjectName || null,
+          snapshotId: String(publishResult.snapshot_id ?? "") || null,
+        }));
+      }
       setIsPublishModalOpen(false);
       // Confirm success; its OK button continues to the Mappings list.
       setPublishedSuccess({
@@ -626,21 +684,35 @@ export default function AppHeader({
         projectName: payload.projectName || activeProjectName || null,
       });
 
-      void dispatch(
-        evaluateFirRecommendations({
-          checkpoint: "sttm_published",
-          page: "summary",
-          surface: "MAPPING",
-          scopeType: "mapping",
-          candidateAction: "review_published_mapping",
-        }),
-      );
+      if (sameWorkspace) {
+        void dispatch(
+          evaluateFirRecommendations({
+            checkpoint: "sttm_published",
+            page: "summary",
+            surface: "MAPPING",
+            scopeType: "mapping",
+            candidateAction: "review_published_mapping",
+          }),
+        );
+      }
 
     } catch (error) {
-      console.error("Publish mapping failed", error);
-      // The app's own pop-up, opened after (so above) the publish pop-up.
-      showErrorMessage(error, { title: "Publish failed", fallbackMessage: "Failed to publish mapping." });
+      if (isPublishInProgressError(error)) {
+        // Another tab or person is publishing this mapping: a soft notice, not an error.
+        setPublishBlockedMessage(error.payload.message);
+      } else {
+        console.error("Publish mapping failed", error);
+        // The app's own pop-up, opened after (so above) the publish pop-up.
+        showErrorMessage(error, { title: "Publish failed", fallbackMessage: "Failed to publish mapping." });
+      }
     } finally {
+      clearPublishTimers();
+      setPublishSlowNotice(false);
+      setPublishSlowSeen(false);
+      setPublishInBackground(false);
+      // Reload the lists so the mapping's real status replaces "Publishing".
+      if (getActivePublish()?.sttmId) invalidateProjectSummaries();
+      stopPublishTracking();
       setIsPublishing(false);
     }
   };
@@ -704,6 +776,7 @@ export default function AppHeader({
             }}
             publishDisabled={!isMappingSqlValidated}
             onPublish={() => {
+              if (noticeIfPublishRunning()) return;
               // Publishing requires a successful Compile & Validate of the current
               // workspace; any edit since the last success requires a new run.
               if (!isCurrentValidation(store.getState().sttmBuilder)) return;
@@ -957,8 +1030,39 @@ export default function AppHeader({
         onPublish={handlePublishMapping}
       />}
       {/* While publishing, cover the whole app (above the publish pop-up and the
-          assistant panel) so nothing can be clicked until the call finishes. */}
-      <AiaLoadingOverlay blocking zIndex={1600} open={isPublishing} label="Publishing mapping…" />
+          assistant panel) so nothing can be clicked, unless the publish is slow and
+          the user chose to carry on with other work. */}
+      <AiaLoadingOverlay
+        blocking
+        zIndex={1600}
+        open={isPublishing && !publishSlowNotice && !publishInBackground}
+        label={publishSlowSeen ? "Still publishing… this can take a few minutes." : "Publishing mapping…"}
+      />
+      <SttmNoticeDialog
+        open={isPublishing && publishSlowNotice}
+        tone="info"
+        title="Publishing is taking a little longer"
+        message={`\u201c${activePublish?.mappingName || "Your mapping"}\u201d is still being published. Larger mappings can take a few minutes.\n\nYou can wait here, or carry on with other work. Publishing continues in the background, and we'll let you know when it's done.`}
+        closeLabel="Wait here"
+        onClose={() => {
+          setPublishSlowNotice(false);
+          schedulePublishSlowNotice(PUBLISH_SLOW_REMINDER_MS);
+        }}
+        actionLabel="Continue other work"
+        onAction={() => {
+          setPublishSlowNotice(false);
+          setPublishInBackground(true);
+          setIsPublishModalOpen(false);
+        }}
+      />
+      <SttmNoticeDialog
+        open={publishBlockedMessage !== null}
+        tone="info"
+        title="A mapping is still publishing"
+        message={publishBlockedMessage ?? ""}
+        closeLabel="OK"
+        onClose={() => setPublishBlockedMessage(null)}
+      />
       {publicationLearning ? <AiaBox role="status" sx={{ position: "fixed", bottom: 16, right: 16,
         maxWidth: 360, p: 1.5, bgcolor: "background.paper", border: "1px solid", borderColor: "divider", borderRadius: 2, zIndex: 1300 }}>
         <AiaText sx={{ fontSize: 13 }}>
