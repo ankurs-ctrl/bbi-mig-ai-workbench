@@ -8,7 +8,7 @@ import math
 import re
 import uuid
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from threading import Lock, RLock
 from typing import Any, Callable
@@ -63,6 +63,36 @@ from app.schema.project import (
 from app.schema.workspace_context import WorkbenchContextSnapshotV1
 
 logger = logging.getLogger(__name__)
+
+# While a mapping is being published, STTM_METADATA holds this key with
+# {"token", "started_at", "by"}. A mark older than the limit below is ignored,
+# so a publish cut off by a server restart cannot block the mapping for good.
+PUBLISH_MARKER_KEY = "publish_in_progress"
+PUBLISH_MARKER_STALE_MINUTES = 15
+PUBLISH_IN_PROGRESS_MESSAGE = (
+    "This mapping is already being published. You can publish it again once that finishes."
+)
+
+
+def _publish_marker_time(value: datetime) -> str:
+    """Fixed-width UTC text, so marker times compare correctly as strings."""
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _active_publish_started_at(metadata: Any, now: datetime | None = None) -> datetime | None:
+    """When a still-running publish started, or None when no publish is running."""
+    marker = metadata.get(PUBLISH_MARKER_KEY) if isinstance(metadata, dict) else None
+    started = marker.get("started_at") if isinstance(marker, dict) else None
+    if not isinstance(started, str) or not started.strip():
+        return None
+    try:
+        started_at = datetime.strptime(started.strip(), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    now = now or datetime.now(timezone.utc)
+    if now - started_at > timedelta(minutes=PUBLISH_MARKER_STALE_MINUTES):
+        return None
+    return started_at
 
 _autosave_locks_guard = Lock()
 _autosave_locks: dict[str, RLock] = {}
@@ -3390,6 +3420,86 @@ class ProjectService:
         actor_user_id: str | None = None,
         actor_type: str = "user",
     ) -> STTMPublishResponse:
+        """Publish, marking the mapping as "publishing" for the whole run.
+
+        The mark is saved at once, so the Mappings screen can show it while the
+        publish runs, and it is removed when the run ends, whether it succeeds
+        or fails. A second publish of the same mapping is refused meanwhile.
+        """
+        if actor_type != "user":
+            raise PermissionError("Publication requires an authenticated human user")
+        self.ensure_storage_exists()
+        token = self._claim_publish_marker(sttm_id, user_id)
+        try:
+            return self._publish_sttm(
+                sttm_id, payload, user_id=user_id, actor_user_id=actor_user_id, actor_type=actor_type,
+            )
+        finally:
+            if token:
+                self._release_publish_marker(sttm_id, token)
+
+    @staticmethod
+    def _rows_changed(rows: list[Any]) -> int:
+        first = rows[0] if rows else None
+        changed = first.as_dict() if hasattr(first, "as_dict") else dict(first) if first else {}
+        return sum(int(value) for value in changed.values() if isinstance(value, (int, float)))
+
+    def _claim_publish_marker(self, sttm_id: str, user_id: str | None) -> str | None:
+        """Mark the mapping as publishing; returns the mark's token, or None when unmarked.
+
+        Raises ConflictError when another publish of this mapping is still running.
+        """
+        if not self._has_column(self._sttm_table, "STTM_METADATA"):
+            return None
+        now = datetime.now(timezone.utc)
+        token = uuid.uuid4().hex
+        marker = {"token": token, "started_at": _publish_marker_time(now), "by": user_id or ""}
+        stale_before = _publish_marker_time(now - timedelta(minutes=PUBLISH_MARKER_STALE_MINUTES))
+        try:
+            rows = self._session.sql(
+                f"UPDATE {self._sttm_table} SET STTM_METADATA = OBJECT_INSERT("
+                "IFF(STTM_METADATA IS NULL, OBJECT_CONSTRUCT(), STTM_METADATA::OBJECT), "
+                f"'{PUBLISH_MARKER_KEY}', PARSE_JSON(?), TRUE) "
+                "WHERE TO_VARCHAR(STTM_ID) = ? AND (STTM_METADATA IS NULL OR IS_OBJECT(STTM_METADATA)) "
+                f"AND COALESCE(STTM_METADATA:{PUBLISH_MARKER_KEY}:started_at::STRING, '') <= ?",
+                params=[json.dumps(marker), sttm_id, stale_before],
+            ).collect()
+        except Exception as exc:  # the mark is a courtesy; it must never stop a publish
+            logger.warning("Could not mark STTM %s as publishing (%s)", sttm_id, type(exc).__name__)
+            return None
+        if self._rows_changed(rows) == 1:
+            from app.core.read_cache import invalidate_read_cache
+
+            invalidate_read_cache("projects:")
+            return token
+        sttm = self.get_sttm_record(sttm_id)
+        if sttm is not None and getattr(sttm, "publish_in_progress", False):
+            raise ConflictError(PUBLISH_IN_PROGRESS_MESSAGE)
+        return None
+
+    def _release_publish_marker(self, sttm_id: str, token: str) -> None:
+        try:
+            self._session.sql(
+                f"UPDATE {self._sttm_table} SET STTM_METADATA = OBJECT_DELETE(STTM_METADATA::OBJECT, '{PUBLISH_MARKER_KEY}') "
+                "WHERE TO_VARCHAR(STTM_ID) = ? AND IS_OBJECT(STTM_METADATA) "
+                f"AND STTM_METADATA:{PUBLISH_MARKER_KEY}:token::STRING = ?",
+                params=[sttm_id, token],
+            ).collect()
+        except Exception as exc:  # an old mark expires on its own after the stale limit
+            logger.warning("Could not clear the publishing mark of STTM %s (%s)", sttm_id, type(exc).__name__)
+        from app.core.read_cache import invalidate_read_cache
+
+        invalidate_read_cache("projects:")
+
+    def _publish_sttm(
+        self,
+        sttm_id: str,
+        payload: STTMPublishRequest,
+        *,
+        user_id: str | None,
+        actor_user_id: str | None = None,
+        actor_type: str = "user",
+    ) -> STTMPublishResponse:
         if actor_type != "user":
             raise PermissionError("Publication requires an authenticated human user")
         self.ensure_storage_exists()
@@ -4048,6 +4158,7 @@ class ProjectService:
         total = int(mapping_counts.get("MAPPING_COUNT") or 0)
         mapped = int(mapping_counts.get("MAPPED_COUNT") or 0)
         metadata = self._coerce_json(row.get("STTM_METADATA"), {})
+        publish_started_at = _active_publish_started_at(metadata)
         draft = self._coerce_json(row.get("DRAFT_PAYLOAD"), {})
         target_table = (self._table_ref_to_fqn(draft.get("target_table"))
                         or str(row.get("TARGET_TABLE") or "").strip()
@@ -4071,6 +4182,8 @@ class ProjectService:
             # ACTOR_USER_ID holds the last writer's name even where an older schema keeps
             # LAST_MODIFIED_BY as a number (and so stores NULL for a username).
             updated_by=self._first_text(row.get("ACTOR_USER_ID"), row.get("LAST_MODIFIED_BY")),
+            publish_in_progress=publish_started_at is not None,
+            publish_started_at=publish_started_at,
             mapping_count=total,
             mapped_count=mapped,
             coverage_percent=round((mapped / total) * 100, 2) if total else 0,

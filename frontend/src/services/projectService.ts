@@ -1,4 +1,5 @@
 import { cacheScope, cacheRevision, onCacheIdentityChange, scopedStorageKey } from '@/services/session-cache-scope';
+import type { AxiosRequestConfig } from "axios";
 import { API_ROUTES } from "@/api/routes";
 import { getAuthenticatedReadScope, getStoredDisplayName } from "@/services/authService";
 import {
@@ -55,6 +56,9 @@ export type STTMRecord = {
   /** Who created the mapping, and who changed it last (sent by newer backends). */
   created_by?: string | null;
   updated_by?: string | null;
+  /** True while a publish of this mapping is running (sent by newer backends). */
+  publish_in_progress?: boolean;
+  publish_started_at?: string | null;
   mapping_count: number;
   mapped_count: number;
   coverage_percent: number;
@@ -1290,10 +1294,12 @@ export async function getPostSaveJobStatus(
 export async function publishSttm(
   sttmId: string,
   payload: STTMPublishPayload,
+  config?: AxiosRequestConfig,
 ): Promise<JsonRecord> {
   const result = await postEnvelopeData<JsonRecord>(
     API_ROUTES.sttms.publish(sttmId),
     buildApiEnvelope("sttms.publish", payload, { sttm_id: sttmId }),
+    config,
   );
   invalidateProjectSummaries();
   invalidateMappingDetail(sttmId);

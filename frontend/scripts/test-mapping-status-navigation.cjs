@@ -432,7 +432,9 @@ test('Summary Publish Mapping uses the live receipt after the workspace is reope
  initial.sqlValidatedSignature=signatures.computeMappingValidationSignature({...initial,projectId:'project'});
  let current=reopenDraft(slice.snapshotFromState(initial,'manual.save'));
  const actions=[];
+ let publishRunning=false;
  const click=evaluate(onPublish.getText(header),{
+  noticeIfPublishRunning:()=>{if(publishRunning)actions.push('still-publishing');return publishRunning;},
   store:{getState:()=>({sttmBuilder:current})},
   isCurrentValidation:builder=>signatures.currentMappingIsValidated({...builder,projectId:builder.activeProjectId}),
   setIsPublishModalOpen:()=>actions.push('publish'),
@@ -445,6 +447,10 @@ test('Summary Publish Mapping uses the live receipt after the workspace is reope
  assert.equal(disabled(current),false);
  click();
  assert.deepEqual(actions,['publish']);
+ // While a publish is still running, the click only shows the soft notice.
+ publishRunning=true;click();
+ assert.deepEqual(actions,['publish','still-publishing']);
+ publishRunning=false;actions.splice(1);
  current={...current,mappingSql:'SELECT 2'};
  assert.equal(disabled(current),true);
  click();

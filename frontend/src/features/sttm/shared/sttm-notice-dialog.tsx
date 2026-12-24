@@ -10,7 +10,8 @@ type SttmNoticeDialogProps = {
   open: boolean;
   title: string;
   message: ReactNode;
-  tone?: 'warning' | 'error';
+  /** 'info' is the soft look, for news that is not a problem. */
+  tone?: 'info' | 'warning' | 'error';
   closeLabel?: string;
   actionLabel?: string;
   onAction?: () => void;
@@ -18,6 +19,7 @@ type SttmNoticeDialogProps = {
 };
 
 const TONE_COLORS = {
+  info: { accent: '#1D4ED8', surface: '#EFF6FF', border: '#BFDBFE' },
   warning: { accent: '#B45309', surface: '#FFFBEB', border: '#FDE68A' },
   error: { accent: '#B91C1C', surface: '#FEF2F2', border: '#FECACA' },
 } as const;

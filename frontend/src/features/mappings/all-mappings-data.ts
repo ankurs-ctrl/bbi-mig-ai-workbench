@@ -1,4 +1,5 @@
-export type MappingListStatus = "Complete" | "Partial" | "Draft";
+/** "Publishing" while a publish of the mapping is still running. */
+export type MappingListStatus = "Complete" | "Partial" | "Draft" | "Publishing";
 
 /** A person column of the mappings table: who and when. */
 export type MappingPerson = {

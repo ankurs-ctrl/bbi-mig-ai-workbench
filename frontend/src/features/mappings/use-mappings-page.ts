@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo } from "react";
 import { useWorkbenchSummary } from "@/services/workbench-data";
+import { useActivePublish } from "@/features/sttm/summary/publishing-tracker";
 import { mappingItemFromSttm } from "./mapping-rows";
 import {
   buildMappingStatusSummary,
@@ -46,6 +47,8 @@ export function useMappingsPage({
   fallbackProjectName = "",
 }: UseMappingsPageArgs) {
   const { summary, isLoading, failed } = useWorkbenchSummary();
+  // The mapping this browser is publishing shows "Publishing" even before the list reloads.
+  const publishingSttmId = useActivePublish()?.sttmId ?? null;
 
   // Every mapping in scope, numbered by creation order within that scope.
   const all = useMemo(() => {
@@ -58,7 +61,7 @@ export function useMappingsPage({
     const serials = serialNumbersByCreation(records);
     const items = records.map((record) =>
       mappingItemFromSttm(
-        record,
+        record.sttm_id === publishingSttmId ? { ...record, publish_in_progress: true } : record,
         {
           project_id: String(record.project_id),
           project_name: names.get(String(record.project_id)) ?? fallbackProjectName,
@@ -70,7 +73,7 @@ export function useMappingsPage({
       .map((project) => ({ project_id: String(project.project_id), project_name: project.project_name }))
       .sort((a, b) => (a.project_name < b.project_name ? -1 : a.project_name > b.project_name ? 1 : 0));
     return { items, projects };
-  }, [summary, projectId, fallbackProjectName]);
+  }, [summary, projectId, fallbackProjectName, publishingSttmId]);
 
   const appliedSearch = search.trim();
   const matches = useMemo<AllMappingListItem[]>(
