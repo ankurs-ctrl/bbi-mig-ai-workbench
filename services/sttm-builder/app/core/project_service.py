@@ -2610,7 +2610,7 @@ class ProjectService:
             self._sttm_from_row(row.as_dict(), mapping_counts=counts.get(str(row.as_dict().get("STTM_ID")), {}))
             for row in rows
         ]
-        return projects, self._with_template_creator_names(sttms)
+        return projects, self._with_mapping_serials(self._with_template_creator_names(sttms))
 
     def page_sttms(
         self,
@@ -2625,8 +2625,8 @@ class ProjectService:
     ) -> STTMPageResponse:
         """One page of mappings for a project (or ``all`` projects), searched, filtered and sorted.
 
-        Mapping numbers follow creation order across the listed set, so they stay
-        the same on every page and while searching.
+        Mapping numbers are fixed (see ``_mapping_serials``), so they stay the same on
+        every page, while searching, and when other mappings are deleted or restored.
         """
         self.ensure_storage_exists()
         options: list[ProjectOption] = []
@@ -2647,10 +2647,13 @@ class ProjectService:
             names = {str(project_id): project.project_name if project else ""}
             records = self.list_sttms(project_id)
 
-        serials = _serials_by_creation(records)
+        scope_serial = "serial" if project_id == "all" else "project_serial"
         items = [
-            STTMListItem(**r.model_dump(), serial=serials.get(r.sttm_id, 0), project_name=names.get(str(r.project_id), ""))
-            for r in records
+            STTMListItem(
+                **{**r.model_dump(), "serial": getattr(r, scope_serial) or 0},
+                project_name=names.get(str(r.project_id), ""),
+            )
+            for r in self._with_mapping_serials(records)
         ]
         if project_filter and project_filter != "all":
             items = [i for i in items if str(i.project_id) == project_filter]
@@ -2672,6 +2675,40 @@ class ProjectService:
         start = max(0, offset)
         page = items[start:] if limit is None else items[start:start + limit]
         return STTMPageResponse(items=page, total=len(items), totals=totals, projects=options)
+
+    def _mapping_serials(self) -> tuple[dict[str, int], dict[str, int]]:
+        """Fixed mapping numbers: (number across all projects, number within its project).
+
+        Every mapping row ever created is numbered by creation order, whatever its
+        status. Archived and deleted mappings are only hidden (their rows stay), so
+        they keep their place: hiding or restoring one never renumbers the others,
+        and a new mapping always gets the next number.
+        """
+        rows = self._session.sql(
+            f"SELECT TO_VARCHAR(STTM_ID) AS STTM_ID, TO_VARCHAR(PROJECT_ID) AS PROJECT_ID, "
+            f"CREATED_DATETIME FROM {self._sttm_table}"
+        ).collect()
+        entries = [row.as_dict() if hasattr(row, "as_dict") else dict(row) for row in rows]
+        entries.sort(key=lambda e: (_timestamp(e.get("CREATED_DATETIME")), _id_order(e.get("STTM_ID"))))
+        overall: dict[str, int] = {}
+        in_project: dict[str, int] = {}
+        per_project_count: dict[str, int] = {}
+        for position, entry in enumerate(entries, start=1):
+            sttm_id = str(entry.get("STTM_ID"))
+            project = str(entry.get("PROJECT_ID"))
+            per_project_count[project] = per_project_count.get(project, 0) + 1
+            overall[sttm_id] = position
+            in_project[sttm_id] = per_project_count[project]
+        return overall, in_project
+
+    def _with_mapping_serials(self, records: list[STTMRecord]) -> list[STTMRecord]:
+        if not records:
+            return records
+        overall, in_project = self._mapping_serials()
+        return [
+            r.model_copy(update={"serial": overall.get(str(r.sttm_id)), "project_serial": in_project.get(str(r.sttm_id))})
+            for r in records
+        ]
 
     def _all_active_sttms(self) -> list[STTMRecord]:
         """Every active mapping in an active project (the same set the projects summary lists)."""
@@ -5768,9 +5805,10 @@ def _project_matches(project: ProjectRecord, query: str) -> bool:
     }
 
 
-def _serials_by_creation(records: list[STTMRecord]) -> dict[str, int]:
-    ordered = sorted(records, key=lambda r: (_timestamp(r.created_at), r.sttm_id))
-    return {r.sttm_id: position + 1 for position, r in enumerate(ordered)}
+def _id_order(value: Any) -> tuple[int, int, str]:
+    """Tie-break for equal creation times: numeric ids in number order (99 before 100)."""
+    text = str(value or "")
+    return (0, int(text), text) if text.isdigit() else (1, 0, text)
 
 
 def _mapping_status(record: STTMRecord) -> str:

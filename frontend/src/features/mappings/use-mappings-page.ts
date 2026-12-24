@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo } from "react";
 import { useWorkbenchSummary } from "@/services/workbench-data";
+import type { STTMRecord } from "@/services/projectService";
 import { useActivePublish } from "@/features/sttm/summary/publishing-tracker";
 import { mappingItemFromSttm } from "./mapping-rows";
 import {
@@ -50,7 +51,9 @@ export function useMappingsPage({
   // The mapping this browser is publishing shows "Publishing" even before the list reloads.
   const publishingSttmId = useActivePublish()?.sttmId ?? null;
 
-  // Every mapping in scope, numbered by creation order within that scope.
+  // Every mapping in scope with its mapping number. The server sends fixed numbers
+  // (deleted and archived mappings keep their place, so others never shift); older
+  // backends don't, so fall back to counting creation order within the scope.
   const all = useMemo(() => {
     if (!summary) return null;
     const names = new Map(summary.projects.map((project) => [String(project.project_id), project.project_name]));
@@ -58,7 +61,10 @@ export function useMappingsPage({
       projectId === "all"
         ? summary.sttms.filter((record) => names.has(String(record.project_id)))
         : summary.sttms.filter((record) => String(record.project_id) === String(projectId));
-    const serials = serialNumbersByCreation(records);
+    const serverSerial = (record: STTMRecord) => (projectId === "all" ? record.serial : record.project_serial);
+    const serials = records.every((record) => serverSerial(record))
+      ? new Map(records.map((record) => [record.sttm_id, serverSerial(record) as number]))
+      : serialNumbersByCreation(records);
     const items = records.map((record) =>
       mappingItemFromSttm(
         record.sttm_id === publishingSttmId ? { ...record, publish_in_progress: true } : record,
