@@ -116,7 +116,7 @@ export function parseAppError(
     if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
       return `${request} timed out before the server responded. The operation may still be completing in the background.`;
     }
-    return `${request} did not get a response from the server (${code ?? 'no response'}). Likely causes: the request body was rejected before processing (too large), the connection dropped, or the API is unreachable.`;
+    return `${request} did not get a response from the server (${code ?? 'no response'}). Likely causes: the service is restarting or unavailable, the connection dropped, or the request body was rejected before processing (too large). Wait a moment and try again; if it persists, contact your administrator.`;
   })();
 
   const message =
