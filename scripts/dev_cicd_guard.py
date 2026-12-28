@@ -490,10 +490,12 @@ def compare_live_spec(live, rendered):
             require(key in allowed and new_env[key] == allowed[key],
                     "Unreviewed added runtime field (values withheld): <redacted-key>")
             old_env[key] = new_env[key]
-        for key, old_value in (("AGENT_OUTBOUND_MESSAGE_MAX_CHARS", "200000"),
-                               ("AGENT_OUTBOUND_MESSAGE_MAX_BYTES", "262144")):
-            if old_env.get(key) == old_value and new_env.get(key) == "180000":
-                old_env[key] = "180000"
+        # Reviewed one-way value changes; any other live/new pair still fails closed.
+        for key, old_value, new_value in (("AGENT_OUTBOUND_MESSAGE_MAX_CHARS", "200000", "180000"),
+                                          ("AGENT_OUTBOUND_MESSAGE_MAX_BYTES", "262144", "180000"),
+                                          ("AGENT_CALLER_INLINE_FALLBACK_LIMIT_BYTES", "1048576", "4194304")):
+            if old_env.get(key) == old_value and new_env.get(key) == new_value:
+                old_env[key] = new_value
         if old_env != new_env:
             raise ValueError("Unreviewed live environment fields (values withheld); changed paths: " +
                              changed_spec_paths({"env": old_env}, {"env": new_env}))

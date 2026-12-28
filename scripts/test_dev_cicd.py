@@ -939,5 +939,43 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("sensitive-test-marker", result.stdout + result.stderr)
 
 
+LOCAL_ENV_FILE = guard.ROOT / "services/sttm-builder/.env.local"
+
+
+def local_fallback_limit():
+    for line in LOCAL_ENV_FILE.read_text(encoding="utf-8-sig").splitlines():
+        if line.startswith("AGENT_CALLER_INLINE_FALLBACK_LIMIT_BYTES="):
+            return line.split("=", 1)[1]
+    return None
+
+
+class LocalInlineFallbackLimitTests(unittest.TestCase):
+    def test_reviewed_inline_fallback_increase_is_exact_and_one_way(self):
+        key = "AGENT_CALLER_INLINE_FALLBACK_LIMIT_BYTES"
+        self.assertEqual(local_fallback_limit(), "4194304")
+        cfg = {"SNOWFLAKE_COMPUTE_POOL": guard.EXPECTED["SNOWFLAKE_COMPUTE_POOL"]}
+
+        def specs(kind, runtime, live_value, new_value):
+            live = yaml.safe_load(live_fixture(cfg, kind)["spec"])
+            next(item for item in live["spec"]["containers"] if item["name"] == runtime)["env"][key] = live_value
+            rendered = deepcopy(live)
+            next(item for item in rendered["spec"]["containers"] if item["name"] == runtime)["env"][key] = new_value
+            return live, rendered
+
+        for kind, runtime in (("webapp", "sttm-builder"), ("automap-worker", "automap-worker")):
+            # The reviewed increase, and the already-deployed value on later runs.
+            for live_value, new_value in (("1048576", "4194304"), ("4194304", "4194304")):
+                with self.subTest(kind=kind, live=live_value, new=new_value):
+                    guard.compare_live_spec(*specs(kind, runtime, live_value, new_value))
+
+            for live_value, new_value in (("1048576", "8388608"), ("2097152", "4194304"),
+                                          ("4194304", "1048576"), ("1048576", "2097152")):
+                with self.subTest(kind=kind, live=live_value, new=new_value), \
+                        self.assertRaises(ValueError) as caught:
+                    guard.compare_live_spec(*specs(kind, runtime, live_value, new_value))
+                self.assertIn("Unreviewed live environment fields", str(caught.exception))
+                self.assertNotIn(new_value, str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
