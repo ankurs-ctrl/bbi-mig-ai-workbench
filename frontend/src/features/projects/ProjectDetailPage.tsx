@@ -33,6 +33,7 @@ import {
 import NewMappingDialog from "@/features/dashboard/NewMappingDialog";
 import MappingsTableFooter from "@/features/mappings/mappings-table-footer";
 import { MAPPINGS_DEFAULT_ROWS_PER_PAGE, useMappingsPage } from "@/features/mappings/use-mappings-page";
+import MappingsRefreshNotice from "@/features/mappings/mappings-refresh-notice";
 import {
   MAPPINGS_BORDER_RADIUS,
   MAPPINGS_FONT_SIZE,
@@ -409,8 +410,10 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
                 </AiaButton>
               </AiaBox>
             ) : null}
+            <MappingsRefreshNotice refreshing={mappings.isRefreshing} failed={mappings.refreshFailed} />
             <AllMappingsTable
               isLoading={mappings.isLoading}
+              loadFailed={mappingsFailed}
               rows={mappings.rows}
               onOpen={handleOpenMapping}
               onUploadSql={(item) => setMappingUpload({ item, mode: "sql" })}
