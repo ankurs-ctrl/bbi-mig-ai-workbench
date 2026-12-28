@@ -43,7 +43,6 @@ import {
   createProject,
   createProjectSttm,
   getSttm,
-  getPostSaveJobStatus,
   listProjects,
   invalidateProjectSummaries,
   type ProjectRecord,
@@ -218,22 +217,6 @@ export default function AppHeader({
     );
     return true;
   };
-  const [publicationLearning, setPublicationLearning] = useState<{
-    sttmId: string; jobId: string; status: string;
-  } | null>(null);
-  useEffect(() => {
-    if (!publicationLearning || ["completed", "failed"].includes(publicationLearning.status)) return;
-    let cancelled = false;
-    const timer = window.setInterval(() => {
-      void getPostSaveJobStatus(publicationLearning.sttmId, publicationLearning.jobId).then(job => {
-        if (!cancelled) setPublicationLearning(current => current?.jobId === job.job_id
-          ? { ...current, status: job.status } : current);
-      }).catch(() => {
-        if (!cancelled) setPublicationLearning(current => current ? { ...current, status: "unavailable" } : current);
-      });
-    }, 3000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [publicationLearning]);
   // Mapping (and project) just published; non-null shows the success popup.
   const [publishedSuccess, setPublishedSuccess] = useState<{ mappingName: string; projectName: string | null } | null>(null);
   const [publishedMapping, setPublishedMapping] = useState<{
@@ -664,10 +647,6 @@ export default function AppHeader({
       const sameWorkspace = current.activeSttmId === submission.activeSttmId
         && current.activeProjectId === submission.activeProjectId;
 
-      if (publishResult.learning_job_id) {
-        setPublicationLearning({ sttmId, jobId: String(publishResult.learning_job_id),
-          status: String(publishResult.learning_status ?? "queued") });
-      }
       if (sameWorkspace) {
         dispatch(setPublishedMappingIdentity({
           projectId,
@@ -1063,16 +1042,6 @@ export default function AppHeader({
         closeLabel="OK"
         onClose={() => setPublishBlockedMessage(null)}
       />
-      {publicationLearning ? <AiaBox role="status" sx={{ position: "fixed", bottom: 16, right: 16,
-        maxWidth: 360, p: 1.5, bgcolor: "background.paper", border: "1px solid", borderColor: "divider", borderRadius: 2, zIndex: 1300 }}>
-        <AiaText sx={{ fontSize: 13 }}>
-          {publicationLearning.status === "completed" ? "Mapping published. Learning processing complete."
-            : publicationLearning.status === "failed" ? "Mapping published. Learning processing failed; recovery is required."
-            : publicationLearning.status === "unavailable" ? "Mapping published. Learning status is temporarily unavailable."
-            : "Mapping published. Learning processing is pending."}
-        </AiaText>
-        <AiaButton size="small" onClick={() => setPublicationLearning(null)}>Dismiss</AiaButton>
-      </AiaBox> : null}
       <PublishSuccessDialog
         open={publishedSuccess !== null}
         mappingName={publishedSuccess?.mappingName ?? ""}
