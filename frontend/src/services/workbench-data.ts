@@ -9,6 +9,7 @@ import {
   onProjectAttributesWritten,
   onProjectSummariesStale,
   subscribeProjectMetadata,
+  takeProjectsSummaryKeptForRefresh,
   type ProjectAttributeRecord,
   type ProjectsSummary,
 } from "@/services/projectService";
@@ -211,6 +212,8 @@ const sqlUploadsList = allProjectsList<ProjectSqlUpload>("sqlUploads", () => fet
 
 let summaryRun: Promise<void> | null = null;
 let summaryQueued = false;
+const SUMMARY_LOAD_ATTEMPTS = 4;
+const SUMMARY_RETRY_DELAY_MS = 3000;
 
 /** Loads every project and mapping again (one request). */
 export function reloadWorkbenchSummary(): Promise<void> {
@@ -220,7 +223,7 @@ export function reloadWorkbenchSummary(): Promise<void> {
   const run: Promise<void> = (async () => {
     let attempts = 0;
     let failed = false;
-    while (summaryQueued && gen === generation && attempts < 4) {
+    while (summaryQueued && gen === generation && attempts < SUMMARY_LOAD_ATTEMPTS) {
       summaryQueued = false;
       attempts += 1;
       update({ summaryStatus: "loading" });
@@ -231,8 +234,16 @@ export function reloadWorkbenchSummary(): Promise<void> {
         update({ summary, summaryStatus: "ready" });
       } catch (error) {
         failed = true;
+        if (gen !== generation) return;
         // A change made while it loaded discards that answer; ask once more.
-        if (error instanceof Error && /changed during/i.test(error.message)) summaryQueued = true;
+        // A slow or busy server (often right after a long publish) gets another
+        // try after a short pause, so one failed answer never leaves the lists empty.
+        if (error instanceof Error && /changed during/i.test(error.message)) {
+          summaryQueued = true;
+        } else if (attempts < SUMMARY_LOAD_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, SUMMARY_RETRY_DELAY_MS * attempts));
+          summaryQueued = true;
+        }
       }
     }
     if (gen === generation && failed) update({ summaryStatus: "failed", summary: getCachedProjectsSummary() ?? data.summary });
@@ -252,7 +263,8 @@ export function startWorkbenchData() {
   if (!scope || startedScope === scope) return;
   startedScope = scope;
   // After a browser reload, show the copy this tab kept while the latest loads.
-  const kept = getCachedProjectsSummary();
+  // After the header Refresh, the lists that were on screen stay until the fresh copy arrives.
+  const kept = takeProjectsSummaryKeptForRefresh() ?? getCachedProjectsSummary();
   if (kept) update({ summary: kept });
   void reloadWorkbenchSummary();
   void firmValuesList.loadAll();
@@ -346,6 +358,8 @@ export function useWorkbenchSummary() {
     /** True while the lists load again (after the user's own change). */
     isReloading: summaryStatus === "loading",
     failed: !summary && summaryStatus === "failed",
+    /** Loading again failed; the lists shown are the earlier copy. */
+    refreshFailed: Boolean(summary) && summaryStatus === "failed",
   };
 }
 

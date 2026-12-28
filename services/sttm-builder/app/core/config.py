@@ -212,6 +212,12 @@ class Settings(BaseSettings):
         default="",
         alias="AUTO_MAPPING_WAREHOUSE",
     )
+    # Publishing on its own warehouse keeps a long publish from slowing list loading.
+    # Empty: publish uses the control warehouse, as before.
+    snowflake_publish_warehouse: str = Field(
+        default="",
+        alias="SNOWFLAKE_PUBLISH_WAREHOUSE",
+    )
     snowflake_control_statement_timeout_seconds: int = Field(
         default=60,
         alias="SNOWFLAKE_CONTROL_STATEMENT_TIMEOUT_SECONDS",

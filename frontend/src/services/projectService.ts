@@ -317,6 +317,25 @@ export function invalidateProjectMetadataCache() {
   clearSessionProjectCaches();
 }
 
+// Its own key: start-up clears the usual list copies when it confirms who is signed in.
+const SUMMARY_KEPT_FOR_REFRESH_KEY = "aia-workbench:projects:kept-for-refresh:v1";
+
+/**
+ * Keeps the projects and mappings lists on screen across the header Refresh, so the
+ * screens show them while the fresh copy loads. A busy or failing server then never
+ * leaves the lists blank. Read once, by takeProjectsSummaryKeptForRefresh.
+ */
+export function keepProjectsSummaryWhileRefreshing(summary: ProjectsSummary) {
+  writeSessionCache(SUMMARY_KEPT_FOR_REFRESH_KEY, {data: summary, expiresAt: 0});
+}
+
+/** The lists kept by the header Refresh for this signed-in user, once (null if none). */
+export function takeProjectsSummaryKeptForRefresh(): ProjectsSummary | null {
+  const kept = readSessionCache<ProjectsSummary>(SUMMARY_KEPT_FOR_REFRESH_KEY);
+  try { window.sessionStorage.removeItem(scopedStorageKey(SUMMARY_KEPT_FOR_REFRESH_KEY)); } catch { /* Optional storage. */ }
+  return kept?.data && Array.isArray(kept.data.projects) && Array.isArray(kept.data.sttms) ? kept.data : null;
+}
+
 /** Structural changes refresh lists without discarding unrelated opened mappings. */
 export function invalidateProjectSummaries() {
   summaryMutationRevision++;
@@ -1037,7 +1056,8 @@ export async function getAllProjectsSummary(refresh = false): Promise<ProjectsSu
   summaryInFlight = getApiData<ProjectsSummary>(API_ROUTES.projects.summary, {
     headers: {'Cache-Control': 'no-cache'},
     skipGlobalError: true,
-    timeout: 45000,
+    // The server can be slow while a long publish is still finishing.
+    timeout: 90000,
   })
     .then((summary) => {
       if (revision !== cacheRevision() || metadataRevision !== projectMetadataRevision || mutationRevision !== summaryMutationRevision) throw new Error("Session changed during summary retrieval.");
@@ -1086,11 +1106,12 @@ export async function createProjectSttm(
 
 export async function getSttm(
   sttmId: string,
-  options?: { includeHistory?: boolean; forceRefresh?: boolean },
+  /** quietErrors: the caller shows any failure itself (no automatic error pop-up). */
+  options?: { includeHistory?: boolean; forceRefresh?: boolean; quietErrors?: boolean },
 ): Promise<STTMDetail> {
   const detail = options?.includeHistory
     ? await getApiData<STTMDetail>(`${API_ROUTES.sttms.get(sttmId)}?include_history=true`)
-    : await readSttmDetail(sttmId, Boolean(options?.forceRefresh), true);
+    : await readSttmDetail(sttmId, Boolean(options?.forceRefresh), true, Boolean(options?.quietErrors));
   rememberMappingProject(detail.project);
   return detail;
 }
@@ -1107,7 +1128,7 @@ function rememberMappingProject(project?: ProjectRecord | null) {
   rememberOpenedProject(id);
 }
 
-async function readSttmDetail(sttmId: string, forceRefresh: boolean, retrySuperseded: boolean): Promise<STTMDetail> {
+async function readSttmDetail(sttmId: string, forceRefresh: boolean, retrySuperseded: boolean, quietErrors = false): Promise<STTMDetail> {
   if (forceRefresh) {
     sttmDetailRevisions.set(sttmId,(sttmDetailRevisions.get(sttmId) ?? 0)+1);
     sttmLatestPointers.delete(sttmId);
@@ -1138,14 +1159,17 @@ async function readSttmDetail(sttmId: string, forceRefresh: boolean, retrySupers
   const revision = cacheRevision();
   const metadataRevision = projectMetadataRevision;
   const detailRevision = sttmDetailRevisions.get(sttmId) ?? 0;
-  const request = getApiData<STTMDetail>(`${API_ROUTES.sttms.get(sttmId)}${forceRefresh ? '?force_refresh=true' : ''}`)
+  const request = getApiData<STTMDetail>(
+    `${API_ROUTES.sttms.get(sttmId)}${forceRefresh ? '?force_refresh=true' : ''}`,
+    quietErrors ? { skipGlobalError: true } : undefined,
+  )
     .then((detail): STTMDetail | Promise<STTMDetail> => {
       if (revision !== cacheRevision()) throw new Error("Session changed during mapping retrieval.");
       if (metadataRevision !== projectMetadataRevision || detailRevision !== (sttmDetailRevisions.get(sttmId) ?? 0)) {
         const replacement = sttmDetailRequests.get(sttmId);
         if (replacement && replacement !== request) return replacement;
         if (!retrySuperseded) throw new Error("The mapping was refreshed while it was loading. Please retry.");
-        return readSttmDetail(sttmId, true, false);
+        return readSttmDetail(sttmId, true, false, quietErrors);
       }
       const snapshot = detail.latest_snapshot ?? {};
       const snapshotId = String(

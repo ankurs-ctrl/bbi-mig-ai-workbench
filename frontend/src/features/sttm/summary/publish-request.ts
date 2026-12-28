@@ -11,8 +11,12 @@ import {
  * mapping as "publishing" after 15 minutes, so waiting longer would not help.
  */
 export const PUBLISH_REQUEST_TIMEOUT_MS = 15 * 60 * 1000;
-/** After this long the user is told the publish is slow and may carry on with other work. */
-export const PUBLISH_SLOW_NOTICE_MS = 30 * 1000;
+/**
+ * After this long the user is told the publish is slow and may carry on with other work.
+ * Many publishes finish at 35-40 s; at 30 s the notice was followed seconds later by
+ * "Mapping published", which looked as if clicking "Wait here" had finished it.
+ */
+export const PUBLISH_SLOW_NOTICE_MS = 60 * 1000;
 /** After choosing to wait, the user is offered the choice again this often. */
 export const PUBLISH_SLOW_REMINDER_MS = 2 * 60 * 1000;
 const STATUS_CHECK_INTERVAL_MS = 10 * 1000;

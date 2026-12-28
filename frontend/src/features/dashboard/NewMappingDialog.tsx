@@ -1127,7 +1127,10 @@ export default function NewMappingDialog({
                 onChange={(_, tab: "saved" | "upload") => setSqlPickerTab(tab)}
                 aria-label="SQL file source"
                 sx={{ borderBottom: "1px solid #e2e8f0", minHeight: 42,
-                  "& .MuiTab-root": { ...uploadFieldTypography, minHeight: 42, fontWeight: 650, textTransform: "none" } }}
+                  "& .MuiTab-root": { ...uploadFieldTypography, minHeight: 42, fontWeight: 650, textTransform: "none" },
+                  // The brand colour, like the other tabs (not MUI's default blue).
+                  "& .MuiTab-root.Mui-selected": { color: "var(--color-primary)" },
+                  "& .MuiTabs-indicator": { backgroundColor: "var(--color-primary)" } }}
               >
                 <Tab id="sql-picker-saved" aria-controls="sql-picker-panel" value="saved" label="Existing Files"
                   data-tour={TOUR_TARGETS.newMappingExistingFilesTab} />

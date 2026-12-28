@@ -536,16 +536,24 @@ def get_transactional_project_service(
     # CONTROL metadata cache. The lease remains held through background work.
     token = _request_user_token(request, settings)
     role = _default_role_for_principal(request, settings)
+    # Publish runs on its own warehouse when one is configured, so a long publish
+    # does not slow down list loading (it falls back to the control warehouse).
+    path = str(getattr(getattr(request, "url", None), "path", "") or "")
+    workload = (
+        WarehouseWorkload.PUBLISH
+        if path.rstrip('/').endswith('/publish')
+        else WarehouseWorkload.CONTROL
+    )
     if getattr(settings, "snowflake_write_lease_pool_v1", False):
         # Only the audited autosave capture is state-neutral. Publication and
         # template operations may execute DDL and must remain disposable.
         reusable = request.url.path.rstrip('/').endswith('/autosave')
-        with caller_write_lease(settings, token, role, reusable=reusable) as client:
+        with caller_write_lease(settings, token, role, workload=workload, reusable=reusable) as client:
             yield ProjectService(session=client.session, settings=settings,
                 memory_service=ConversationMemoryService(client.session, settings))
         return
     if getattr(settings, "local_dev_auth_enabled", False) and not token.strip():
-        with get_local_transaction_pool(settings, role).lease() as client:
+        with get_local_transaction_pool(settings, role, workload=workload).lease() as client:
             yield ProjectService(session=client.session, settings=settings,
                 memory_service=ConversationMemoryService(client.session, settings))
         return
@@ -557,7 +565,7 @@ def get_transactional_project_service(
         settings=settings,
         user_token=token,
         role=role,
-        workload=WarehouseWorkload.CONTROL,
+        workload=workload,
     )
     acquired = time.monotonic()
     logging.getLogger("uvicorn.error").info("Transaction session acquired request_id=%s setup_ms=%.1f", request_id, (acquired - started) * 1000)

@@ -47,7 +47,7 @@ export function useMappingsPage({
   setPage,
   fallbackProjectName = "",
 }: UseMappingsPageArgs) {
-  const { summary, isLoading, failed } = useWorkbenchSummary();
+  const { summary, isLoading, isReloading, failed, refreshFailed } = useWorkbenchSummary();
   // The mapping this browser is publishing shows "Publishing" even before the list reloads.
   const publishingSttmId = useActivePublish()?.sttmId ?? null;
 
@@ -106,11 +106,15 @@ export function useMappingsPage({
     projects: all?.projects ?? [],
     /** Every mapping in scope, before search, filters and paging. */
     allItems: all?.items ?? [],
-    /** Kept for the table's loading look; the rows are always ready once loaded. */
-    isLoading: false,
+    /** True while the mappings have not arrived yet, so the table shows "Loading", not "No saved mappings". */
+    isLoading,
     /** True until the workbench data has loaded once. */
     isFirstLoad: isLoading,
     failed,
+    /** The rows shown are being replaced by a fresh copy. */
+    isRefreshing: Boolean(summary) && isReloading,
+    /** The fresh copy could not be loaded; the rows shown are the earlier copy. */
+    refreshFailed,
     /** The search text the shown rows were matched against. */
     appliedSearch,
   };

@@ -9,6 +9,7 @@ import { sqlIdentifierKey, sqlIdentifierParts, sqlIdentifierSuffixMatches } from
 import { sha256 } from "@noble/hashes/sha256";
 import { createSlice, createAsyncThunk, createAction, type PayloadAction } from "@reduxjs/toolkit";
 import { getApiErrorMessage } from "@/api/axiosInstance";
+import { reportMappingOpenFailure } from "@/features/mappings/open-mapping-errors";
 import { conversationService } from "@/services/conversationService";
 import { recommendationService } from "@/services/recommendationService";
 import { dbService } from "@/services/dbService";
@@ -4706,19 +4707,21 @@ export const respondToAssistantSignal = createAsyncThunk(
 export const openSttmFromBackend = createAsyncThunk(
   'sttmBuilder/openSttmFromBackend',
   async (
-    { sttmId, projectId }: { sttmId: string; projectId?: string },
+    { sttmId, projectId, fromList }: { sttmId: string; projectId?: string; fromList?: boolean },
     { rejectWithValue },
   ) => {
     try {
       // Reopening must resolve the durable latest pointer, not a prior tab's
       // cached snapshot that predates the completed assistant turn.
-      const detail = await getSttm(sttmId, { forceRefresh: true });
+      // From a list, the failure message is shown below instead of the generic pop-up.
+      const detail = await getSttm(sttmId, { forceRefresh: true, quietErrors: fromList });
       return {
         sttmId,
         projectId: projectId || String(detail.project?.project_id ?? detail.sttm.project_id ?? ""),
         detail,
       };
     } catch (err) {
+      if (fromList) reportMappingOpenFailure(sttmId, err);
       return rejectWithValue(getErrorMessage(err, 'Failed to load STTM from Snowflake.'));
     }
   },

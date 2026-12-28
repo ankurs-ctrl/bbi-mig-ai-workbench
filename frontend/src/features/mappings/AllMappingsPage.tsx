@@ -16,6 +16,7 @@ import {
   clearOpenSttmNavigation,
 } from "@/features/sttm/store/sttm-builder-slice";
 import AllMappingsTable from "./all-mappings-table";
+import MappingsRefreshNotice from "./mappings-refresh-notice";
 import {
   SORT_OPTIONS,
   STATUS_FILTERS,
@@ -341,12 +342,14 @@ export default function AllMappingsPage() {
                 </AiaButton>
               </AiaBox>
             )}
+            <MappingsRefreshNotice refreshing={mappings.isRefreshing} failed={mappings.refreshFailed} />
             <AllMappingsTable
               rows={mappings.rows}
               onOpen={handleOpenMapping}
               onUploadSql={(item) => setMappingUpload({ item, mode: "sql" })}
               onUploadExcel={(item) => setMappingUpload({ item, mode: "excel" })}
               isLoading={mappings.isLoading}
+              loadFailed={mappings.failed}
             />
 
             {!isLoadingMappings && <MappingsTableFooter

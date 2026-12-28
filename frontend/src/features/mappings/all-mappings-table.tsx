@@ -73,6 +73,8 @@ type AllMappingsTableProps = {
   onUploadSql: (item: AllMappingListItem) => void;
   onUploadExcel: (item: AllMappingListItem) => void;
   isLoading?: boolean;
+  /** The mappings could not be loaded: say so instead of "No saved mappings found". */
+  loadFailed?: boolean;
 };
 
 /** Who, then when — the same layout as the projects table. */
@@ -85,7 +87,7 @@ function PersonCell({ person }: { person: MappingPerson }) {
   );
 }
 
-export default function AllMappingsTable({ rows, onOpen, onUploadSql, onUploadExcel, isLoading = false }: AllMappingsTableProps) {
+export default function AllMappingsTable({ rows, onOpen, onUploadSql, onUploadExcel, isLoading = false, loadFailed = false }: AllMappingsTableProps) {
   return (
     <AiaTableContainer sx={mappingsTableContainerSx}>
       <AiaTablePrimitive size="small" stickyHeader>
@@ -123,10 +125,10 @@ export default function AllMappingsTable({ rows, onOpen, onUploadSql, onUploadEx
               <AiaTableCellPrimitive colSpan={TABLE_COLUMNS.length}>
                 <AiaBox sx={{ py: 6, textAlign: "center" }}>
                   <AiaText sx={{ color: "#6B7280", fontSize: 14, fontWeight: 600 }}>
-                    No saved mappings found.
+                    {loadFailed ? "The mappings could not be loaded." : "No saved mappings found."}
                   </AiaText>
                   <AiaText sx={{ color: "#9CA3AF", fontSize: 13, mt: 0.75 }}>
-                    Create or publish an STTM to see it here.
+                    {loadFailed ? "Use Retry above to load them again." : "Create or publish an STTM to see it here."}
                   </AiaText>
                 </AiaBox>
               </AiaTableCellPrimitive>

@@ -21,6 +21,7 @@ class WarehouseWorkload(str, Enum):
     EXECUTION = "execution"
     AUTOMAP = "automap"
     PREPARATION = "preparation"
+    PUBLISH = "publish"
 
 
 def resolve_warehouse(settings: Settings, workload: WarehouseWorkload) -> str:
@@ -36,12 +37,14 @@ def resolve_warehouse(settings: Settings, workload: WarehouseWorkload) -> str:
         if settings.preparation_warehouse_routing_v1
         else ""
     ) or control
+    publish = settings.snowflake_publish_warehouse.strip() or control
     return {
         WarehouseWorkload.CONTROL: control,
         WarehouseWorkload.AGENT: agent,
         WarehouseWorkload.EXECUTION: execution,
         WarehouseWorkload.AUTOMAP: automap,
         WarehouseWorkload.PREPARATION: preparation,
+        WarehouseWorkload.PUBLISH: publish,
     }[workload]
 
 
@@ -57,6 +60,8 @@ def statement_timeout_seconds(
             WarehouseWorkload.EXECUTION: settings.snowflake_execution_statement_timeout_seconds,
             WarehouseWorkload.AUTOMAP: settings.snowflake_automap_statement_timeout_seconds,
             WarehouseWorkload.PREPARATION: settings.snowflake_preparation_statement_timeout_seconds,
+            # Publish keeps the control time limit it always had.
+            WarehouseWorkload.PUBLISH: settings.snowflake_control_statement_timeout_seconds,
         }[workload],
     )
 
