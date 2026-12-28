@@ -75,6 +75,24 @@ def test_positive_learning_budget_fails_without_truncation():
     assert context.evidence["NAME0"]["canonical_target_mapping_patterns"][0] == large
 
 
+def test_positive_learning_budget_is_per_target_not_a_batch_total():
+    from app.core.agent_payload_budget import AgentPayloadBudgetError
+    value = payload(target_count=10, description_size=0)
+    value["context"]["learning_context"] = {"automap_policy_version": POLICY_VERSION}
+    context = AutoMapContext(value)
+    for target in context.targets:
+        sized = recipe(target)
+        sized["pattern"]["mapping_recipe"]["expression"] = "X" * 2500
+        context.evidence[target]["canonical_target_mapping_patterns"] = [sized]
+    # Ten relevant recipes exceed one target's ceiling only in total; the batch may proceed.
+    total = context.check_positive_budget(4096)
+    assert total > 4096 * 2
+    oversized = next(iter(context.targets))
+    context.evidence[oversized]["canonical_target_mapping_patterns"][0]["pattern"]["mapping_recipe"]["expression"] = "X" * 5000
+    with pytest.raises(AgentPayloadBudgetError):
+        context.check_positive_budget(4096)
+
+
 def test_physical_search_work_counted_once_and_excess_rejected():
     context = store()
     context.discover_batch(lambda targets: {target: {"diagnostics": {"query_count": 2, "returned_id_count": 3,

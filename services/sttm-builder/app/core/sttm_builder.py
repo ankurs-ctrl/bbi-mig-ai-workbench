@@ -2195,7 +2195,19 @@ class STTMBuilderService:
         try:
             sanitized = self._sanitize_request_semantic_context(req)
             from app.core.automap_fast_context import hydrate_authored_cte_graph
-            sanitized = hydrate_authored_cte_graph(sanitized)
+            from app.core.sql_parser import AuthoredSqlPreparationError
+            from sqlglot.errors import SqlglotError
+            try:
+                sanitized = hydrate_authored_cte_graph(sanitized)
+            except AuthoredSqlPreparationError:
+                raise
+            except (SqlglotError, ValueError, KeyError) as exc:
+                # Match the resolution path so the job reports an actionable code.
+                raise AuthoredSqlPreparationError(
+                    "authored_cte_contract",
+                    "Auto-map could not match the saved CTE definitions with the current SQL. "
+                    "Review the CTEs in Select Tables and validate the source SQL before retrying.",
+                ) from exc
         except Exception as exc:
             if not draft_generation:
                 raise

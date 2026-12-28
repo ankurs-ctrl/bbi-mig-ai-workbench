@@ -62,6 +62,68 @@ def _job_timings_ms(record, started):
     return {"total": round(total_ms, 2), "execution_attempt": round(attempt_ms, 2)}
 
 
+def _exception_chain(exc, limit=8):
+    """The exception and its explicit causes, bounded and cycle-safe."""
+    chain, seen = [], set()
+    while exc is not None and id(exc) not in seen and len(chain) < limit:
+        seen.add(id(exc))
+        chain.append(exc)
+        exc = exc.__cause__
+    return chain
+
+
+def _job_failure_error(exc, req, preparation_phases):
+    """The durable job error for a failed runner; never exception text unless curated."""
+    chain = _exception_chain(exc)
+    # Class names only: exception text may carry SQL or evidence.
+    error = {"code": "AUTO_MAPPING_JOB_FAILED",
+             "message": "The Auto-map Agent job could not be completed.",
+             "stage": next(reversed(preparation_phases), "source_mapping"),
+             "error_type": type(exc).__name__,
+             "cause_types": [type(item).__name__ for item in chain[1:]],
+             "trace_id": str(req.request_id)}
+    if isinstance(exc, HTTPException) and exc.status_code == 401:
+        error = {"code": "AUTO_MAP_AUTHENTICATION_REQUIRED",
+            "message": "Your session expired. Sign in again to recover retained Auto-map results.",
+            "stage": "authentication", "trace_id": str(req.request_id)}
+    from app.core.sql_parser import AuthoredSqlPreparationError
+    authored = next((item for item in chain if isinstance(item, AuthoredSqlPreparationError)), None)
+    if authored is not None:
+        error = {"code": "AUTO_MAP_AUTHORED_SQL_INVALID", "message": str(authored),
+                 "stage": "preparation", "invariant": authored.code, "trace_id": str(req.request_id)}
+    from app.core.automap_batch import _FastInvariantError
+    if isinstance(exc, _FastInvariantError):
+        error = {"code": "AUTO_MAP_PREPARATION_INVALID",
+            "message": "Auto-map execution context could not be prepared. Existing mappings were retained.",
+            "stage": "preparation", "invariant": exc.code,
+            "trace_id": str(req.request_id)}
+    from app.core.automap_shards import MessageBudgetError
+    # Worker batch failures arrive wrapped; the budget cause keeps its own code.
+    if any(isinstance(item, AgentPayloadBudgetError) for item in chain):
+        cause = next((item for item in chain if isinstance(item, MessageBudgetError)), None)
+        error = {"code": "AUTO_MAP_PREPARATION_BUDGET_EXCEEDED",
+                 "message": "Mandatory Auto-map evidence does not fit the configured message budget.",
+                 "stage": "target_batch_preflight",
+                 "requested_targets": [item.target_attribute for item in req.data.attributes or []]}
+        if cause is not None:
+            error.update(measured_chars=cause.char_count, measured_bytes=cause.byte_count,
+                         limit_chars=cause.budget.max_chars, limit_bytes=cause.budget.max_bytes)
+            if getattr(cause, "components", None):
+                error["largest_components"] = list(cause.components)
+    # The host-to-worker envelope limit is not the model message budget; name it.
+    transport = next((item for item in chain if isinstance(item, AutoMappingTransportTooLargeError)), None)
+    if transport is not None:
+        sizes = ""
+        if transport.measured_bytes and transport.limit_bytes:
+            sizes = f" ({transport.measured_bytes / 1048576:.1f} MB; limit {transport.limit_bytes / 1048576:.1f} MB)"
+        error = {"code": "AUTO_MAP_TRANSPORT_TOO_LARGE",
+                 "message": f"This mapping's Auto-map context is larger than the host-to-worker transfer limit{sizes}. "
+                            "Existing mappings were retained.",
+                 "stage": "worker_transport", "measured_bytes": transport.measured_bytes,
+                 "limit_bytes": transport.limit_bytes, "trace_id": str(req.request_id)}
+    return error
+
+
 _AUTO_MAP_JOBS: dict[str, dict[str, Any]] = {}
 _AUTO_MAP_JOBS_LOCK = threading.Lock()
 _AUTO_MAP_ACTIVE_RUNNERS: set[str] = set()
@@ -116,6 +178,11 @@ class _DelegatedHeaders(dict[str, str]):
 
 class AutoMappingTransportTooLargeError(AgentPayloadBudgetError):
     """The shared worker envelope, not the target-specific model prompt, is too large."""
+
+    def __init__(self, message: str, *, measured_bytes: int | None = None, limit_bytes: int | None = None):
+        super().__init__(message)
+        self.measured_bytes = measured_bytes
+        self.limit_bytes = limit_bytes
 
 
 class AutoMappingProxyClient:
@@ -1137,36 +1204,7 @@ class AutoMappingProxyClient:
                     req.request_id,
                     type(exc).__name__,
                 )
-                error = {"code": "AUTO_MAPPING_JOB_FAILED",
-                         "message": "The Auto-map Agent job could not be completed."}
-                if isinstance(exc, HTTPException) and exc.status_code == 401:
-                    error = {"code": "AUTO_MAP_AUTHENTICATION_REQUIRED",
-                        "message": "Your session expired. Sign in again to recover retained Auto-map results.",
-                        "stage": "authentication", "trace_id": str(req.request_id)}
-                from app.core.sql_parser import AuthoredSqlPreparationError
-                if isinstance(exc, AuthoredSqlPreparationError):
-                    error = {"code": "AUTO_MAP_AUTHORED_SQL_INVALID", "message": str(exc),
-                             "stage": "preparation", "invariant": exc.code, "trace_id": str(req.request_id)}
-                from app.core.automap_batch import _FastInvariantError
-                if isinstance(exc, _FastInvariantError):
-                    error = {"code": "AUTO_MAP_PREPARATION_INVALID",
-                        "message": "Auto-map execution context could not be prepared. Existing mappings were retained.",
-                        "stage": "preparation", "invariant": exc.code,
-                        "trace_id": str(req.request_id)}
-                if isinstance(exc, AgentPayloadBudgetError):
-                    from app.core.automap_shards import MessageBudgetError
-                    cause = exc
-                    while cause is not None and not isinstance(cause, MessageBudgetError):
-                        cause = cause.__cause__
-                    error = {"code": "AUTO_MAP_PREPARATION_BUDGET_EXCEEDED",
-                             "message": "Mandatory Auto-map evidence does not fit the configured message budget.",
-                             "stage": "target_batch_preflight",
-                             "requested_targets": [item.target_attribute for item in req.data.attributes or []]}
-                    if cause is not None:
-                        error.update(measured_chars=cause.char_count, measured_bytes=cause.byte_count,
-                                     limit_chars=cause.budget.max_chars, limit_bytes=cause.budget.max_bytes)
-                        if getattr(cause, "components", None):
-                            error["largest_components"] = list(cause.components)
+                error = _job_failure_error(exc, req, preparation_phases)
                 self._update_job(
                     job_id,
                     headers=headers,
@@ -3259,11 +3297,13 @@ class AutoMappingProxyClient:
             )
         except AgentPayloadBudgetError as exc:
             wire_text = json.dumps(raw, separators=(",", ":"), ensure_ascii=False)
+            measured_bytes = len(wire_text.encode("utf-8"))
             raise AutoMappingTransportTooLargeError(
                 "Host-to-worker transport exceeds its shared-context limit "
-                f"({len(wire_text.encode('utf-8'))} bytes before artifact sanitization; "
+                f"({measured_bytes} bytes before artifact sanitization; "
                 f"limit {transport_limit} bytes). This is not the Cortex prompt limit; "
-                "splitting target columns does not reduce the shared context."
+                "splitting target columns does not reduce the shared context.",
+                measured_bytes=measured_bytes, limit_bytes=transport_limit,
             ) from exc
         budgeted = STTMBuilderEnvelopeRequest.model_validate(result.payload)
         if req.meta.get("_automap_fast_handoff") is not None:

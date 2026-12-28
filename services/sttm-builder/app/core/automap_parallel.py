@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
+import logging
 import math
 from threading import Event, local
 import time
@@ -45,6 +46,8 @@ from app.core.automap_scan_context import (
 )
 from app.core.automap_shards import ContextRecord, MessageBudget, MessageBudgetError, ScopeMismatchError, SnapshotScope
 from app.schema.contracts import ApiWarning
+
+logger = logging.getLogger(__name__)
 
 
 def _json(value: object) -> str:
@@ -429,9 +432,14 @@ def prepare_parallel(store: AutoMapContext, *, scope: SnapshotScope, backend: Sc
     mapping_blocked = False
     try:
         prepared = prepare_scan_context(store, owner_id=scope.owner_id, budget=limits.scan_budget)
-    except OversizedCapsuleError:
+    except OversizedCapsuleError as exc:
         mapping_blocked = True
         warnings.append(_warning("global_context_blocked"))
+        # Size-only diagnostics (part names and counts); never SQL, semantics or values.
+        logger.warning("Auto-map global context blocked: chars=%s bytes=%s limit_chars=%s largest=%s",
+                       exc.char_count, exc.byte_count, exc.budget.max_chars,
+                       _json([{"part": str(item.get("part")), "chars": item.get("chars")}
+                              for item in exc.components]))
     if prepared is not None:
         prepared_ref = archive.save(scope, prepared.registry.generation, {
             "protocol": "automap_prepared_snapshot_v1", "snapshot_archive_ref": snapshot_ref,
