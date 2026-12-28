@@ -71,7 +71,12 @@ export function getAppTheme(mode: AppThemeMode) {
     components: {
       MuiCssBaseline: {
         styleOverrides: {
-          ':root': {
+          // ':root:root' (not ':root') so these brand values always beat the defaults in
+          // app/globals.css, whatever order the browser holds the two in. MUI re-adds this
+          // block at the top of the page's styles when the app shell is briefly replaced
+          // (e.g. by "Loading workspace…"), and with plain ':root' globals.css then won,
+          // turning tabs, badges and chips blue (#0082b5).
+          ':root:root': {
             /* Colors */
             '--aia-text-color': config.branding.font.colors.primary,
             '--aia-header-bgColor': config.branding.colors.header,

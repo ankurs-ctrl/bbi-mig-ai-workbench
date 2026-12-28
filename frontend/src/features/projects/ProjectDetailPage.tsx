@@ -261,6 +261,9 @@ export default function ProjectDetailPage({ projectId }: ProjectDetailPageProps)
               minHeight: 42,
               borderBottom: "1px solid #E5E7EB",
               "& .MuiTab-root": { minHeight: 42, textTransform: "none", fontSize: 14, fontWeight: 650, px: 2 },
+              // The brand colour, like the mapping builder's tabs (not MUI's default blue).
+              "& .MuiTab-root.Mui-selected": { color: "var(--color-primary)" },
+              "& .MuiTabs-indicator": { backgroundColor: "var(--color-primary)" },
             }}
           >
             {PROJECT_TABS.map((tab) => (
