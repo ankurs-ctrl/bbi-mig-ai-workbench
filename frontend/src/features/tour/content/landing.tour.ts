@@ -26,9 +26,9 @@ export const landingTour: TourDefinition = {
       id: "landing-user-profile",
       screen: "Screen 1",
       title: "User Profile",
-      body: "Displays the logged in username and assigned role (eg Publisher). Appears consistently in the top right corner across all the systems.",
+      body: "Displays the logged in username and assigned role (eg Publisher). Appears consistently at the bottom of the sidebar across all the screens.",
       target: tourSelector(TOUR_TARGETS.userProfile),
-      placement: "bottom",
+      placement: "right",
     },
   ],
 };

@@ -1,8 +1,9 @@
 "use client";
-import { AiaBox, AiaIconButton, AiaTooltip } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaTooltip } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -11,6 +12,7 @@ import {
   AutoAwesomeRoundedIcon,
   DashboardRoundedIcon,
   FolderRoundedIcon,
+  HelpOutlineOutlinedIcon,
   KeyboardDoubleArrowLeftRoundedIcon,
   KeyboardDoubleArrowRightRoundedIcon,
   QuizRoundedIcon,
@@ -21,6 +23,10 @@ import { APP_NAV_ROUTES, resolveAppNavItem } from "./app-sidebar-types";
 import { useAppSidebar } from "./app-sidebar-context";
 import { SIDEBAR_NAV_TOKENS } from "@/config/sidebar-nav-tokens";
 import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
+import { useTour } from "@/features/tour/engine";
+import { CLIENT_CONFIG as config } from "@/config/client.config";
+import { SUBTITLE_SX } from "@/config/typography-tokens";
+import UserProfileMenu from "./user-profile-menu";
 
 export const EXPANDED_APP_SIDEBAR_WIDTH = 260;
 export const COLLAPSED_APP_SIDEBAR_WIDTH = 70;
@@ -179,6 +185,7 @@ export default function AppSidebar({
   const router = useRouter();
   const pathname = usePathname();
   const { collapsed, setCollapsed, hydrated } = useAppSidebar();
+  const tour = useTour();
   const [isNewMappingOpen, setIsNewMappingOpen] = useState(initialNewMappingOpen);
 
   const currentNav = activeNav ?? resolveAppNavItem(pathname);
@@ -203,6 +210,49 @@ export default function AppSidebar({
           overflow: "hidden",
         }}
       >
+        {/* App logo and name, level with the header beside the sidebar. */}
+        <AiaBox
+          sx={{
+            height: "var(--aia-header-height)",
+            minHeight: "var(--aia-header-height)",
+            flexShrink: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: displayCollapsed ? "center" : "flex-start",
+            px: displayCollapsed ? 0 : 2.5,
+            borderBottom: "1px solid #EEF2F7",
+            width: "100%",
+          }}
+        >
+          <Link
+            href="/dashboard"
+            aria-label="AIA Migration Workbench home"
+            style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, textDecoration: "none", color: "inherit" }}
+          >
+            <Image
+              src={config.branding.logo.dark || config.branding.logo.light}
+              alt="STTM Builder Logo"
+              width={displayCollapsed ? 34 : 38}
+              height={displayCollapsed ? 34 : 38}
+              className="object-contain"
+              style={{ flexShrink: 0 }}
+            />
+            {displayCollapsed ? null : (
+              <AiaText
+                sx={{
+                  ...SUBTITLE_SX,
+                  color: "#0F172A",
+                  lineHeight: 1.25,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                AIA Migration Workbench
+              </AiaText>
+            )}
+          </Link>
+        </AiaBox>
+
         <AiaBox
           sx={{
             flex: 1,
@@ -229,6 +279,45 @@ export default function AppSidebar({
             ))}
           </AiaBox>
 
+        </AiaBox>
+
+        {/* Tour Guide and the signed-in user, right above the collapse button. */}
+        <AiaBox
+          sx={{
+            px: displayCollapsed ? 0 : 1.5,
+            py: 1.25,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: displayCollapsed ? "center" : "stretch",
+            gap: 1,
+            width: "100%",
+            flexShrink: 0,
+            borderTop: "1px solid #EEF2F7",
+          }}
+        >
+          {displayCollapsed ? (
+            <AiaTooltip title="Tour Guide" placement="right" arrow>
+              <AiaIconButton
+                aria-label="Start tour guide"
+                onClick={() => tour.startTourForPath(pathname)}
+                sx={{ ...sidebarToggleButtonSx, width: 36, height: 36, borderRadius: "10px" }}
+              >
+                <HelpOutlineOutlinedIcon sx={{ fontSize: 19 }} />
+              </AiaIconButton>
+            </AiaTooltip>
+          ) : (
+            <AiaButton
+              variant="outlined"
+              size="medium"
+              aria-label="Start tour guide"
+              startIcon={<HelpOutlineOutlinedIcon sx={{ fontSize: 18 }} />}
+              onClick={() => tour.startTourForPath(pathname)}
+              sx={{ textTransform: "none", fontWeight: 600, justifyContent: "center" }}
+            >
+              Tour Guide
+            </AiaButton>
+          )}
+          <UserProfileMenu variant="sidebar" collapsed={displayCollapsed} />
         </AiaBox>
 
         <AiaBox

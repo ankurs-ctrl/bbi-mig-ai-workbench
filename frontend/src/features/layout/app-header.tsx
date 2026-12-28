@@ -1,5 +1,5 @@
 "use client";
-import { AiaAvatar, AiaBox, AiaButton, AiaIconButton, AiaLoadingOverlay, AiaMenu, AiaMenuItem, AiaSwitch, AiaTooltip } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaLoadingOverlay, AiaTooltip } from '@/components/ui';
 import { showErrorMessage } from '@/api/errors/error-bus';
 import { AiaText } from '@/components/ui/aia-text';
 import { useStore } from 'react-redux';
@@ -7,16 +7,11 @@ import type { RootState } from '@/store/store';
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
-import {
-  KeyboardArrowDownRoundedIcon,
-  LogoutRoundedIcon,
-  SettingsOutlinedIcon,
-} from '@/utils/icons';
 
 // import { useThemeMode } from "@/app/Providers";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { authService, getStoredDisplayName } from "@/services/authService";
+import { authService } from "@/services/authService";
 import type { UserSession } from "@/types/user";
 import { CLIENT_CONFIG as config } from "@/config/client.config";
 import { SUBTITLE_SX } from "@/config/typography-tokens";
@@ -33,9 +28,8 @@ import { buildSummaryMetrics } from "@/features/sttm/summary/summary-utils";
 import {
   evaluateFirRecommendations,
   setPublishedMappingIdentity,
-  updateAssistantPreferences as updateAssistantPreferencesThunk,
 } from "@/features/sttm/store/sttm-builder-slice";
-import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
+import UserProfileMenu from "./user-profile-menu";
 import { useTour } from "@/features/tour/engine";
 import type { PublishMappingPayload } from "@/features/sttm/summary/publish-mapping-modal";
 import type { PublishProjectItem } from "@/features/sttm/summary/publish-mapping-data";
@@ -72,6 +66,11 @@ import { useMappingValidationStatus } from "@/features/sttm/shared/use-mapping-v
 type AppHeaderProps = {
   userName?: string;
   role?: string;
+  /**
+   * The header sits to the right of the app sidebar, which shows the app logo and
+   * name, the Tour Guide and the user profile; the header then leaves them out.
+   */
+  besideSidebar?: boolean;
 };
 
 function projectRecordToPublishOption(project: ProjectRecord): PublishProjectItem {
@@ -176,13 +175,12 @@ function resolveBuilderRoute(pathname: string, activeSttmId?: string | null): Bu
 
 export default function AppHeader({
   role = "Publisher",
+  besideSidebar = false,
 }: AppHeaderProps) {
   const { sourcePreviewGate } = useSttmBuilderContext();
   // const { mode, toggleMode } = useThemeMode();
+  // The signed-in user, recorded on a publish.
   const [session, setSession] = useState<UserSession | null>(null);
-  const [storedDisplayName, setStoredDisplayName] = useState<string | null>(null);
-  const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
-  const [settingsAnchorEl, setSettingsAnchorEl] = useState<HTMLElement | null>(null);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [publishProjectOptions, setPublishProjectOptions] = useState<PublishProjectItem[]>([]);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -235,7 +233,6 @@ export default function AppHeader({
     relationships,
     sourceDatabases,
     targetDatabases,
-    assistantPreferences,
     semanticBundleId,
     semanticViewName,
     semanticBundleLabel,
@@ -283,24 +280,15 @@ export default function AppHeader({
     });
 
   useEffect(() => {
-    setStoredDisplayName(getStoredDisplayName());
-
     let cancelled = false;
 
     authService
       .getSession()
       .then((response) => {
-        if (!cancelled) {
-          setSession(response);
-          setStoredDisplayName(getStoredDisplayName());
-        }
+        if (!cancelled) setSession(response);
       })
       .catch(() => {
-        if (!cancelled) {
-          setSession(null);
-          // Keep any previously stored display name until logout clears it.
-          setStoredDisplayName(getStoredDisplayName());
-        }
+        if (!cancelled) setSession(null);
       });
 
     return () => {
@@ -362,23 +350,6 @@ export default function AppHeader({
     });
     return () => { cancelled = true; };
   }, [isPublishModalOpen, activeSttmId, activeSttmName]);
-
-  const resolvedUserName =
-    session?.display_name?.trim() ||
-    storedDisplayName ||
-    session?.email ||
-    "";
-  const canShowUserMenu = Boolean(resolvedUserName);
-  const resolvedRole = session?.app_persona
-    ? `${session.app_persona.charAt(0)}${session.app_persona.slice(1).toLowerCase()}`
-    : role;
-
-  const initials = resolvedUserName
-    .split(" ")
-    .map((item) => item[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 
   const isMappingPage = builderRoute.isMapping;
   const isSummaryPage = builderRoute.isSummary;
@@ -454,18 +425,6 @@ export default function AppHeader({
 
   const requestStepNavigation = (step: number) => {
     window.dispatchEvent(new CustomEvent("sttm:navigate-step", { detail: { step } }));
-  };
-
-  const handleOpenAssistantSettings = () => {
-    const anchor = menuAnchorEl;
-    setMenuAnchorEl(null);
-    setSettingsAnchorEl(anchor);
-  };
-
-  const handleLogout = () => {
-    setMenuAnchorEl(null);
-    setSettingsAnchorEl(null);
-    authService.logout();
   };
 
   const handlePublishMapping = async (payload: PublishMappingPayload) => {
@@ -696,9 +655,6 @@ export default function AppHeader({
     }
   };
 
-  const menuOpen = Boolean(menuAnchorEl);
-  const settingsOpen = Boolean(settingsAnchorEl);
-
   return (
     <AiaBox
       className="flex w-full shrink-0 items-center justify-between px-5"
@@ -710,6 +666,7 @@ export default function AppHeader({
         color: "var(--color-header-text)",
       }}
     >
+      {besideSidebar ? null : (
       <AiaBox className="flex shrink-0 items-center gap-3">
         <AiaBox className="flex h-15 w-15 items-center justify-center overflow-hidden rounded-sm ">
           <Link href="/dashboard">
@@ -734,9 +691,10 @@ export default function AppHeader({
           AIA Migration Workbench
         </AiaText>
       </AiaBox>
+      )}
 
       {isSttmBuilderHeader ? (
-        <AiaBox sx={{ mx: 4, flex: 1, minWidth: 0 }}>
+        <AiaBox sx={{ mx: besideSidebar ? 0 : 4, mr: 4, flex: 1, minWidth: 0 }}>
           <BuilderContentHeader
             embedded
             currentStep={currentStep}
@@ -798,7 +756,8 @@ export default function AppHeader({
         </AiaBox>
       ) : null}
 
-      <AiaBox className="flex shrink-0 items-center gap-3">
+      {/* Beside the sidebar, the actions stay on the right even when there is no step bar. */}
+      <AiaBox className="flex shrink-0 items-center gap-3" sx={{ ml: "auto" }}>
         {/* Theme toggle — hidden for now
         <AiaTooltip title={mode === "light" ? "Switch to dark mode" : "Switch to light mode"}>
           <AiaIconButton
@@ -844,149 +803,22 @@ export default function AppHeader({
           </AiaIconButton>
         </AiaTooltip>
 
-        <AiaButton
-          variant="outlined"
-          rounded="sm"
-          size="large"
-          customColor={builderHeaderActionStrokeColor}
-          onClick={() => tour.startTourForPath(pathname)}
-          aria-label="Start tour guide"
-          sx={builderHeaderActionButtonSx}
-        >
-          Tour Guide
-        </AiaButton>
-
-        {canShowUserMenu ? (
+        {besideSidebar ? null : (
           <>
-        <AiaBox
-          role="button"
-          onClick={(event) => setMenuAnchorEl(event.currentTarget)}
-          data-tour={TOUR_TARGETS.userProfile}
-          sx={{ display: "flex", alignItems: "center", gap: 1.25, cursor: "pointer" }}
-        >
-          <AiaAvatar
-            sx={{
-              width: 28,
-              height: 28,
-              bgcolor: "var(--aia-avatar-bg)",
-              color: "var(--aia-avatar-textColor)",
-              fontSize: 12,
-              fontWeight: 700,
-            }}
-          >
-            {initials}
-          </AiaAvatar>
-
-          <AiaBox className="leading-tight">
-            <AiaText
-              className="text-[12px] font-semibold"
-              sx={{ fontFamily: "var(--font-body)" }}
+            <AiaButton
+              variant="outlined"
+              rounded="sm"
+              size="large"
+              customColor={builderHeaderActionStrokeColor}
+              onClick={() => tour.startTourForPath(pathname)}
+              aria-label="Start tour guide"
+              sx={builderHeaderActionButtonSx}
             >
-              {resolvedUserName}
-            </AiaText>
-            <AiaText
-              className="text-[11px]/70"
-              sx={{ fontFamily: "var(--font-body)" }}
-            >
-              {resolvedRole}
-            </AiaText>
-          </AiaBox>
-
-          <KeyboardArrowDownRoundedIcon sx={{ fontSize: 18, color: "currentColor" }} />
-        </AiaBox>
-
-        <AiaMenu
-          anchorEl={settingsAnchorEl}
-          open={settingsOpen}
-          onClose={() => setSettingsAnchorEl(null)}
-          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-          transformOrigin={{ vertical: "top", horizontal: "right" }}
-        >
-          <AiaBox sx={{ px: 2, pt: 1.5, pb: 1, minWidth: 320 }}>
-            <AiaText sx={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
-              AI assistant settings
-            </AiaText>
-            <AiaText sx={{ fontSize: 12, color: "#64748b", mt: 0.35 }}>
-              Control whether live business feedback and recommendations appear while you work.
-            </AiaText>
-          </AiaBox>
-          <AiaMenuItem disableRipple sx={{ minWidth: 320, alignItems: "stretch", py: 1.25 }}>
-            <AiaBox sx={{ display: "flex", width: "100%", alignItems: "center", gap: 2 }}>
-              <AiaBox sx={{ flex: 1, minWidth: 0 }}>
-                <AiaText sx={{ fontSize: 13, fontWeight: 700 }}>Live feedback</AiaText>
-                <AiaText sx={{ fontSize: 12, color: "#64748b", lineHeight: 1.45 }}>
-                  Ask business questions from table, join, and derived-source activity.
-                </AiaText>
-              </AiaBox>
-              <AiaBox sx={{ display: "flex", alignItems: "center", minHeight: 40 }}>
-                <AiaSwitch
-                  checked={assistantPreferences.feedback_enabled}
-                  onChange={(event) =>
-                    dispatch(
-                      updateAssistantPreferencesThunk({
-                        ...assistantPreferences,
-                        feedback_enabled: event.target.checked,
-                      }),
-                    )
-                  }
-                />
-              </AiaBox>
-            </AiaBox>
-          </AiaMenuItem>
-          <AiaMenuItem disableRipple sx={{ minWidth: 320, alignItems: "stretch", py: 1.25 }}>
-            <AiaBox sx={{ display: "flex", width: "100%", alignItems: "center", gap: 2 }}>
-              <AiaBox sx={{ flex: 1, minWidth: 0 }}>
-                <AiaText sx={{ fontSize: 13, fontWeight: 700 }}>Live recommendations</AiaText>
-                <AiaText sx={{ fontSize: 12, color: "#64748b", lineHeight: 1.45 }}>
-                  Show proactive join, semantic, and mapping suggestions above the assistant.
-                </AiaText>
-              </AiaBox>
-              <AiaBox sx={{ display: "flex", alignItems: "center", minHeight: 40 }}>
-                <AiaSwitch
-                  checked={assistantPreferences.recommendations_enabled}
-                  onChange={(event) =>
-                    dispatch(
-                      updateAssistantPreferencesThunk({
-                        ...assistantPreferences,
-                        recommendations_enabled: event.target.checked,
-                      }),
-                    )
-                  }
-                />
-              </AiaBox>
-            </AiaBox>
-          </AiaMenuItem>
-        </AiaMenu>
-
-        <AiaMenu
-          anchorEl={menuAnchorEl}
-          open={menuOpen}
-          onClose={() => setMenuAnchorEl(null)}
-          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-          transformOrigin={{ vertical: "top", horizontal: "right" }}
-        >
-          {/* <AiaMenuItem disableRipple sx={{ cursor: "default", "&:hover": { backgroundColor: "transparent" } }}>
-            {/* <AiaBox>
-              <AiaText sx={{ fontSize: 13, fontWeight: 700 }}>{resolvedUserName}</AiaText>
-              <AiaText sx={{ fontSize: 12, color: "#64748b" }}>{resolvedRole}</AiaText>
-            </AiaBox> *
-          </AiaMenuItem> */}
-          {/* <AiaDivider /> */}
-          <AiaMenuItem onClick={handleOpenAssistantSettings}>
-            <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-              <SettingsOutlinedIcon sx={{ fontSize: 18, color: "#64748b" }} />
-              <AiaText sx={{ fontSize: 13, fontWeight: 600 }}>Assistant Settings</AiaText>
-            </AiaBox>
-          </AiaMenuItem>
-          <AiaMenuItem onClick={handleLogout}>
-            <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-              <LogoutRoundedIcon sx={{ fontSize: 18, color: "#64748b" }} />
-              <AiaText sx={{ fontSize: 13, fontWeight: 600 }}>Logout</AiaText>
-            </AiaBox>
-          </AiaMenuItem>
-        </AiaMenu>
+              Tour Guide
+            </AiaButton>
+            <UserProfileMenu variant="header" role={role} />
           </>
-        ) : null}
+        )}
       </AiaBox>
 
       {isPublishModalOpen && isSummaryPage && <PublishMappingModal

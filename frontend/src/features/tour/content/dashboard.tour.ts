@@ -55,9 +55,9 @@ export const dashboardTour: TourDefinition = {
       id: "dashboard-user-profile",
       screen: "Screen 2",
       title: "User Profile",
-      body: "Displays the logged-in user's name and role. Consistent across all screens in the top-right corner.",
+      body: "Displays the logged-in user's name and role. Consistent across all screens at the bottom of the sidebar.",
       target: tourSelector(TOUR_TARGETS.userProfile),
-      placement: "bottom",
+      placement: "right",
       route: "/dashboard",
     },
     {
