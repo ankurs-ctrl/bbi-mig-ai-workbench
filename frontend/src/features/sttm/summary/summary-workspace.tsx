@@ -337,12 +337,14 @@ export function SummaryWorkspace() {
       sourceColumnsByTable: Object.fromEntries(
         sourceAttributeGroups.map((group) => [group.qualifiedName, group.columns]),
       ),
-      derivedSources: selectedDerivedSourceRecords,
+      // Pass every derived source: the graph builder picks the selected ones
+      // plus the shared CTE definitions they point to (e.g. a CTE joined twice).
+      derivedSources,
       relationships,
       mappings,
       queryModifiers: sourceQueryModifiers,
     }),
-    [semanticContextItems, mappings, relationships, selectedDerivedSourceRecords, selectedSourceTables, sourceAttributeGroups, sourceQueryModifiers],
+    [semanticContextItems, mappings, relationships, derivedSources, selectedSourceTables, sourceAttributeGroups, sourceQueryModifiers],
   );
   const compilerContextHash = useMemo(
     () => buildMappingCompilerContextHash({
