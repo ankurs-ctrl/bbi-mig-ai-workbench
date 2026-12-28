@@ -17,7 +17,8 @@ export function openMappingInBuilder(
   options?: { sttmId: string; projectId: string },
 ) {
   if (options?.sttmId && options?.projectId) {
-    dispatch(openSttmFromBackend({ sttmId: options.sttmId, projectId: options.projectId }));
+    // From a list: a mapping deleted meanwhile gets a plain message and leaves the list.
+    dispatch(openSttmFromBackend({ sttmId: options.sttmId, projectId: options.projectId, fromList: true }));
   } else {
     dispatch(loadMappingWorkspaceSnapshot(DEFAULT_MAPPING_WORKSPACE_SNAPSHOT));
   }

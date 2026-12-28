@@ -1106,11 +1106,12 @@ export async function createProjectSttm(
 
 export async function getSttm(
   sttmId: string,
-  options?: { includeHistory?: boolean; forceRefresh?: boolean },
+  /** quietErrors: the caller shows any failure itself (no automatic error pop-up). */
+  options?: { includeHistory?: boolean; forceRefresh?: boolean; quietErrors?: boolean },
 ): Promise<STTMDetail> {
   const detail = options?.includeHistory
     ? await getApiData<STTMDetail>(`${API_ROUTES.sttms.get(sttmId)}?include_history=true`)
-    : await readSttmDetail(sttmId, Boolean(options?.forceRefresh), true);
+    : await readSttmDetail(sttmId, Boolean(options?.forceRefresh), true, Boolean(options?.quietErrors));
   rememberMappingProject(detail.project);
   return detail;
 }
@@ -1127,7 +1128,7 @@ function rememberMappingProject(project?: ProjectRecord | null) {
   rememberOpenedProject(id);
 }
 
-async function readSttmDetail(sttmId: string, forceRefresh: boolean, retrySuperseded: boolean): Promise<STTMDetail> {
+async function readSttmDetail(sttmId: string, forceRefresh: boolean, retrySuperseded: boolean, quietErrors = false): Promise<STTMDetail> {
   if (forceRefresh) {
     sttmDetailRevisions.set(sttmId,(sttmDetailRevisions.get(sttmId) ?? 0)+1);
     sttmLatestPointers.delete(sttmId);
@@ -1158,14 +1159,17 @@ async function readSttmDetail(sttmId: string, forceRefresh: boolean, retrySupers
   const revision = cacheRevision();
   const metadataRevision = projectMetadataRevision;
   const detailRevision = sttmDetailRevisions.get(sttmId) ?? 0;
-  const request = getApiData<STTMDetail>(`${API_ROUTES.sttms.get(sttmId)}${forceRefresh ? '?force_refresh=true' : ''}`)
+  const request = getApiData<STTMDetail>(
+    `${API_ROUTES.sttms.get(sttmId)}${forceRefresh ? '?force_refresh=true' : ''}`,
+    quietErrors ? { skipGlobalError: true } : undefined,
+  )
     .then((detail): STTMDetail | Promise<STTMDetail> => {
       if (revision !== cacheRevision()) throw new Error("Session changed during mapping retrieval.");
       if (metadataRevision !== projectMetadataRevision || detailRevision !== (sttmDetailRevisions.get(sttmId) ?? 0)) {
         const replacement = sttmDetailRequests.get(sttmId);
         if (replacement && replacement !== request) return replacement;
         if (!retrySuperseded) throw new Error("The mapping was refreshed while it was loading. Please retry.");
-        return readSttmDetail(sttmId, true, false);
+        return readSttmDetail(sttmId, true, false, quietErrors);
       }
       const snapshot = detail.latest_snapshot ?? {};
       const snapshotId = String(
