@@ -144,6 +144,58 @@ def _rebind(root, definitions, aliases, *, roots=None):
     _verify_rebinding(root, aliases, active, before)
 
 
+_REUSED_CTE_UNAVAILABLE = (
+    "Auto-map could not verify the reused CTE {name}: it has no saved definition or view. "
+    "Open the CTE in Select Tables, validate it, and retry."
+)
+_REUSED_CTE_DEPENDENCIES = (
+    "Auto-map cannot verify the reused CTE {name} because it depends on other CTEs and this "
+    "mapping has no uploaded SQL script. Add the dependent CTEs to this mapping or map it from "
+    "its SQL upload."
+)
+
+
+def _hydrate_reused_ctes(req, named):
+    """Verify CTEs reused by a mapping that carries no authored script.
+
+    Manual mappings may select CTEs saved by an earlier SQL upload. Each one is
+    proved against its own saved definition, which hydration never rewrites, so
+    a repeated pass sees the same authored SQL. A saved view needs no SQL proof.
+    """
+    graph, workspace = req.context.relation_graph, req.context.workspace_context
+    named_ids = {node.relation_id for node in named}
+    hydrated = {}
+    for node in named:
+        if node.definition_relation_id:
+            continue  # A shared occurrence is proved through its definition node.
+        scope = node.query_scope or {}
+        definition = (node.definition_sql or scope.get("definition_sql") or "").strip().rstrip(";").strip()
+        if not definition:
+            if node.physical_view_name:
+                continue
+            raise AuthoredSqlPreparationError("authored_cte_contract",
+                                              _REUSED_CTE_UNAVAILABLE.format(name=node.original_cte_name))
+        if node.parent_relation_ids or scope.get("dependency_scope_ids"):
+            raise AuthoredSqlPreparationError("authored_cte_contract",
+                                              _REUSED_CTE_DEPENDENCIES.format(name=node.original_cte_name))
+        name = _identifier(node.original_cte_name).sql(dialect="snowflake")
+        authored = f"WITH {name} AS (\n{definition}\n) SELECT * FROM {name}"
+        single = req.model_copy(update={"context": req.context.model_copy(update={
+            "relation_graph": graph.model_copy(update={
+                "nodes": [item for item in graph.nodes
+                          if item.relation_id not in named_ids or item.relation_id == node.relation_id]}),
+            "workspace_context": workspace.model_copy(update={"mapping_sql": authored, "raw_mapping_sql": None}),
+        })})
+        result = hydrate_authored_cte_graph(single)
+        hydrated[node.relation_id] = next(item for item in result.context.relation_graph.nodes
+                                          if item.relation_id == node.relation_id)
+    if not hydrated:
+        return req
+    return req.model_copy(update={"context": req.context.model_copy(update={
+        "relation_graph": graph.model_copy(update={
+            "nodes": [hydrated.get(node.relation_id, node) for node in graph.nodes]})})})
+
+
 def hydrate_authored_cte_graph(req):
     graph, workspace = req.context.relation_graph, req.context.workspace_context
     if workspace is None:
@@ -153,7 +205,7 @@ def hydrate_authored_cte_graph(req):
     sql = workspace.mapping_sql or workspace.raw_mapping_sql
     if not sql:
         if named:
-            raise ValueError("Current authored SQL is absent for uploaded CTEs")
+            return _hydrate_reused_ctes(req, named)
         return req
     value_names = {binding.value[1:].upper() for binding in (graph.value_bindings if graph else [])
                    if binding.value and binding.value.startswith("$")}

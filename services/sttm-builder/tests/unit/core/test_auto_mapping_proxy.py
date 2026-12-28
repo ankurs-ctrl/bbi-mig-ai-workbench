@@ -2006,3 +2006,100 @@ def test_draft_progress_counts_unique_supported_targets_below_review_threshold()
     assert counts['processed'] == 3
     assert counts['supported_proposals'] == 2
     assert counts['without_supported_proposal'] == 1
+
+
+def test_generic_job_failure_names_stage_and_types_without_exception_text():
+    from app.core.auto_mapping_proxy import _job_failure_error
+    from app.core.exceptions import SnowflakeAgentError
+    req = _request(2)
+    try:
+        try:
+            raise KeyError("SELECT secret_column FROM D.S.T")
+        except KeyError as exc:
+            raise SnowflakeAgentError("All Auto-map worker batches failed: SELECT secret_column") from exc
+    except SnowflakeAgentError as exc:
+        error = _job_failure_error(exc, req, {"evidence_handoff": 2.0, "packet_packing": 9.0})
+    assert error == {"code": "AUTO_MAPPING_JOB_FAILED", "message": "The Auto-map Agent job could not be completed.",
+                     "stage": "packet_packing", "error_type": "SnowflakeAgentError", "cause_types": ["KeyError"],
+                     "trace_id": str(req.request_id)}
+    assert _job_failure_error(RuntimeError("x"), req, {})["stage"] == "source_mapping"
+
+
+def test_wrapped_cte_and_budget_causes_keep_their_specific_job_codes():
+    from app.core.agent_payload_budget import AgentPayloadBudgetError
+    from app.core.auto_mapping_proxy import _job_failure_error
+    from app.core.automap_shards import BoundedMessage, MessageBudget, MessageBudgetError
+    from app.core.exceptions import SnowflakeAgentError
+    from app.core.sql_parser import AuthoredSqlPreparationError
+    req = _request(2)
+
+    def wrapped(cause):
+        try:
+            raise cause
+        except Exception as inner:
+            try:
+                raise SnowflakeAgentError("All Auto-map worker batches failed") from inner
+            except SnowflakeAgentError as outer:
+                return outer
+
+    authored = _job_failure_error(wrapped(AuthoredSqlPreparationError("authored_cte_contract", "Review the CTE.")),
+                                  req, {"evidence_handoff": 1.0})
+    assert (authored["code"], authored["invariant"], authored["message"]) == (
+        "AUTO_MAP_AUTHORED_SQL_INVALID", "authored_cte_contract", "Review the CTE.")
+    try:
+        raise MessageBudgetError(BoundedMessage("x" * 120_001, "{}"), MessageBudget(120_000, 120_000))
+    except MessageBudgetError as budget:
+        try:
+            raise AgentPayloadBudgetError("over budget") from budget
+        except AgentPayloadBudgetError as exc:
+            error = _job_failure_error(wrapped(exc), req, {})
+    assert error["code"] == "AUTO_MAP_PREPARATION_BUDGET_EXCEEDED"
+    assert (error["measured_chars"], error["limit_chars"]) == (120_001, 120_000)
+
+
+def test_worker_transport_limit_is_reported_separately_from_the_model_budget():
+    from app.core.auto_mapping_proxy import AutoMappingTransportTooLargeError, _job_failure_error
+    from app.core.exceptions import SnowflakeAgentError
+    req = _request(2)
+    try:
+        try:
+            raise AutoMappingTransportTooLargeError("too large", measured_bytes=3_357_709, limit_bytes=1_048_576)
+        except AutoMappingTransportTooLargeError as exc:
+            raise SnowflakeAgentError("All Auto-map worker batches failed") from exc
+    except SnowflakeAgentError as exc:
+        error = _job_failure_error(exc, req, {"ready_packet_persistence": 1.0})
+    assert error["code"] == "AUTO_MAP_TRANSPORT_TOO_LARGE"
+    assert (error["measured_bytes"], error["limit_bytes"], error["stage"]) == (3_357_709, 1_048_576, "worker_transport")
+    assert "(3.2 MB; limit 1.0 MB)" in error["message"]
+
+
+def test_reused_cte_preparation_failure_reaches_the_job_as_authored_sql_invalid(monkeypatch):
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from app.core import auto_mapping_proxy as module
+    from app.core.sql_parser import AuthoredSqlPreparationError
+    settings = Settings(_env_file=None, AUTO_MAP_PIPELINE_V2=True,
+                        AUTOMAP_CONTEXT_RETRIEVAL_V1=True, AUTO_MAPPING_SERVICE_URL="inprocess")
+    proxy = AutoMappingProxyClient(settings)
+    request = Request({"type": "http", "method": "POST", "path": "/", "headers": []})
+    request.state.current_principal = SimpleNamespace(snowflake_user="ALICE", user_id=1)
+    finished = threading.Event()
+    persisted = []
+    monkeypatch.setattr(proxy, "_load_persisted_job", lambda *args, **kwargs: deepcopy(persisted[-1]) if persisted else None)
+    monkeypatch.setattr(proxy, "_forward_headers", lambda request: {})
+    monkeypatch.setattr(proxy, "_persist_job", lambda record, **kwargs: persisted.append(deepcopy(record)))
+    monkeypatch.setattr(proxy, "_open_job_client", lambda headers: SimpleNamespace(session=object(), close=finished.set))
+    monkeypatch.setattr(proxy, "_claim_job_lease", lambda *args, **kwargs: True)
+
+    def reject(req, **kwargs):
+        raise AuthoredSqlPreparationError("authored_cte_contract", "Validate the reused CTE.")
+    monkeypatch.setattr(proxy, "_prepare_job_request", reject)
+    accepted = proxy.start_job(request, _request(2), session=object(), prepare=True)
+    assert finished.wait(3)
+    terminal = persisted[-1]
+    assert terminal["status"] == "failed"
+    assert terminal["error"]["code"] == "AUTO_MAP_AUTHORED_SQL_INVALID"
+    assert terminal["error"]["invariant"] == "authored_cte_contract"
+    assert terminal["preparation_phase_ms"].keys() == {"evidence_handoff"}
+    with module._AUTO_MAP_JOBS_LOCK:
+        module._AUTO_MAP_JOBS.pop(accepted["job_id"], None)

@@ -1709,6 +1709,23 @@ export function autoMapCompletionMessage(total: number, counts: {
     + `${counts.unresolved} without a supported proposal.`;
 }
 
+// Fixed server prefix (automap_batch.py) for targets whose agent call was skipped
+// because their batch evidence could not fit; no model judged these targets.
+const AUTO_MAP_BUDGET_SKIP_PREFIX = "Exact batch evidence exceeds the complete-message budget";
+
+export function autoMapBudgetSkippedCount(review: AutoMappingReview | null | undefined): number {
+  const targets = new Set((review?.recommendations ?? [])
+    .filter(item => item.detail?.startsWith(AUTO_MAP_BUDGET_SKIP_PREFIX))
+    .map(item => normalizeTargetKey(item.target_attribute)));
+  return targets.size;
+}
+
+export function autoMapBudgetSkipNotice(skipped: number): string {
+  return skipped > 0
+    ? ` ${skipped} target(s) were not sent to the Auto-map Agent because their mapping evidence exceeded a size limit.`
+    : "";
+}
+
 function formatAutoMappingReview(review: AutoMapPreservationReview): string {
   const actionRequired = review.recommendations.filter((item) => item.severity === "action_required");
   const needsReview = review.recommendations.filter((item) => item.severity === "review");
@@ -3878,7 +3895,11 @@ export const runAutoMap = createAsyncThunk(
           // Only server-controlled diagnostic identifiers belong in the visible error.
           const reference = failure?.trace_id?.match(/^[A-Za-z0-9_-]{1,128}$/)?.[0];
           const invariant = failure?.invariant?.match(/^[a-z0-9_]{1,80}$/)?.[0];
-          throw new Error(`${detail}${invariant ? ` (${invariant})` : ""}${reference ? ` Reference: ${reference}.` : ""}`);
+          // A generic failure names its stage so support can locate it in the job record.
+          const stage = failure?.code === "AUTO_MAPPING_JOB_FAILED"
+            ? failure.stage?.match(/^[a-z0-9_]{1,80}$/)?.[0]
+            : undefined;
+          throw new Error(`${detail}${invariant ? ` (${invariant})` : ""}${stage ? ` Stage: ${stage}.` : ""}${reference ? ` Reference: ${reference}.` : ""}`);
         }
         // The merged terminal response is authoritative. Reapply it even when
         // partial batches were streamed so a missing/empty terminal partial
@@ -6758,7 +6779,8 @@ export const sttmBuilderSlice = createSlice({
         const sheetRows = state.mappings.filter(row => reviewedTargetNames.some(name => normalizeTargetKey(name) === normalizeTargetKey(row.targetColumn)));
         const sheetReview = action.payload.sheetReviewV1 || sheetRows.some(row => row.aiCandidates?.length);
         if (sheetReview) {
-          if (completedCounts) state.autoMapStatusMessage = autoMapCompletionMessage(reviewedTargetNames.length, completedCounts);
+          if (completedCounts) state.autoMapStatusMessage = autoMapCompletionMessage(reviewedTargetNames.length, completedCounts)
+            + autoMapBudgetSkipNotice(autoMapBudgetSkippedCount(action.payload.autoMappingReview));
           state.chatMessages.push({id: createChatMessageId(), role: "assistant", createdAt: new Date().toISOString(),
             content: mappingReviewSummary(sheetRows, reviewedBaseline, resolveSelectedSourceTables(state), state.derivedSources, state.activeSttmId, action.meta.requestId),
             status: "completed"});

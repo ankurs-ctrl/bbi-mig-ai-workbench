@@ -269,3 +269,59 @@ def test_automap_script_preparation_requires_one_final_query(sql):
     from app.core.sql_parser import AuthoredSqlPreparationError, prepare_authored_mapping_sql
     with pytest.raises(AuthoredSqlPreparationError):
         prepare_authored_mapping_sql(sql)
+
+
+_REUSED_DEFINITION = ('SELECT a.ACCOUNTID AS LegacyCRMID, a.fp_initialsourceofbusiness_formattedvalue AS "SoBName" '
+                      "FROM D.S.ACCOUNTS AS a WHERE a.statecode_formattedvalue = 'Active'")
+
+
+def reused_request(**node):
+    """A manual mapping that selects an uploaded CTE but carries no authored script."""
+    cte = {"relation_id": "sql-cte:abc:statement:18/scope:0:JimsHH", "alias": "cte_jimshh",
+           "kind": "DERIVED_SOURCE", "original_cte_name": "JimsHH",
+           "sql_text": f"WITH JimsHH AS (\n  {_REUSED_DEFINITION}\n) SELECT * FROM JimsHH",
+           "definition_sql": _REUSED_DEFINITION,
+           "output_columns": [{"name": "LegacyCRMID"}, {"name": "SoBName", "sql_name": '"SoBName"'}], **node}
+    return STTMBuilderEnvelopeRequest.model_validate({"operation": "sttm.auto_map", "data": {"intent": "AUTO_MAP"},
+        "context": {"workspace_context": {"mapping_sql": "", "driving_relation_id": cte["relation_id"]},
+                    "relation_graph": {"nodes": [
+                        {"relation_id": "D.S.ACCOUNTS", "alias": "accounts", "kind": "PHYSICAL_TABLE",
+                         "table": {"database": "D", "schema": "S", "table": "ACCOUNTS"},
+                         "output_columns": [{"name": "ACCOUNTID"}]}, cte]}}})
+
+
+def test_reused_cte_without_authored_script_is_proved_against_its_saved_definition():
+    from app.core.automap_fast_context import validate_derived_output_contracts
+    req = reused_request()
+    before = req.model_dump()
+    hydrated = hydrate_authored_cte_graph(req)
+    node = hydrated.context.relation_graph.nodes[-1]
+    assert node.sql_text.startswith("SELECT") and "WITH" not in node.sql_text
+    assert [column["name"] for column in node.output_columns] == ["LegacyCRMID", "SoBName"]
+    assert node.dependency_hash
+    assert req.model_dump() == before
+    # Preparation and contract validation both hydrate; the second pass must be stable.
+    assert hydrate_authored_cte_graph(hydrated).model_dump() == hydrated.model_dump()
+    assert set(validate_derived_output_contracts(hydrated, None)) == {node.relation_id}
+
+
+def test_reused_cte_whose_saved_sql_was_edited_is_still_rejected():
+    req = reused_request(sql_text=f"WITH JimsHH AS ({_REUSED_DEFINITION} AND 1 = 0) SELECT * FROM JimsHH")
+    with pytest.raises(ValueError, match="dependency differs"):
+        hydrate_authored_cte_graph(req)
+
+
+def test_reused_view_only_cte_without_authored_script_is_left_for_view_binding():
+    req = reused_request(sql_text=None, definition_sql=None, physical_view_name="D.S.DSV_JIMSHH")
+    assert hydrate_authored_cte_graph(req).model_dump() == req.model_dump()
+
+
+@pytest.mark.parametrize("node, message", [
+    ({"sql_text": None, "definition_sql": None}, "no saved definition or view"),
+    ({"parent_relation_ids": ["sql-cte:abc:statement:18/scope:1:Parent"]}, "depends on other CTEs"),
+])
+def test_unverifiable_reused_cte_reports_an_actionable_authored_sql_error(node, message):
+    from app.core.sql_parser import AuthoredSqlPreparationError
+    with pytest.raises(AuthoredSqlPreparationError, match=message) as raised:
+        hydrate_authored_cte_graph(reused_request(**node))
+    assert raised.value.code == "authored_cte_contract"

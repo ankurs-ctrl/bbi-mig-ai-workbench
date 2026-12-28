@@ -889,14 +889,22 @@ class AutoMapContext:
         self.evidence_versions = versions
 
     def check_positive_budget(self, max_chars: int) -> int:
-        """Bound exact positive learning without clipping rules or mandatory negatives."""
-        positive = {target: {category: self._evidence_projection(target, category)
-                             for category in ("canonical_target_mapping_patterns", "search_hydrated_evidence")
-                             if self.evidence[target].get(category)} for target in self.targets}
-        size = len(encoded(positive))
-        if size > max_chars:
-            raise AgentPayloadBudgetError("Active positive learning exceeds its serialized budget; exact rules were not truncated")
-        return size
+        """Bound exact positive learning without clipping rules or mandatory negatives.
+
+        The ceiling applies to each target's learning. A batch total would fail
+        an otherwise small, relevant batch as the archive grows; the complete
+        serialized model message remains the governing budget for the batch.
+        """
+        total = 0
+        for target in self.targets:
+            positive = {category: self._evidence_projection(target, category)
+                        for category in ("canonical_target_mapping_patterns", "search_hydrated_evidence")
+                        if self.evidence[target].get(category)}
+            size = len(encoded(positive))
+            if size > max_chars:
+                raise AgentPayloadBudgetError("Active positive learning exceeds its serialized budget; exact rules were not truncated")
+            total += size
+        return total
 
     def search_more(self, delegation: dict[str, Any], search: Callable[..., dict], *, max_rounds: int, max_bytes: int,
                     active_limit: int = 2) -> dict:
