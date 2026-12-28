@@ -79,3 +79,19 @@ def test_rich_query_tag_includes_traceable_workload_dimensions() -> None:
         '"trace":"trace-1"',
     ):
         assert expected in tag
+
+
+def test_publish_uses_control_warehouse_until_its_own_is_set() -> None:
+    shared = Settings(_env_file=None, snowflake_warehouse="DEFAULT_XS", snowflake_control_warehouse="CONTROL_XS")
+    assert resolve_warehouse(shared, WarehouseWorkload.PUBLISH) == "CONTROL_XS"
+    assert connection_session_parameters(shared, WarehouseWorkload.PUBLISH)["STATEMENT_TIMEOUT_IN_SECONDS"] == (
+        shared.snowflake_control_statement_timeout_seconds
+    )
+
+    separate = Settings(
+        _env_file=None,
+        snowflake_control_warehouse="CONTROL_XS",
+        snowflake_publish_warehouse="PUBLISH_XS",
+    )
+    assert resolve_warehouse(separate, WarehouseWorkload.PUBLISH) == "PUBLISH_XS"
+    assert resolve_warehouse(separate, WarehouseWorkload.CONTROL) == "CONTROL_XS"

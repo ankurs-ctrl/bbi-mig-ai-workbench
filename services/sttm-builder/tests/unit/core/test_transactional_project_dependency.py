@@ -238,7 +238,11 @@ def test_write_dependency_reuses_only_audited_autosave(monkeypatch):
         generator = deps.get_transactional_project_service(request, settings)
         assert next(generator).session == 'isolated'
         generator.close()
-    assert captures == [('caller', 'ROLE', {'reusable': True}), ('caller', 'ROLE', {'reusable': False})]
+    from app.core.warehouse_routing import WarehouseWorkload
+    assert captures == [
+        ('caller', 'ROLE', {'workload': WarehouseWorkload.CONTROL, 'reusable': True}),
+        ('caller', 'ROLE', {'workload': WarehouseWorkload.PUBLISH, 'reusable': False}),
+    ]
 
 
 def test_expired_idle_lease_is_replaced(monkeypatch):
@@ -294,7 +298,7 @@ def test_local_transactional_requests_reuse_exclusive_pool_not_shared_client(mon
             events.append("released")
     monkeypatch.setattr(deps, "_request_user_token", lambda *args: "")
     monkeypatch.setattr(deps, "_default_role_for_principal", lambda *args: "DEV_ROLE")
-    monkeypatch.setattr(deps, "get_local_transaction_pool", lambda settings, role: SimpleNamespace(lease=lease))
+    monkeypatch.setattr(deps, "get_local_transaction_pool", lambda settings, role, **kwargs: SimpleNamespace(lease=lease))
     monkeypatch.setattr(deps, "SnowflakeClient", lambda **kwargs: (_ for _ in ()).throw(AssertionError("fresh session")))
     monkeypatch.setattr(deps, "ConversationMemoryService", lambda *args: "memory")
     monkeypatch.setattr(deps, "ProjectService", lambda **kwargs: SimpleNamespace(**kwargs))
