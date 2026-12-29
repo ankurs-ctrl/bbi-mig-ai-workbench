@@ -1,5 +1,5 @@
 "use client";
-import { AiaAvatar, AiaBox, AiaButton, AiaIconButton, AiaLoadingOverlay, AiaMenu, AiaMenuItem, AiaSwitch, AiaTooltip } from '@/components/ui';
+import { AiaBox, AiaButton, AiaIconButton, AiaLoadingOverlay, AiaTooltip } from '@/components/ui';
 import { showErrorMessage } from '@/api/errors/error-bus';
 import { AiaText } from '@/components/ui/aia-text';
 import { useStore } from 'react-redux';
@@ -7,22 +7,18 @@ import type { RootState } from '@/store/store';
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
-import {
-  KeyboardArrowDownRoundedIcon,
-  LogoutRoundedIcon,
-  SettingsOutlinedIcon,
-} from '@/utils/icons';
 
 // import { useThemeMode } from "@/app/Providers";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { authService, getStoredDisplayName } from "@/services/authService";
+import { authService } from "@/services/authService";
 import type { UserSession } from "@/types/user";
 import { CLIENT_CONFIG as config } from "@/config/client.config";
 import { SUBTITLE_SX } from "@/config/typography-tokens";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { resolveBuilderSelectionState } from "@/features/sttm/shared/sttm-selection-utils";
 import { useSttmBuilderContext } from "@/features/sttm/context/sttm-builder-context";
+import { useIsScreenLoading } from "@/features/layout/screen-loading";
 import BuilderContentHeader, {
   builderHeaderActionButtonSx,
   builderHeaderActionStrokeColor,
@@ -33,9 +29,8 @@ import { buildSummaryMetrics } from "@/features/sttm/summary/summary-utils";
 import {
   evaluateFirRecommendations,
   setPublishedMappingIdentity,
-  updateAssistantPreferences as updateAssistantPreferencesThunk,
 } from "@/features/sttm/store/sttm-builder-slice";
-import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
+import UserProfileMenu from "./user-profile-menu";
 import { useTour } from "@/features/tour/engine";
 import type { PublishMappingPayload } from "@/features/sttm/summary/publish-mapping-modal";
 import type { PublishProjectItem } from "@/features/sttm/summary/publish-mapping-data";
@@ -43,7 +38,6 @@ import {
   createProject,
   createProjectSttm,
   getSttm,
-  getPostSaveJobStatus,
   listProjects,
   invalidateProjectSummaries,
   type ProjectRecord,
@@ -73,6 +67,11 @@ import { useMappingValidationStatus } from "@/features/sttm/shared/use-mapping-v
 type AppHeaderProps = {
   userName?: string;
   role?: string;
+  /**
+   * The header sits to the right of the app sidebar, which shows the app logo and
+   * name, the Tour Guide and the user profile; the header then leaves them out.
+   */
+  besideSidebar?: boolean;
 };
 
 function projectRecordToPublishOption(project: ProjectRecord): PublishProjectItem {
@@ -175,15 +174,17 @@ function resolveBuilderRoute(pathname: string, activeSttmId?: string | null): Bu
   };
 }
 
+/** Height of the mapping step bar beside the sidebar (the old header was taller). */
+const STEP_BAR_HEIGHT = 60;
+
 export default function AppHeader({
   role = "Publisher",
+  besideSidebar = false,
 }: AppHeaderProps) {
   const { sourcePreviewGate } = useSttmBuilderContext();
   // const { mode, toggleMode } = useThemeMode();
+  // The signed-in user, recorded on a publish.
   const [session, setSession] = useState<UserSession | null>(null);
-  const [storedDisplayName, setStoredDisplayName] = useState<string | null>(null);
-  const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLElement | null>(null);
-  const [settingsAnchorEl, setSettingsAnchorEl] = useState<HTMLElement | null>(null);
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const [publishProjectOptions, setPublishProjectOptions] = useState<PublishProjectItem[]>([]);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -218,22 +219,6 @@ export default function AppHeader({
     );
     return true;
   };
-  const [publicationLearning, setPublicationLearning] = useState<{
-    sttmId: string; jobId: string; status: string;
-  } | null>(null);
-  useEffect(() => {
-    if (!publicationLearning || ["completed", "failed"].includes(publicationLearning.status)) return;
-    let cancelled = false;
-    const timer = window.setInterval(() => {
-      void getPostSaveJobStatus(publicationLearning.sttmId, publicationLearning.jobId).then(job => {
-        if (!cancelled) setPublicationLearning(current => current?.jobId === job.job_id
-          ? { ...current, status: job.status } : current);
-      }).catch(() => {
-        if (!cancelled) setPublicationLearning(current => current ? { ...current, status: "unavailable" } : current);
-      });
-    }, 3000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [publicationLearning]);
   // Mapping (and project) just published; non-null shows the success popup.
   const [publishedSuccess, setPublishedSuccess] = useState<{ mappingName: string; projectName: string | null } | null>(null);
   const [publishedMapping, setPublishedMapping] = useState<{
@@ -252,7 +237,6 @@ export default function AppHeader({
     relationships,
     sourceDatabases,
     targetDatabases,
-    assistantPreferences,
     semanticBundleId,
     semanticViewName,
     semanticBundleLabel,
@@ -300,24 +284,15 @@ export default function AppHeader({
     });
 
   useEffect(() => {
-    setStoredDisplayName(getStoredDisplayName());
-
     let cancelled = false;
 
     authService
       .getSession()
       .then((response) => {
-        if (!cancelled) {
-          setSession(response);
-          setStoredDisplayName(getStoredDisplayName());
-        }
+        if (!cancelled) setSession(response);
       })
       .catch(() => {
-        if (!cancelled) {
-          setSession(null);
-          // Keep any previously stored display name until logout clears it.
-          setStoredDisplayName(getStoredDisplayName());
-        }
+        if (!cancelled) setSession(null);
       });
 
     return () => {
@@ -380,23 +355,6 @@ export default function AppHeader({
     return () => { cancelled = true; };
   }, [isPublishModalOpen, activeSttmId, activeSttmName]);
 
-  const resolvedUserName =
-    session?.display_name?.trim() ||
-    storedDisplayName ||
-    session?.email ||
-    "";
-  const canShowUserMenu = Boolean(resolvedUserName);
-  const resolvedRole = session?.app_persona
-    ? `${session.app_persona.charAt(0)}${session.app_persona.slice(1).toLowerCase()}`
-    : role;
-
-  const initials = resolvedUserName
-    .split(" ")
-    .map((item) => item[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
   const isMappingPage = builderRoute.isMapping;
   const isSummaryPage = builderRoute.isSummary;
   const currentAssistantPage: "builder" | "mapping" | "summary" = isSummaryPage
@@ -407,6 +365,7 @@ export default function AppHeader({
   const currentAssistantSurface: "SOURCE_SELECTION" | "MAPPING" =
     currentAssistantPage === "mapping" ? "MAPPING" : "SOURCE_SELECTION";
   const isSttmBuilderHeader = builderRoute.isBuilder;
+  const screenLoading = useIsScreenLoading();
   const currentStep: 1 | 2 | 3 = isSummaryPage ? 3 : isMappingPage ? 2 : 1;
   const sourceTableCount =
     resolvedSourceTables.length +
@@ -471,18 +430,6 @@ export default function AppHeader({
 
   const requestStepNavigation = (step: number) => {
     window.dispatchEvent(new CustomEvent("sttm:navigate-step", { detail: { step } }));
-  };
-
-  const handleOpenAssistantSettings = () => {
-    const anchor = menuAnchorEl;
-    setMenuAnchorEl(null);
-    setSettingsAnchorEl(anchor);
-  };
-
-  const handleLogout = () => {
-    setMenuAnchorEl(null);
-    setSettingsAnchorEl(null);
-    authService.logout();
   };
 
   const handlePublishMapping = async (payload: PublishMappingPayload) => {
@@ -664,10 +611,6 @@ export default function AppHeader({
       const sameWorkspace = current.activeSttmId === submission.activeSttmId
         && current.activeProjectId === submission.activeProjectId;
 
-      if (publishResult.learning_job_id) {
-        setPublicationLearning({ sttmId, jobId: String(publishResult.learning_job_id),
-          status: String(publishResult.learning_status ?? "queued") });
-      }
       if (sameWorkspace) {
         dispatch(setPublishedMappingIdentity({
           projectId,
@@ -717,20 +660,30 @@ export default function AppHeader({
     }
   };
 
-  const menuOpen = Boolean(menuAnchorEl);
-  const settingsOpen = Boolean(settingsAnchorEl);
+  // Beside the sidebar the bar is only the mapping step bar, in a soft grey with dark
+  // text. It shows on the mapping screens once no page loader (or no-access message)
+  // is up; its publish pop-ups sit in their own layer, so they open even when it is
+  // hidden. Screens without the sidebar keep the full dark header.
+  const showBar = !besideSidebar || (isSttmBuilderHeader && !screenLoading);
 
   return (
     <AiaBox
-      className="flex w-full shrink-0 items-center justify-between px-5"
+      className="w-full shrink-0 items-center justify-between"
       sx={{
-        height: "var(--aia-header-height)",
-        minHeight: "var(--aia-header-height)",
-        backgroundColor: "var(--aia-header-bgColor)",
-        borderBottom: "1px solid var(--aia-border-color)",
-        color: "var(--color-header-text)",
+        display: showBar ? "flex" : "none",
+        // The step bar is slimmer than the old header.
+        height: besideSidebar ? STEP_BAR_HEIGHT : "var(--aia-header-height)",
+        minHeight: besideSidebar ? STEP_BAR_HEIGHT : "var(--aia-header-height)",
+        px: besideSidebar ? 2 : 2.5,
+        py: besideSidebar ? 1.25 : 0,
+        backgroundColor: besideSidebar ? "#F7F8FA" : "var(--aia-header-bgColor)",
+        borderBottom: besideSidebar
+          ? "1px solid color-mix(in srgb, var(--aia-header-bgColor) 16%, #FFFFFF)"
+          : "1px solid var(--aia-border-color)",
+        color: besideSidebar ? "#0F172A" : "var(--color-header-text)",
       }}
     >
+      {besideSidebar ? null : (
       <AiaBox className="flex shrink-0 items-center gap-3">
         <AiaBox className="flex h-15 w-15 items-center justify-center overflow-hidden rounded-sm ">
           <Link href="/dashboard">
@@ -755,11 +708,18 @@ export default function AppHeader({
           AIA Migration Workbench
         </AiaText>
       </AiaBox>
+      )}
 
       {isSttmBuilderHeader ? (
-        <AiaBox sx={{ mx: 4, flex: 1, minWidth: 0 }}>
+        <AiaBox sx={{ mx: besideSidebar ? 0 : 4, flex: 1, minWidth: 0 }}>
           <BuilderContentHeader
             embedded
+            tone={besideSidebar ? "light" : "dark"}
+            // Back to this mapping's project (only for a mapping saved in a project).
+            onBack={activeProjectId && activeSttmId
+              ? () => router.push(`/projects/${encodeURIComponent(activeProjectId)}`)
+              : undefined}
+            backLabel="Back to project"
             currentStep={currentStep}
             sourceTableCount={sourceTableCount}
             joinCount={joinCount}
@@ -819,7 +779,9 @@ export default function AppHeader({
         </AiaBox>
       ) : null}
 
-      <AiaBox className="flex shrink-0 items-center gap-3">
+      {/* Beside the sidebar, Refresh, Tour Guide and the profile live in the sidebar. */}
+      {besideSidebar ? null : (
+      <AiaBox className="flex shrink-0 items-center gap-3" sx={{ ml: "auto" }}>
         {/* Theme toggle — hidden for now
         <AiaTooltip title={mode === "light" ? "Switch to dark mode" : "Switch to light mode"}>
           <AiaIconButton
@@ -876,139 +838,9 @@ export default function AppHeader({
         >
           Tour Guide
         </AiaButton>
-
-        {canShowUserMenu ? (
-          <>
-        <AiaBox
-          role="button"
-          onClick={(event) => setMenuAnchorEl(event.currentTarget)}
-          data-tour={TOUR_TARGETS.userProfile}
-          sx={{ display: "flex", alignItems: "center", gap: 1.25, cursor: "pointer" }}
-        >
-          <AiaAvatar
-            sx={{
-              width: 28,
-              height: 28,
-              bgcolor: "var(--aia-avatar-bg)",
-              color: "var(--aia-avatar-textColor)",
-              fontSize: 12,
-              fontWeight: 700,
-            }}
-          >
-            {initials}
-          </AiaAvatar>
-
-          <AiaBox className="leading-tight">
-            <AiaText
-              className="text-[12px] font-semibold"
-              sx={{ fontFamily: "var(--font-body)" }}
-            >
-              {resolvedUserName}
-            </AiaText>
-            <AiaText
-              className="text-[11px]/70"
-              sx={{ fontFamily: "var(--font-body)" }}
-            >
-              {resolvedRole}
-            </AiaText>
-          </AiaBox>
-
-          <KeyboardArrowDownRoundedIcon sx={{ fontSize: 18, color: "currentColor" }} />
-        </AiaBox>
-
-        <AiaMenu
-          anchorEl={settingsAnchorEl}
-          open={settingsOpen}
-          onClose={() => setSettingsAnchorEl(null)}
-          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-          transformOrigin={{ vertical: "top", horizontal: "right" }}
-        >
-          <AiaBox sx={{ px: 2, pt: 1.5, pb: 1, minWidth: 320 }}>
-            <AiaText sx={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>
-              AI assistant settings
-            </AiaText>
-            <AiaText sx={{ fontSize: 12, color: "#64748b", mt: 0.35 }}>
-              Control whether live business feedback and recommendations appear while you work.
-            </AiaText>
-          </AiaBox>
-          <AiaMenuItem disableRipple sx={{ minWidth: 320, alignItems: "stretch", py: 1.25 }}>
-            <AiaBox sx={{ display: "flex", width: "100%", alignItems: "center", gap: 2 }}>
-              <AiaBox sx={{ flex: 1, minWidth: 0 }}>
-                <AiaText sx={{ fontSize: 13, fontWeight: 700 }}>Live feedback</AiaText>
-                <AiaText sx={{ fontSize: 12, color: "#64748b", lineHeight: 1.45 }}>
-                  Ask business questions from table, join, and derived-source activity.
-                </AiaText>
-              </AiaBox>
-              <AiaBox sx={{ display: "flex", alignItems: "center", minHeight: 40 }}>
-                <AiaSwitch
-                  checked={assistantPreferences.feedback_enabled}
-                  onChange={(event) =>
-                    dispatch(
-                      updateAssistantPreferencesThunk({
-                        ...assistantPreferences,
-                        feedback_enabled: event.target.checked,
-                      }),
-                    )
-                  }
-                />
-              </AiaBox>
-            </AiaBox>
-          </AiaMenuItem>
-          <AiaMenuItem disableRipple sx={{ minWidth: 320, alignItems: "stretch", py: 1.25 }}>
-            <AiaBox sx={{ display: "flex", width: "100%", alignItems: "center", gap: 2 }}>
-              <AiaBox sx={{ flex: 1, minWidth: 0 }}>
-                <AiaText sx={{ fontSize: 13, fontWeight: 700 }}>Live recommendations</AiaText>
-                <AiaText sx={{ fontSize: 12, color: "#64748b", lineHeight: 1.45 }}>
-                  Show proactive join, semantic, and mapping suggestions above the assistant.
-                </AiaText>
-              </AiaBox>
-              <AiaBox sx={{ display: "flex", alignItems: "center", minHeight: 40 }}>
-                <AiaSwitch
-                  checked={assistantPreferences.recommendations_enabled}
-                  onChange={(event) =>
-                    dispatch(
-                      updateAssistantPreferencesThunk({
-                        ...assistantPreferences,
-                        recommendations_enabled: event.target.checked,
-                      }),
-                    )
-                  }
-                />
-              </AiaBox>
-            </AiaBox>
-          </AiaMenuItem>
-        </AiaMenu>
-
-        <AiaMenu
-          anchorEl={menuAnchorEl}
-          open={menuOpen}
-          onClose={() => setMenuAnchorEl(null)}
-          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-          transformOrigin={{ vertical: "top", horizontal: "right" }}
-        >
-          {/* <AiaMenuItem disableRipple sx={{ cursor: "default", "&:hover": { backgroundColor: "transparent" } }}>
-            {/* <AiaBox>
-              <AiaText sx={{ fontSize: 13, fontWeight: 700 }}>{resolvedUserName}</AiaText>
-              <AiaText sx={{ fontSize: 12, color: "#64748b" }}>{resolvedRole}</AiaText>
-            </AiaBox> *
-          </AiaMenuItem> */}
-          {/* <AiaDivider /> */}
-          <AiaMenuItem onClick={handleOpenAssistantSettings}>
-            <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-              <SettingsOutlinedIcon sx={{ fontSize: 18, color: "#64748b" }} />
-              <AiaText sx={{ fontSize: 13, fontWeight: 600 }}>Assistant Settings</AiaText>
-            </AiaBox>
-          </AiaMenuItem>
-          <AiaMenuItem onClick={handleLogout}>
-            <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-              <LogoutRoundedIcon sx={{ fontSize: 18, color: "#64748b" }} />
-              <AiaText sx={{ fontSize: 13, fontWeight: 600 }}>Logout</AiaText>
-            </AiaBox>
-          </AiaMenuItem>
-        </AiaMenu>
-          </>
-        ) : null}
+        <UserProfileMenu variant="header" role={role} />
       </AiaBox>
+      )}
 
       {isPublishModalOpen && isSummaryPage && <PublishMappingModal
         open
@@ -1063,16 +895,6 @@ export default function AppHeader({
         closeLabel="OK"
         onClose={() => setPublishBlockedMessage(null)}
       />
-      {publicationLearning ? <AiaBox role="status" sx={{ position: "fixed", bottom: 16, right: 16,
-        maxWidth: 360, p: 1.5, bgcolor: "background.paper", border: "1px solid", borderColor: "divider", borderRadius: 2, zIndex: 1300 }}>
-        <AiaText sx={{ fontSize: 13 }}>
-          {publicationLearning.status === "completed" ? "Mapping published. Learning processing complete."
-            : publicationLearning.status === "failed" ? "Mapping published. Learning processing failed; recovery is required."
-            : publicationLearning.status === "unavailable" ? "Mapping published. Learning status is temporarily unavailable."
-            : "Mapping published. Learning processing is pending."}
-        </AiaText>
-        <AiaButton size="small" onClick={() => setPublicationLearning(null)}>Dismiss</AiaButton>
-      </AiaBox> : null}
       <PublishSuccessDialog
         open={publishedSuccess !== null}
         mappingName={publishedSuccess?.mappingName ?? ""}

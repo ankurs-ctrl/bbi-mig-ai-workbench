@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { openSttmFromBackend } from "@/features/sttm/store/sttm-builder-slice";
 import { AiaCircularProgress } from "@/components/ui";
 import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
+import { useScreenLoader } from "@/features/layout/screen-loading";
 
 export function SavedSttmLoader({ children }: { children: React.ReactNode }) {
   const params = useParams<{ id: string }>();
@@ -15,6 +16,8 @@ export function SavedSttmLoader({ children }: { children: React.ReactNode }) {
   const error = useAppSelector((state) => state.sttmBuilder.openSttmErrorMessage);
   const sttmId = Array.isArray(params.id) ? params.id[0] : params.id;
   const attemptedId = useRef<string | null>(null);
+  // Hide the mapping step bar while "Loading saved mapping…" shows (not when it failed).
+  useScreenLoader(status !== "error" && (!sttmId || status === "loading" || activeSttmId !== sttmId));
 
   useEffect(() => {
     if (
