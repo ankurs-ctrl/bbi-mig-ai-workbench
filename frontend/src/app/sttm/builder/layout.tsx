@@ -1,6 +1,5 @@
 'use client';
-import { AiaBox, AiaButton, AiaCircularProgress, AiaDialog, AiaIconButton, AiaLinearProgress, AiaStack, AiaTooltip } from '@/components/ui';
-import { EastRoundedIcon } from '@/utils/icons';
+import { AiaBox, AiaButton, AiaCircularProgress, AiaDialog, AiaLinearProgress, AiaStack } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SidebarHost } from '@/features/sttm/layout/sidebar-host';
@@ -14,6 +13,7 @@ import {
   isSttmBuilderWorkspacePath,
 } from '@/features/sttm/shared/sttm-builder-routes';
 import { AiaResizeHandle } from '@/components/ui/aia-resize-handle';
+import { useIsScreenLoading } from '@/features/layout/screen-loading';
 import { SttmSidebarCollapseFooter } from '@/features/sttm/layout/sttm-sidebar-collapse-footer';
 
 type SemanticPrepState = {
@@ -66,6 +66,8 @@ function BuilderLayoutShell({ children }: { children: ReactNode }) {
     activeSttmName,
     sourcePreviewGate,
   } = useSttmBuilderContext();
+  // The name strip waits, like the step bar, until no page loader is showing.
+  const screenLoading = useIsScreenLoading();
 
   const { resolvedSourceTables: selectedSourceTables, selectedTargetTable, canProceedToMapping } = useMemo(
     () =>
@@ -281,7 +283,7 @@ function BuilderLayoutShell({ children }: { children: ReactNode }) {
   return (
     <>
       {/* Context indicator - shows when mapping has no project association */}
-      {!activeProjectId && !activeSttmId && (
+      {!screenLoading && !activeProjectId && !activeSttmId && (
         <AiaBox
           sx={{
             px: 2,
@@ -301,7 +303,7 @@ function BuilderLayoutShell({ children }: { children: ReactNode }) {
           </AiaText>
         </AiaBox>
       )}
-      {activeProjectId && activeSttmId && (
+      {!screenLoading && activeProjectId && activeSttmId && (
         <AiaBox
           sx={{
             px: 2,
@@ -313,18 +315,7 @@ function BuilderLayoutShell({ children }: { children: ReactNode }) {
             gap: 1,
           }}
         >
-          {/* Back to this mapping's project screen. */}
-          <AiaTooltip title="Back to project">
-            <AiaIconButton
-              size="small"
-              aria-label="Back"
-              onClick={() => router.push(`/projects/${encodeURIComponent(activeProjectId)}`)}
-              sx={{ ml: -0.75, p: 0.25, color: '#166534', '&:hover': { bgcolor: '#dcfce7' } }}
-            >
-              <EastRoundedIcon sx={{ fontSize: 18, transform: 'rotate(180deg)' }} />
-            </AiaIconButton>
-          </AiaTooltip>
-          {/* Mapping beside the Back arrow; Project on the right. */}
+          {/* Mapping on the left, Project on the right. The Back arrow is in the step bar above. */}
           <AiaText sx={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 400 }}>
             <AiaText component="span" sx={{ fontSize: 'inherit', fontWeight: 700 }}>Mapping:</AiaText>{' '}
             {activeSttmName || `${activeSttmId.slice(0, 8)}...`}

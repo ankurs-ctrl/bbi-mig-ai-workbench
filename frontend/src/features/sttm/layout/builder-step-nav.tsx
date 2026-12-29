@@ -18,6 +18,8 @@ type BuilderStepNavProps = {
   currentStep: BuilderStepId;
   onStepChange?: (step: BuilderStepId) => void;
   tone?: "default" | "header";
+  /** Steps centred in their area (the light step bar). */
+  centered?: boolean;
 };
 
 const STEP_CIRCLE_SIZE = 20;
@@ -126,43 +128,51 @@ export function BuilderStepNav({
   currentStep,
   onStepChange,
   tone = "default",
+  centered = false,
 }: BuilderStepNavProps) {
   const headerText = "var(--color-header-text)";
   // A narrow header first shortens the labels with "…". If even the shortened
   // labels do not fit, the other steps show only their number (compact).
   const navRef = useRef<HTMLDivElement | null>(null);
   const [compact, setCompact] = useState(false);
-  // The step bar width at which the shortened labels stopped fitting.
+  // The width at which the shortened labels stopped fitting. Centred steps size to
+  // their contents, so their room is judged by the whole bar around them.
   const compactBelowWidth = useRef(0);
   useEffect(() => {
     const nav = navRef.current;
-    if (!nav || typeof ResizeObserver === "undefined") return;
+    const room = centered ? nav?.parentElement ?? nav : nav;
+    if (!nav || !room || typeof ResizeObserver === "undefined") return;
     const check = () => {
       if (!compact) {
         // A step whose contents are wider than its slot would overlap its neighbour.
-        const overflowing = Array.from(nav.children).some(
+        const overflowing = nav.scrollWidth > nav.clientWidth + 1 || Array.from(nav.children).some(
           (step) => step.scrollWidth > step.clientWidth + 1,
         );
         if (overflowing) {
-          compactBelowWidth.current = nav.clientWidth;
+          compactBelowWidth.current = room.clientWidth;
           setCompact(true);
         }
-      } else if (nav.clientWidth > compactBelowWidth.current + 8) {
+      } else if (room.clientWidth > compactBelowWidth.current + 8) {
         setCompact(false);
       }
     };
     check();
     const observer = new ResizeObserver(check);
-    observer.observe(nav);
+    observer.observe(room);
+    if (room !== nav) observer.observe(nav);
     return () => observer.disconnect();
-  }, [compact, currentStep]);
+  }, [centered, compact, currentStep]);
 
   return (
     <AiaBox
       ref={navRef}
       data-tour={TOUR_TARGETS.sttmStepper}
-      // Takes the free space in the header, so its width is the room available.
-      sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, flex: "1 1 0" }}
+      // Takes the free space in the header, so its width is the room available;
+      // centred, it sits in the middle of the light step bar.
+      sx={{
+        display: "flex", alignItems: "center", gap: 0.75, minWidth: 0,
+        ...(centered ? { justifyContent: "center" } : { flex: "1 1 0" }),
+      }}
     >
       {BUILDER_STEPS.map((step, index) => {
         const active = currentStep === step.id;

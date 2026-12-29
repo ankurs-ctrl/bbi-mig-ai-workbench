@@ -18,6 +18,7 @@ import { SUBTITLE_SX } from "@/config/typography-tokens";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { resolveBuilderSelectionState } from "@/features/sttm/shared/sttm-selection-utils";
 import { useSttmBuilderContext } from "@/features/sttm/context/sttm-builder-context";
+import { useIsScreenLoading } from "@/features/layout/screen-loading";
 import BuilderContentHeader, {
   builderHeaderActionButtonSx,
   builderHeaderActionStrokeColor,
@@ -172,6 +173,9 @@ function resolveBuilderRoute(pathname: string, activeSttmId?: string | null): Bu
     isSummary: routeStep === "summary",
   };
 }
+
+/** Height of the mapping step bar beside the sidebar (the old header was taller). */
+const STEP_BAR_HEIGHT = 60;
 
 export default function AppHeader({
   role = "Publisher",
@@ -361,6 +365,7 @@ export default function AppHeader({
   const currentAssistantSurface: "SOURCE_SELECTION" | "MAPPING" =
     currentAssistantPage === "mapping" ? "MAPPING" : "SOURCE_SELECTION";
   const isSttmBuilderHeader = builderRoute.isBuilder;
+  const screenLoading = useIsScreenLoading();
   const currentStep: 1 | 2 | 3 = isSummaryPage ? 3 : isMappingPage ? 2 : 1;
   const sourceTableCount =
     resolvedSourceTables.length +
@@ -655,15 +660,27 @@ export default function AppHeader({
     }
   };
 
+  // Beside the sidebar the bar is only the mapping step bar, in a soft grey with dark
+  // text. It shows on the mapping screens once no page loader (or no-access message)
+  // is up; its publish pop-ups sit in their own layer, so they open even when it is
+  // hidden. Screens without the sidebar keep the full dark header.
+  const showBar = !besideSidebar || (isSttmBuilderHeader && !screenLoading);
+
   return (
     <AiaBox
-      className="flex w-full shrink-0 items-center justify-between px-5"
+      className="w-full shrink-0 items-center justify-between"
       sx={{
-        height: "var(--aia-header-height)",
-        minHeight: "var(--aia-header-height)",
-        backgroundColor: "var(--aia-header-bgColor)",
-        borderBottom: "1px solid var(--aia-border-color)",
-        color: "var(--color-header-text)",
+        display: showBar ? "flex" : "none",
+        // The step bar is slimmer than the old header.
+        height: besideSidebar ? STEP_BAR_HEIGHT : "var(--aia-header-height)",
+        minHeight: besideSidebar ? STEP_BAR_HEIGHT : "var(--aia-header-height)",
+        px: besideSidebar ? 2 : 2.5,
+        py: besideSidebar ? 1.25 : 0,
+        backgroundColor: besideSidebar ? "#F7F8FA" : "var(--aia-header-bgColor)",
+        borderBottom: besideSidebar
+          ? "1px solid color-mix(in srgb, var(--aia-header-bgColor) 16%, #FFFFFF)"
+          : "1px solid var(--aia-border-color)",
+        color: besideSidebar ? "#0F172A" : "var(--color-header-text)",
       }}
     >
       {besideSidebar ? null : (
@@ -694,9 +711,15 @@ export default function AppHeader({
       )}
 
       {isSttmBuilderHeader ? (
-        <AiaBox sx={{ mx: besideSidebar ? 0 : 4, mr: 4, flex: 1, minWidth: 0 }}>
+        <AiaBox sx={{ mx: besideSidebar ? 0 : 4, flex: 1, minWidth: 0 }}>
           <BuilderContentHeader
             embedded
+            tone={besideSidebar ? "light" : "dark"}
+            // Back to this mapping's project (only for a mapping saved in a project).
+            onBack={activeProjectId && activeSttmId
+              ? () => router.push(`/projects/${encodeURIComponent(activeProjectId)}`)
+              : undefined}
+            backLabel="Back to project"
             currentStep={currentStep}
             sourceTableCount={sourceTableCount}
             joinCount={joinCount}
@@ -756,7 +779,8 @@ export default function AppHeader({
         </AiaBox>
       ) : null}
 
-      {/* Beside the sidebar, the actions stay on the right even when there is no step bar. */}
+      {/* Beside the sidebar, Refresh, Tour Guide and the profile live in the sidebar. */}
+      {besideSidebar ? null : (
       <AiaBox className="flex shrink-0 items-center gap-3" sx={{ ml: "auto" }}>
         {/* Theme toggle — hidden for now
         <AiaTooltip title={mode === "light" ? "Switch to dark mode" : "Switch to light mode"}>
@@ -803,23 +827,20 @@ export default function AppHeader({
           </AiaIconButton>
         </AiaTooltip>
 
-        {besideSidebar ? null : (
-          <>
-            <AiaButton
-              variant="outlined"
-              rounded="sm"
-              size="large"
-              customColor={builderHeaderActionStrokeColor}
-              onClick={() => tour.startTourForPath(pathname)}
-              aria-label="Start tour guide"
-              sx={builderHeaderActionButtonSx}
-            >
-              Tour Guide
-            </AiaButton>
-            <UserProfileMenu variant="header" role={role} />
-          </>
-        )}
+        <AiaButton
+          variant="outlined"
+          rounded="sm"
+          size="large"
+          customColor={builderHeaderActionStrokeColor}
+          onClick={() => tour.startTourForPath(pathname)}
+          aria-label="Start tour guide"
+          sx={builderHeaderActionButtonSx}
+        >
+          Tour Guide
+        </AiaButton>
+        <UserProfileMenu variant="header" role={role} />
       </AiaBox>
+      )}
 
       {isPublishModalOpen && isSummaryPage && <PublishMappingModal
         open

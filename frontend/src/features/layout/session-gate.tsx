@@ -8,6 +8,7 @@ import { AppError } from "@/api/errors/app-error";
 import { authService, clearBrowserWorkbenchSession } from "@/services/authService";
 import { onSessionFailure } from "@/services/session-cache-scope";
 import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
+import { useScreenLoader } from "./screen-loading";
 
 type SessionStatus = "checking" | "ready" | "signed-out" | "denied" | "unavailable";
 
@@ -27,6 +28,9 @@ function isNotSignedIn(error: unknown) {
  */
 export default function SessionGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionStatus>("checking");
+  // Until the session is ready (loader, or a no-access message), keep the mapping
+  // step bar hidden.
+  useScreenLoader(status !== "ready");
 
   useEffect(() => {
     let cancelled = false;

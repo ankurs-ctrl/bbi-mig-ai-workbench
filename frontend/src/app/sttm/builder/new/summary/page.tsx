@@ -6,6 +6,7 @@ import { useSttmBuilderContext } from "@/features/sttm/context/sttm-builder-cont
 import { SummaryWorkspace } from "@/features/sttm/summary/summary-workspace";
 import { AiaLoadingOverlay } from "@/components/ui";
 import { MODAL_ABOVE_AI_CHAT_Z_INDEX } from "@/features/ai-agent/ai-chat-layout-constants";
+import { useScreenLoader } from "@/features/layout/screen-loading";
 
 export default function SummaryPage() {
   const router = useRouter();
@@ -59,6 +60,9 @@ export default function SummaryPage() {
     !hasReadyInputs ||
     !hasReadyTarget ||
     (!isResolvingAttributes && (mappings.length === 0 || (!activeSttmId && !hasTargetColumns)));
+
+  // Hide the mapping step bar while "Preparing final mapping & summary…" shows.
+  useScreenLoader(isResolvingAttributes || willRedirect);
 
   if (isResolvingAttributes || willRedirect) {
     // Blocks the header and sidebar too, like the other page loaders.
