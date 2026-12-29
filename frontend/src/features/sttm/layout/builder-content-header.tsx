@@ -1,5 +1,5 @@
 "use client";
-import { AiaBox, AiaIconButton, AiaTooltip } from '@/components/ui';
+import { AiaBox } from '@/components/ui';
 
 import { AiaButton } from "@/components/ui/aia-button";
 import { CLIENT_CONFIG as config } from "@/config/client.config";
@@ -20,11 +20,6 @@ type BuilderContentHeaderProps = {
   embedded?: boolean;
   nextDisabled?: boolean;
   publishDisabled?: boolean;
-  /** "light": a light step bar with dark text (beside the sidebar); "dark": inside the dark header. */
-  tone?: "dark" | "light";
-  /** Shown as a back arrow at the left of the light step bar (e.g. back to the project). */
-  onBack?: () => void;
-  backLabel?: string;
 };
 
 const headerActionStrokeColor = config.branding.colors.button.secondary;
@@ -55,16 +50,7 @@ export default function BuilderContentHeader({
   embedded = false,
   nextDisabled = false,
   publishDisabled = false,
-  tone = "dark",
-  onBack,
-  backLabel = "Back",
 }: BuilderContentHeaderProps) {
-  const light = tone === "light";
-  // On the light step bar: the brand's dark colour as outline and text, transparent
-  // background (the light-blue outline used on the dark header would be too faint here).
-  const actionStrokeColor = light ? config.branding.colors.primary : headerActionStrokeColor;
-  // The light step bar is shorter than the old header, so its buttons are smaller.
-  const actionSize = light ? "medium" : "large";
   const statsPill =
     currentStep === 1 ? (
       <BuilderHeaderStatsPill
@@ -86,44 +72,20 @@ export default function BuilderContentHeader({
     <AiaBox
       sx={{
         width: "100%",
-        minHeight: light ? 0 : embedded ? 44 : 54,
-        // Light bar: back arrow | steps in the centre | counts and action button. The
-        // two side columns share the leftover space equally, so the steps stay centred.
-        ...(light
-          ? {
-              display: "grid",
-              gridTemplateColumns: "minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr)",
-              alignItems: "center",
-              columnGap: 2,
-            }
-          : { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2 }),
+        minHeight: embedded ? 44 : 54,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 2,
         px: embedded ? 0 : 2,
         borderBottom: embedded ? "none" : "1px solid var(--color-soft-border)",
         backgroundColor: embedded ? "transparent" : "var(--color-surface)",
       }}
     >
-      {light ? (
-        <AiaBox sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
-          {onBack ? (
-            <AiaTooltip title={backLabel}>
-              <AiaIconButton
-                size="small"
-                aria-label={backLabel}
-                onClick={onBack}
-                sx={{ color: config.branding.colors.primary, "&:hover": { bgcolor: "rgba(15,23,42,0.06)" } }}
-              >
-                {/* The "East" arrow, turned to point left, has a longer line than the usual back arrow. */}
-                <EastRoundedIcon sx={{ fontSize: 24, transform: "rotate(180deg)" }} />
-              </AiaIconButton>
-            </AiaTooltip>
-          ) : null}
-        </AiaBox>
-      ) : null}
       <BuilderStepNav
-        centered={light}
         currentStep={currentStep}
         onStepChange={onStepChange}
-        tone={embedded && tone === "dark" ? "header" : "default"}
+        tone={embedded ? "header" : "default"}
       />
 
       <AiaBox
@@ -133,7 +95,7 @@ export default function BuilderContentHeader({
           justifyContent: "flex-end",
           gap: 1.25,
           flexShrink: 0,
-          ml: light ? 0 : 2,
+          ml: 2,
         }}
       >
         {statsPill}
@@ -142,8 +104,8 @@ export default function BuilderContentHeader({
             data-tour={TOUR_TARGETS.sttmNextButton}
             variant="outlined"
             rounded="sm"
-            size={actionSize}
-            customColor={actionStrokeColor}
+            size="large"
+            customColor={headerActionStrokeColor}
             endIcon={<EastRoundedIcon sx={{ fontSize: 14 }} />}
             onClick={onNext}
             disabled={nextDisabled}
@@ -156,8 +118,8 @@ export default function BuilderContentHeader({
             data-tour={TOUR_TARGETS.sttmNextButton}
             variant="outlined"
             rounded="sm"
-            size={actionSize}
-            customColor={actionStrokeColor}
+            size="large"
+            customColor={headerActionStrokeColor}
             endIcon={<EastRoundedIcon sx={{ fontSize: 14 }} />}
             onClick={onNext}
             sx={nextButtonSx}
@@ -169,8 +131,8 @@ export default function BuilderContentHeader({
             data-tour={TOUR_TARGETS.sttmSummaryPublishMapping}
             variant="outlined"
             rounded="sm"
-            size={actionSize}
-            customColor={actionStrokeColor}
+            size="large"
+            customColor={headerActionStrokeColor}
             endIcon={<PublishRoundedIcon sx={{ fontSize: 14 }} />}
             disabled={publishDisabled}
             onClick={onPublish}
