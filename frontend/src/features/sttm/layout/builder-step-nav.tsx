@@ -1,4 +1,5 @@
 "use client";
+import { useEffect, useRef, useState } from "react";
 import { AiaBox, AiaIcon } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
@@ -127,21 +128,61 @@ export function BuilderStepNav({
   tone = "default",
 }: BuilderStepNavProps) {
   const headerText = "var(--color-header-text)";
+  // A narrow header first shortens the labels with "…". If even the shortened
+  // labels do not fit, the other steps show only their number (compact).
+  const navRef = useRef<HTMLDivElement | null>(null);
+  const [compact, setCompact] = useState(false);
+  // The step bar width at which the shortened labels stopped fitting.
+  const compactBelowWidth = useRef(0);
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === "undefined") return;
+    const check = () => {
+      if (!compact) {
+        // A step whose contents are wider than its slot would overlap its neighbour.
+        const overflowing = Array.from(nav.children).some(
+          (step) => step.scrollWidth > step.clientWidth + 1,
+        );
+        if (overflowing) {
+          compactBelowWidth.current = nav.clientWidth;
+          setCompact(true);
+        }
+      } else if (nav.clientWidth > compactBelowWidth.current + 8) {
+        setCompact(false);
+      }
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [compact, currentStep]);
 
   return (
     <AiaBox
+      ref={navRef}
       data-tour={TOUR_TARGETS.sttmStepper}
-      sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}
+      // Takes the free space in the header, so its width is the room available.
+      sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0, flex: "1 1 0" }}
     >
       {BUILDER_STEPS.map((step, index) => {
         const active = currentStep === step.id;
         const completed = currentStep > step.id;
+        const showLabel = active || !compact;
 
         return (
-          <AiaBox key={step.id} sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+          <AiaBox
+            key={step.id}
+            // Labels shrink and end in "…" rather than spill over the next items;
+            // the current step shrinks least. Number-only steps never shrink.
+            sx={{
+              display: "flex", alignItems: "center", gap: 0.75, minWidth: 0,
+              flexShrink: compact ? (active ? 1 : 0) : active ? 0.25 : 1,
+            }}
+          >
             {index > 0 ? <StepSeparator tone={tone} /> : null}
             <AiaBox
               onClick={() => onStepChange?.(step.id)}
+              title={step.label}
               sx={{
                 display: "flex",
                 alignItems: "center",
@@ -167,13 +208,17 @@ export function BuilderStepNav({
                 completed={completed}
                 tone={tone}
               />
-              <AiaText
+              {showLabel ? <AiaText
                 sx={{
                   fontSize: "13px",
                   fontWeight: active ? 600 : 400,
                   letterSpacing: "0.25px",
                   lineHeight: 1.2,
                   whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  // Keep a few letters before the "…" so each step stays recognisable.
+                  minWidth: "3.2em",
                   color:
                     tone === "header"
                       ? headerText
@@ -186,7 +231,7 @@ export function BuilderStepNav({
                 }}
               >
                 {step.label}
-              </AiaText>
+              </AiaText> : null}
             </AiaBox>
           </AiaBox>
         );
