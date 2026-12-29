@@ -2,7 +2,6 @@
 
 import { Suspense } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import AppHeader from "./app-header";
 import AppShell from "./app-shell";
 import {
   resolveAppNavItem,
@@ -11,22 +10,17 @@ import {
 
 type AppShellGateProps = {
   children: React.ReactNode;
-  /** False on screens that show no header (e.g. sign-in). */
-  showHeader?: boolean;
 };
 
-function AppShellGateContent({ children, showHeader = true }: AppShellGateProps) {
+function AppShellGateContent({ children }: AppShellGateProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
   if (!shouldShowAppSidebar(pathname)) {
     return (
-      <>
-        {showHeader ? <AppHeader /> : null}
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {children}
-        </div>
-      </>
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+        {children}
+      </div>
     );
   }
 
@@ -37,17 +31,16 @@ function AppShellGateContent({ children, showHeader = true }: AppShellGateProps)
     <AppShell
       activeNav={resolveAppNavItem(pathname)}
       initialNewMappingOpen={initialNewMappingOpen}
-      header={showHeader ? <AppHeader besideSidebar /> : null}
     >
       {children}
     </AppShell>
   );
 }
 
-export default function AppShellGate({ children, showHeader = true }: AppShellGateProps) {
+export default function AppShellGate({ children }: AppShellGateProps) {
   return (
     <Suspense fallback={children}>
-      <AppShellGateContent showHeader={showHeader}>{children}</AppShellGateContent>
+      <AppShellGateContent>{children}</AppShellGateContent>
     </Suspense>
   );
 }

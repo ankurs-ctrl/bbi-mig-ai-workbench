@@ -1,9 +1,8 @@
 "use client";
-import { AiaBox, AiaButton, AiaIconButton, AiaTooltip } from '@/components/ui';
+import { AiaBox, AiaIconButton, AiaTooltip } from '@/components/ui';
 import { AiaText } from '@/components/ui/aia-text';
 
 import { useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -12,7 +11,6 @@ import {
   AutoAwesomeRoundedIcon,
   DashboardRoundedIcon,
   FolderRoundedIcon,
-  HelpOutlineOutlinedIcon,
   KeyboardDoubleArrowLeftRoundedIcon,
   KeyboardDoubleArrowRightRoundedIcon,
   QuizRoundedIcon,
@@ -23,18 +21,6 @@ import { APP_NAV_ROUTES, resolveAppNavItem } from "./app-sidebar-types";
 import { useAppSidebar } from "./app-sidebar-context";
 import { SIDEBAR_NAV_TOKENS } from "@/config/sidebar-nav-tokens";
 import { TOUR_TARGETS } from "@/features/tour/constants/tour-targets";
-import { useTour } from "@/features/tour/engine";
-import { CLIENT_CONFIG as config } from "@/config/client.config";
-import UserProfileMenu from "./user-profile-menu";
-import { useSignedInStatus } from "./use-signed-in-status";
-import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
-import { refreshAllWorkbenchData } from "@/services/workbenchCacheService";
-
-/** Reload every list and cached copy from the server, then reload the page. */
-function refreshAllData() {
-  refreshAllWorkbenchData();
-  window.location.reload();
-}
 
 export const EXPANDED_APP_SIDEBAR_WIDTH = 260;
 export const COLLAPSED_APP_SIDEBAR_WIDTH = 70;
@@ -193,8 +179,6 @@ export default function AppSidebar({
   const router = useRouter();
   const pathname = usePathname();
   const { collapsed, setCollapsed, hydrated } = useAppSidebar();
-  const tour = useTour();
-  const signedInStatus = useSignedInStatus();
   const [isNewMappingOpen, setIsNewMappingOpen] = useState(initialNewMappingOpen);
 
   const currentNav = activeNav ?? resolveAppNavItem(pathname);
@@ -219,94 +203,6 @@ export default function AppSidebar({
           overflow: "hidden",
         }}
       >
-        {/* App logo and name on white, centred. Expanded: the logo on top, the name below it,
-            so the section grows taller than the old header row. */}
-        <AiaBox
-          sx={{
-            height: displayCollapsed ? "var(--aia-header-height)" : "auto",
-            minHeight: "var(--aia-header-height)",
-            py: displayCollapsed ? 0 : 1.5,
-            flexShrink: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            px: displayCollapsed ? 0 : 2.5,
-            backgroundColor: "#FFFFFF",
-            color: config.branding.colors.primary,
-            borderBottom: "1px solid #EEF2F7",
-            width: "100%",
-          }}
-        >
-          <Link
-            href="/dashboard"
-            aria-label="AIA Migration Workbench home"
-            style={{
-              display: "flex",
-              flexDirection: displayCollapsed ? "row" : "column",
-              alignItems: "center",
-              gap: 8,
-              minWidth: 0,
-              textDecoration: "none",
-              color: "inherit",
-            }}
-          >
-            <Image
-              src={config.branding.logo.dark || config.branding.logo.light}
-              alt="STTM Builder Logo"
-              width={displayCollapsed ? 34 : 60}
-              height={displayCollapsed ? 34 : 60}
-              className="object-contain"
-              style={{ flexShrink: 0 }}
-            />
-            {/* The name as a logo: a large, light-weight "AIA" spanning two rows on the left, with
-                "MIGRATION" and "WORKBENCH" in small spaced capitals stacked beside it, all in the same soft grey. */}
-            {displayCollapsed ? null : (
-              <AiaBox
-                aria-label="AIA Migration Workbench"
-                sx={{
-                  display: "grid",
-                  gridTemplateColumns: "auto auto",
-                  gridTemplateRows: "auto auto",
-                  columnGap: 1,
-                  alignItems: "center",
-                  minWidth: 0,
-                }}
-              >
-                <AiaText
-                  aria-hidden
-                  sx={{
-                    gridRow: "1 / span 2",
-                    color: "#64748B",
-                    fontSize: "1.9rem",
-                    fontWeight: 300,
-                    lineHeight: 1,
-                    letterSpacing: "0.02em",
-                  }}
-                >
-                  AIA
-                </AiaText>
-                {["Migration", "Workbench"].map((word) => (
-                  <AiaText
-                    key={word}
-                    aria-hidden
-                    sx={{
-                      color: "#64748B",
-                      fontSize: "0.72rem",
-                      fontWeight: 700,
-                      letterSpacing: "0.2em",
-                      lineHeight: 1.35,
-                      textTransform: "uppercase",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {word}
-                  </AiaText>
-                ))}
-              </AiaBox>
-            )}
-          </Link>
-        </AiaBox>
-
         <AiaBox
           sx={{
             flex: 1,
@@ -320,9 +216,8 @@ export default function AppSidebar({
             width: "100%",
           }}
         >
-          {/* The screen links show only once the app has confirmed the session. */}
           <AiaBox className="flex flex-col gap-1" sx={{ width: "100%" }}>
-            {signedInStatus !== "signed-in" ? null : navItems.map((item) => (
+            {navItems.map((item) => (
               <SidebarNavItem
                 key={item.label}
                 href={item.href}
@@ -335,82 +230,6 @@ export default function AppSidebar({
           </AiaBox>
 
         </AiaBox>
-
-        {/* Refresh, Tour Guide and the signed-in user, right above the collapse button.
-            Shown only once the app has confirmed the session; a signed-in user without
-            permission still gets the profile, so Logout stays reachable. */}
-        {signedInStatus === "signed-in" || signedInStatus === "no-access" ? (
-        <AiaBox
-          sx={{
-            px: displayCollapsed ? 0 : 1.5,
-            py: 1.25,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: displayCollapsed ? "center" : "stretch",
-            gap: 1,
-            width: "100%",
-            flexShrink: 0,
-            borderTop: "1px solid #EEF2F7",
-          }}
-        >
-          {signedInStatus === "signed-in" ? (
-          <>
-          {displayCollapsed ? (
-            <AiaTooltip title="Refresh all Workbench data" placement="right" arrow>
-              <AiaIconButton
-                aria-label="Refresh all Workbench data"
-                onClick={refreshAllData}
-                sx={{ ...sidebarToggleButtonSx, width: 36, height: 36, borderRadius: "10px" }}
-              >
-                <RefreshRoundedIcon sx={{ fontSize: 19 }} />
-              </AiaIconButton>
-            </AiaTooltip>
-          ) : (
-            <AiaTooltip title="Reload all projects and mappings from the server" placement="right" arrow>
-              <AiaButton
-                variant="outlined"
-                size="medium"
-                aria-label="Refresh all Workbench data"
-                startIcon={<RefreshRoundedIcon sx={{ fontSize: 18 }} />}
-                onClick={refreshAllData}
-                sx={{ textTransform: "none", fontWeight: 600, justifyContent: "center" }}
-              >
-                Refresh
-              </AiaButton>
-            </AiaTooltip>
-          )}
-          {displayCollapsed ? (
-            <AiaTooltip title="Tour Guide" placement="right" arrow>
-              <AiaIconButton
-                aria-label="Start tour guide"
-                onClick={() => tour.startTourForPath(pathname)}
-                sx={{ ...sidebarToggleButtonSx, width: 36, height: 36, borderRadius: "10px" }}
-              >
-                <HelpOutlineOutlinedIcon sx={{ fontSize: 19 }} />
-              </AiaIconButton>
-            </AiaTooltip>
-          ) : (
-            <AiaButton
-              variant="outlined"
-              size="medium"
-              aria-label="Start tour guide"
-              startIcon={<HelpOutlineOutlinedIcon sx={{ fontSize: 18 }} />}
-              onClick={() => tour.startTourForPath(pathname)}
-              sx={{ textTransform: "none", fontWeight: 600, justifyContent: "center" }}
-            >
-              Tour Guide
-            </AiaButton>
-          )}
-          {/* A line between Tour Guide and the signed-in user. */}
-          <AiaBox
-            aria-hidden
-            sx={{ alignSelf: "stretch", borderTop: "1px solid #EEF2F7", mx: displayCollapsed ? 1.5 : 0 }}
-          />
-          </>
-          ) : null}
-          <UserProfileMenu variant="sidebar" collapsed={displayCollapsed} />
-        </AiaBox>
-        ) : null}
 
         <AiaBox
           sx={{

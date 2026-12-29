@@ -15,15 +15,12 @@ import type { AppNavItem } from "./app-sidebar-types";
 type AppShellProps = {
   activeNav?: AppNavItem;
   initialNewMappingOpen?: boolean;
-  /** Shown above the screen, to the right of the full-height sidebar. */
-  header?: React.ReactNode;
   children: React.ReactNode;
 };
 
 export default function AppShell({
   activeNav,
   initialNewMappingOpen = false,
-  header,
   children,
 }: AppShellProps) {
   const pathname = usePathname();
@@ -70,18 +67,6 @@ export default function AppShell({
       }}
     >
       <AppSidebar activeNav={activeNav} initialNewMappingOpen={initialNewMappingOpen} />
-      {/* The header starts beside the sidebar; the screen fills the rest. */}
-      <AiaBox
-        sx={{
-          flex: 1,
-          minWidth: 0,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-        }}
-      >
-      {header}
       <AiaBox
         ref={workspaceRef}
         sx={{
@@ -131,7 +116,6 @@ export default function AppShell({
             {isOpen ? <AiChatSidebarPanel /> : <AiChatRailTab />}
           </>
         )}
-      </AiaBox>
       </AiaBox>
     </AiaBox>
   );
