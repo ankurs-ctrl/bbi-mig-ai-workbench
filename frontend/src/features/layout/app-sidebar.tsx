@@ -210,7 +210,8 @@ export default function AppSidebar({
           overflow: "hidden",
         }}
       >
-        {/* App logo and name, level with the header beside the sidebar. */}
+        {/* App logo and name, level with the header beside the sidebar and in the
+            header's colours, so the two read as one dark band across the top. */}
         <AiaBox
           sx={{
             height: "var(--aia-header-height)",
@@ -220,7 +221,9 @@ export default function AppSidebar({
             alignItems: "center",
             justifyContent: displayCollapsed ? "center" : "flex-start",
             px: displayCollapsed ? 0 : 2.5,
-            borderBottom: "1px solid #EEF2F7",
+            backgroundColor: "var(--aia-header-bgColor)",
+            color: "var(--color-header-text)",
+            borderBottom: "1px solid var(--aia-border-color)",
             width: "100%",
           }}
         >
@@ -241,7 +244,7 @@ export default function AppSidebar({
               <AiaText
                 sx={{
                   ...SUBTITLE_SX,
-                  color: "#0F172A",
+                  color: "var(--color-header-text)",
                   lineHeight: 1.25,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
