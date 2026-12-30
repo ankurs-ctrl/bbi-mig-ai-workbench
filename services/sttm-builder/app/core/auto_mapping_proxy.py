@@ -91,6 +91,15 @@ def _job_failure_error(exc, req, preparation_phases):
     if authored is not None:
         error = {"code": "AUTO_MAP_AUTHORED_SQL_INVALID", "message": str(authored),
                  "stage": "preparation", "invariant": authored.code, "trace_id": str(req.request_id)}
+    from app.core.exceptions import CteSourceInventoryError
+    inventory = next((item for item in chain if isinstance(item, CteSourceInventoryError)), None)
+    if inventory is not None:
+        # Names only, never SQL: the CTE and the table it reads are user-visible identifiers.
+        reads = f" reads {inventory.table_name}, which is not" if inventory.table_name else "'s tables are not all"
+        error = {"code": "AUTO_MAP_AUTHORED_SQL_INVALID",
+                 "message": f"The CTE {inventory.cte_name}{reads} recorded for it. "
+                            "Open the CTE in Select Tables, save it again, and retry.",
+                 "stage": "preparation", "invariant": "cte_source_inventory", "trace_id": str(req.request_id)}
     from app.core.automap_batch import _FastInvariantError
     if isinstance(exc, _FastInvariantError):
         error = {"code": "AUTO_MAP_PREPARATION_INVALID",
@@ -121,6 +130,8 @@ def _job_failure_error(exc, req, preparation_phases):
                             "Existing mappings were retained.",
                  "stage": "worker_transport", "measured_bytes": transport.measured_bytes,
                  "limit_bytes": transport.limit_bytes, "trace_id": str(req.request_id)}
+        if transport.largest_sections:
+            error["largest_sections"] = list(transport.largest_sections)
     return error
 
 
@@ -179,10 +190,24 @@ class _DelegatedHeaders(dict[str, str]):
 class AutoMappingTransportTooLargeError(AgentPayloadBudgetError):
     """The shared worker envelope, not the target-specific model prompt, is too large."""
 
-    def __init__(self, message: str, *, measured_bytes: int | None = None, limit_bytes: int | None = None):
+    def __init__(self, message: str, *, measured_bytes: int | None = None, limit_bytes: int | None = None,
+                 largest_sections: list[dict[str, Any]] | None = None):
         super().__init__(message)
         self.measured_bytes = measured_bytes
         self.limit_bytes = limit_bytes
+        self.largest_sections = largest_sections or []
+
+
+def _largest_transport_sections(raw: dict[str, Any], count: int = 5) -> list[dict[str, Any]]:
+    """Section names and sizes only, never content, so an overflow names its cause."""
+    def size(value: Any) -> int:
+        return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8"))
+    context = raw.get("context") if isinstance(raw.get("context"), dict) else {}
+    sections = [(f"context.{key}", size(value)) for key, value in context.items() if key != "workspace_context"]
+    workspace = context.get("workspace_context")
+    if isinstance(workspace, dict):
+        sections.extend((f"context.workspace_context.{key}", size(value)) for key, value in workspace.items())
+    return [{"section": name, "bytes": value} for name, value in sorted(sections, key=lambda item: -item[1])[:count]]
 
 
 class AutoMappingProxyClient:
@@ -3304,6 +3329,7 @@ class AutoMappingProxyClient:
                 f"limit {transport_limit} bytes). This is not the Cortex prompt limit; "
                 "splitting target columns does not reduce the shared context.",
                 measured_bytes=measured_bytes, limit_bytes=transport_limit,
+                largest_sections=_largest_transport_sections(raw),
             ) from exc
         budgeted = STTMBuilderEnvelopeRequest.model_validate(result.payload)
         if req.meta.get("_automap_fast_handoff") is not None:

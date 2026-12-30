@@ -1,6 +1,7 @@
 import type { MappingState } from '@/features/sttm/types/sttm.types';
+import { draftReviewState } from './mapping-review-model';
 
-export type ConfidenceGroupId = 'high' | 'medium' | 'low' | 'unmapped';
+export type ConfidenceGroupId = 'high' | 'medium' | 'low' | 'needs_check' | 'invalid' | 'unscored' | 'unmapped';
 
 export type ConfidenceGroupConfig = {
   id: ConfidenceGroupId;
@@ -13,7 +14,7 @@ export type ConfidenceGroupConfig = {
   badgeColor: string;
 };
 
-export const CONFIDENCE_GROUP_ORDER: ConfidenceGroupId[] = ['high', 'medium', 'low', 'unmapped'];
+export const CONFIDENCE_GROUP_ORDER: ConfidenceGroupId[] = ['high', 'medium', 'low', 'needs_check', 'invalid', 'unscored', 'unmapped'];
 
 export const CONFIDENCE_GROUP_CONFIG: Record<ConfidenceGroupId, ConfidenceGroupConfig> = {
   high: {
@@ -43,6 +44,36 @@ export const CONFIDENCE_GROUP_CONFIG: Record<ConfidenceGroupId, ConfidenceGroupC
     backgroundColor: '#fef2f2',
     dotColor: '#dc2626',
     titleColor: '#b91c1c',
+    badgeBackground: '#f1f5f9',
+    badgeColor: '#64748b',
+  },
+  needs_check: {
+    id: 'needs_check',
+    title: 'NEEDS CHECK',
+    rangeLabel: 'Draft · evidence not checked yet',
+    backgroundColor: '#fffbeb',
+    dotColor: '#d97706',
+    titleColor: '#92400e',
+    badgeBackground: '#f1f5f9',
+    badgeColor: '#64748b',
+  },
+  invalid: {
+    id: 'invalid',
+    title: 'INVALID',
+    rangeLabel: 'Draft · failed its checks',
+    backgroundColor: '#fef2f2',
+    dotColor: '#dc2626',
+    titleColor: '#991b1b',
+    badgeBackground: '#f1f5f9',
+    badgeColor: '#64748b',
+  },
+  unscored: {
+    id: 'unscored',
+    title: 'NOT SCORED',
+    rangeLabel: 'Mapped · no confidence score',
+    backgroundColor: '#f8fafc',
+    dotColor: '#64748b',
+    titleColor: '#334155',
     badgeBackground: '#f1f5f9',
     badgeColor: '#64748b',
   },
@@ -115,9 +146,15 @@ export function getConfidenceGroup(
       return 'unmapped';
     }
     const percent = normalizeConfidencePercent(mappingOrScore.confidenceScore);
+    // A full row carries its draft's check result; an invalid draft is not usable at any score.
+    const review = 'targetColumn' in mappingOrScore ? draftReviewState(mappingOrScore as MappingState) : null;
+    if (review === 'invalid' && mappingOrScore.status !== 'PROCESSING') {
+      return 'invalid';
+    }
     if (percent == null) {
-      // Rows waiting on Auto-map have no result yet.
-      return mappingOrScore.status === 'PROCESSING' ? 'unmapped' : 'low';
+      // Rows waiting on Auto-map have no result yet; a mapping without a score is not low confidence.
+      if (mappingOrScore.status === 'PROCESSING') return 'unmapped';
+      return review === 'needs_check' ? 'needs_check' : 'unscored';
     }
     if (percent >= 80) return 'high';
     if (percent >= 60) return 'medium';
@@ -127,7 +164,7 @@ export function getConfidenceGroup(
   void status;
   const percent = normalizeConfidencePercent(mappingOrScore);
   if (percent == null) {
-    return 'low';
+    return 'unscored';
   }
   if (percent >= 80) return 'high';
   if (percent >= 60) return 'medium';
@@ -184,8 +221,31 @@ export function countMappingsByConfidenceGroup(
       counts[group] += 1;
       return counts;
     },
-    { high: 0, medium: 0, low: 0, unmapped: 0 } satisfies Record<ConfidenceGroupId, number>,
+    { high: 0, medium: 0, low: 0, needs_check: 0, invalid: 0, unscored: 0, unmapped: 0 } satisfies Record<ConfidenceGroupId, number>,
   );
+}
+
+const EVIDENCE_LABELS = {
+  bindings: 'Sources found', definition: 'Definition checked', meaning: 'Meaning cited',
+  history: 'Past mappings', compatibility: 'Type and grain fit',
+} as const;
+
+export type ConfidenceBreakdown = { basis: string; parts: string[] };
+
+/** How a backend score was built, from its candidate's confidence provenance. */
+export function confidenceBreakdown(provenance: Record<string, unknown> | null | undefined): ConfidenceBreakdown | null {
+  const components = provenance?.components;
+  if (!components || typeof components !== 'object') return null;
+  const parts = Object.entries(EVIDENCE_LABELS).flatMap(([key, label]) => {
+    const part = (components as Record<string, { support?: unknown; applicable?: unknown }>)[key];
+    return part?.applicable && typeof part.support === 'number' ? [`${label} ${Math.round(part.support * 100)}%`] : [];
+  });
+  if (!parts.length) return null;
+  const source = provenance?.score_source;
+  const basis = source === 'model_with_backend_caps' ? 'AI score, limited by the checks'
+    : source === 'backend_evidence_fallback' ? 'Estimated from the checked evidence' : 'Checked evidence';
+  const cap = provenance?.cap;
+  return { basis: typeof cap === 'number' && cap < 1 ? `${basis}; capped at ${Math.round(cap * 100)}% until reviewed` : basis, parts };
 }
 
 /**

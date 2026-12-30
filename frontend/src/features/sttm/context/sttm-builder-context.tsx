@@ -2,7 +2,8 @@
 import { rowMappingStatus } from '../shared/row-validation-state';
 import { sourcePreparationSignature } from "../shared/validation-context";
 import { setSourceValidation } from "../store/sttm-builder-slice";
-import { selectSheetCandidate as selectSheetCandidateThunk, undoSheetSuggestion as undoSheetSuggestionAction, selectJoinReviewSources as selectJoinReviewSourcesAction, saveReviewedJoin as saveReviewedJoinAction } from "@/features/sttm/store/sttm-builder-slice";
+import { selectSheetCandidate as selectSheetCandidateThunk, undoSheetSuggestion as undoSheetSuggestionAction, selectJoinReviewSources as selectJoinReviewSourcesAction, saveReviewedJoin as saveReviewedJoinAction, sheetCandidateColumnCorrected } from "@/features/sttm/store/sttm-builder-slice";
+import { columnSuggestion, correctedCandidate, selectedRowCandidate } from "@/features/sttm/mapping/mapping-review-model";
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { usePathname } from "next/navigation";
@@ -84,6 +85,8 @@ import {
   type PersistedSttmBuilderSession,
   type SttmBuilderState,
   autoMapCompletionMessage,
+  autoMapBudgetSkippedCount,
+  autoMapBudgetSkipNotice,
 } from "@/features/sttm/store/sttm-builder-slice";
 import { autosaveSttm, getPostSaveJobStatus } from "@/services/projectService";
 import {
@@ -510,14 +513,16 @@ export function SttmBuilderProvider({
   }, [dispatch,store]);
   // Held here rather than in the slice so it is never persisted with the
   // workspace, and outlives the mapping page if the user navigates away.
+  // It belongs to the mapping that ran Auto-map and is shown only there.
   const [autoMapCompletionNotice, setAutoMapCompletionNotice] =
     useState<AutoMapCompletionNotice | null>(null);
   const latestAutoMapRequestRef=useRef<string|null>(null);
   const showAutoMapCompletionNotice = useCallback(
     (severity: AutoMapCompletionNotice["severity"], message: string, reviewCount = 0) => {
-      setAutoMapCompletionNotice({ id: Date.now(), severity, message, reviewCount });
+      const sttmId = store.getState().sttmBuilder.activeSttmId ?? null;
+      setAutoMapCompletionNotice({ id: Date.now(), severity, message, reviewCount, sttmId });
     },
-    [],
+    [store],
   );
   // Track last persisted state signatures to avoid redundant writes
   const backendBaselineIdentityRef = useRef<string | null>(null);
@@ -1762,7 +1767,7 @@ export function SttmBuilderProvider({
       autoMapGroupingEnabled: state.autoMapGroupingEnabled,
       pendingManualEditSnapshots: state.pendingManualEditSnapshots,
       autoMapBlockedByManualEdits: state.autoMapBlockedByManualEdits,
-      autoMapCompletionNotice,
+      autoMapCompletionNotice: autoMapCompletionNotice?.sttmId === state.activeSttmId ? autoMapCompletionNotice : null,
 
       // Chat
       chatMessages: state.chatMessages,
@@ -1910,8 +1915,13 @@ export function SttmBuilderProvider({
           // A null result means auto-map was skipped (no sources/target selected).
           if (!result) return;
           const issueCount = result.failedTargets.length;
-          const reviewCount = result.completion.newProposals + result.completion.replacementProposals;
-          const message = autoMapCompletionMessage(result.totalCount, result.completion);
+          const { needsCheck, invalid } = result.completion as { needsCheck?: number; invalid?: number };
+          // Drafts that did not pass the backend's checks are what still needs review.
+          const reviewCount = needsCheck !== undefined ? needsCheck + (invalid ?? 0)
+            : result.completion.newProposals + result.completion.replacementProposals;
+          // Targets skipped for size were never examined; say so instead of implying no match.
+          const message = autoMapCompletionMessage(result.totalCount, result.completion)
+            + autoMapBudgetSkipNotice(autoMapBudgetSkippedCount(result.autoMappingReview));
           showAutoMapCompletionNotice(
             issueCount > 0 || result.completion.unresolved > 0 || reviewCount > 0 ? "warning" : "success",
             message,
@@ -2105,6 +2115,17 @@ export function SttmBuilderProvider({
         dispatch(updateMappingAction({ id, updates, options })),
       selectSheetCandidate: async (mappingId, candidateId, confirm, validateOnly) => {
         await dispatch(selectSheetCandidateThunk({mappingId, candidateId, confirm, validateOnly})).unwrap();
+      },
+      applyColumnSuggestion: async (mappingId) => {
+        const row = store.getState().sttmBuilder.mappings.find(item => item.id === mappingId);
+        const fix = row ? columnSuggestion(row) : null;
+        const selected = row ? selectedRowCandidate(row) : undefined;
+        if (!fix || !selected) throw new Error("No column suggestion is available for this row.");
+        const candidate = correctedCandidate(selected, fix);
+        dispatch(sheetCandidateColumnCorrected({mappingId, candidate}));
+        // Apply as a draft (with undo), then check the corrected definition.
+        await dispatch(selectSheetCandidateThunk({mappingId, candidateId: candidate.candidate_id})).unwrap();
+        await dispatch(selectSheetCandidateThunk({mappingId, candidateId: candidate.candidate_id, validateOnly: true})).unwrap();
       },
       saveReviewedJoin: (join) => { dispatch(saveReviewedJoinAction(join)); },
       selectJoinReviewSources: (ids) => { dispatch(selectJoinReviewSourcesAction(ids)); },

@@ -1069,10 +1069,34 @@ class DerivedSourceService:
         parent_records: list[DerivedSourceRecord],
     ) -> list[TableRef]:
         seen: dict[str, TableRef] = {table.qualified_name.upper(): table for table in body.source_tables}
+        # Hand-written SQL can read tables that were never ticked in the editor.
+        for table in self._sql_physical_tables(body.sql_text):
+            seen.setdefault(table.qualified_name.upper(), table)
         for record in parent_records:
             for table in record.base_source_tables or record.source_tables:
                 seen[table.qualified_name.upper()] = table
         return [seen[key] for key in sorted(seen)]
+
+    @staticmethod
+    def _sql_physical_tables(sql_text: str) -> list[TableRef]:
+        """Fully qualified tables the SQL reads, including inside subqueries.
+
+        The SQL has already run as the caller, so these are tables the caller can
+        read. Names fold exactly as the Auto-map source-inventory check folds them.
+        """
+        from sqlglot.optimizer.scope import traverse_scope
+
+        from app.core.upload_reference_status import identifier_parts
+
+        tables: list[TableRef] = []
+        for scope in traverse_scope(sqlglot.parse_one(sql_text, read="snowflake")):
+            for _, source in scope.selected_sources.values():
+                if not isinstance(source, exp.Table):
+                    continue
+                parts = identifier_parts(".".join(part.sql(dialect="snowflake") for part in source.parts))
+                if len(parts) == 3:
+                    tables.append(TableRef(database=parts[0], schema=parts[1], table=parts[2]))
+        return tables
 
     @staticmethod
     def _lineage_depth(parent_records: list[DerivedSourceRecord]) -> int:

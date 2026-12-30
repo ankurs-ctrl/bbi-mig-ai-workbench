@@ -104,6 +104,15 @@ class SemanticAssetNotFoundError(NotFoundError):
     code = ErrorCode.SEMANTIC_ASSET_NOT_FOUND
 
 
+class CteSourceInventoryError(SemanticAssetNotFoundError):
+    """A selected CTE's SQL reads a table that is not recorded for that CTE."""
+
+    def __init__(self, message: str, *, cte_name: str, table_name: str | None = None) -> None:
+        super().__init__(message)
+        self.cte_name = cte_name
+        self.table_name = table_name
+
+
 class ContextPrecedentUnavailableError(InfrastructureError):
     """An explicitly linked mapping could not be loaded safely."""
 

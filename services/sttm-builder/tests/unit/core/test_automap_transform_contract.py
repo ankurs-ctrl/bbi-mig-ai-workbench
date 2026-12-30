@@ -72,6 +72,40 @@ def test_focused_pending_complex_selection_requires_final_expression(valid_expre
     assert final.result.mappings["NAME0"].source_attributes == ["a.X47"]
 
 
+def test_one_target_citing_a_missing_column_does_not_stop_the_rules_for_the_others():
+    from tests.unit.core.test_automap_retrieval import payload, service, ScriptedAgent
+    from app.schema.sttm_builder import AttributeMapping
+    value = payload(2, description_size=0)
+    value["context"]["learning_context"] = {}
+    req = STTMBuilderEnvelopeRequest.model_validate(value)
+    def complex_draft(dependencies):
+        return AttributeMapping(source_attributes=["a.X47"], source_dependencies=dependencies, confidence_score=.9,
+                                preprocessing_rule=None, preprocessing_rule_type="Custom", transformation_classification="complex")
+    response = STTMBuilderResponse.from_invocation(req, thread_id="test", parent_message_id=None, agent="SOURCE_MAPPING_AGENT",
+        result=SourceMappingResult(mappings={"NAME0": complex_draft(["a.X47"]), "NAME1": complex_draft(["a.X47", "a.LEGACY_ID__C"])}),
+        message="", status="completed")
+    instance = service(ScriptedAgent())
+    calls = []
+    def invoke(transform_req, **kwargs):
+        # The real invoke builds the rule writer's input before any model call.
+        instance.project_agent_payload(transform_req, instance._settings)
+        names = [item.target_attribute for item in transform_req.data.attributes]
+        calls.append(names)
+        rules = TransformationResult.model_validate({"rules": [{"target_attribute": name, "rule": "TRIM(a.X47)",
+            "source_dependencies": ["a.X47"]} for name in names]})
+        return STTMBuilderResponse.from_invocation(transform_req, thread_id="transform", parent_message_id=None,
+            agent="TRANSFORMATION_AGENT", result=rules, message="", status="completed")
+    instance.invoke = invoke
+    final = asyncio.run(instance._apply_complex_transformation_stage(req, response, governance_decision=None))
+    assert calls == [["NAME0"]]
+    assert final.result.mappings["NAME0"].preprocessing_rule == "TRIM(a.X47)"
+    assert final.result.mappings["NAME1"].transformation_classification == "unresolved"
+    assert "preparation failed" in final.result.mappings["NAME1"].unmatched_reason
+    assert [item["targets"] for item in final.meta["transformation_preparation_failures"]] == [["NAME1"]]
+    assert final.meta["transformation_preparation_failures"][0]["message"] == "Unknown transformation source column"
+    assert "transformation_preparation_diagnostic" not in final.meta
+
+
 def test_fast_specialist_never_falls_back_to_legacy_without_owning_runtime():
     from tests.unit.core.test_automap_fast_context import fast_payload
     from tests.unit.core.test_automap_fast_batch import service, FinalAgent

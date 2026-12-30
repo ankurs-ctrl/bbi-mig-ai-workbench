@@ -622,6 +622,86 @@ test('Auto-map rows retain the separate Unmapped band and sort confidence within
  assert.deepEqual(groups.sortMappingsByConfidenceGroups(rows).map(r=>r.id),['high','zero','mid','low','unknown']);
  assert.equal(JSON.stringify(rows),before);
 });
+test('a mapped row without a confidence score is Not scored, not Low confidence',()=>{
+ const groups=h.loadPure(path.resolve(__dirname,'../src/features/sttm/mapping/mapping-confidence-groups.ts'));
+ assert.equal(groups.getConfidenceGroup({confidenceScore:null,status:'MAPPED'}),'unscored');
+ assert.equal(groups.getConfidenceGroup({confidenceScore:0,status:'MAPPED'}),'low');
+ assert.equal(groups.getConfidenceGroup({confidenceScore:null,status:'PROCESSING'}),'unmapped');
+ assert.equal(groups.CONFIDENCE_GROUP_CONFIG.unscored.title,'NOT SCORED');
+ const rows=[{id:'unscored',confidenceScore:null,status:'MAPPED'},{id:'low',confidenceScore:.2,status:'MAPPED'},
+  {id:'unmapped',confidenceScore:null,status:'UNMAPPED'}].map((r,i)=>({...r,targetOrdinal:i,targetColumn:r.id}));
+ assert.deepEqual(groups.sortMappingsByConfidenceGroups(rows).map(r=>r.id),['low','unscored','unmapped']);
+ assert.deepEqual(groups.countMappingsByConfidenceGroup(rows),{high:0,medium:0,low:1,needs_check:0,invalid:0,unscored:1,unmapped:1});
+});
+test('an AI draft is grouped by its check result: Needs check, Invalid, or its score band',()=>{
+ const groups=h.loadPure(path.resolve(__dirname,'../src/features/sttm/mapping/mapping-confidence-groups.ts'));
+ const review=h.loadPure(path.resolve(__dirname,'../src/features/sttm/mapping/mapping-review-model.ts'));
+ const draft=(id,status,score=null,errors=[])=>({...h.blank(),id,targetColumn:id,status:'MAPPED',sourceColumns:['cte.MOBILE'],sourceColumn:'cte.MOBILE',
+  confidenceScore:score,selectedAiCandidateId:'c-'+id,aiCandidates:[{candidate_id:'c-'+id,source_attributes:['cte.MOBILE'],validation_status:status,validation_errors:errors}]});
+ const unchecked=draft('LASTNAME','unvalidated');
+ const invalid=draft('MOBILEPHONE','invalid',null,['Column mobilephone is not produced by relation derived_91cfc4f4f9ea. Available columns: MOBILE, FAX']);
+ const scored=draft('FIRSTNAME','valid',.82);
+ assert.equal(review.draftReviewState(unchecked),'needs_check');
+ assert.equal(review.draftReviewState(invalid),'invalid');
+ assert.equal(review.draftReviewState(scored),'checked');
+ assert.equal(review.draftReviewState({...unchecked,manuallySaved:true}),'manual');
+ assert.equal(groups.getConfidenceGroup(unchecked),'needs_check');
+ assert.equal(groups.getConfidenceGroup(invalid),'invalid');
+ assert.equal(groups.getConfidenceGroup({...invalid,confidenceScore:.49}),'invalid');
+ assert.equal(groups.getConfidenceGroup(scored),'high');
+ assert.equal(review.draftReviewReason(invalid),'Column mobilephone is not in derived_91cfc4f4f9ea.');
+ assert.equal(review.draftReviewReason(draft('RECORDTYPEID','invalid',null,['A complete transformation rule is required.'])),'Needs a transformation rule.');
+ assert.match(review.draftReviewReason(unchecked),/not checked yet/);
+ assert.equal(review.draftReviewReason(scored),null);
+ assert.deepEqual(groups.sortMappingsByConfidenceGroups([invalid,unchecked,scored]).map(r=>r.id),['FIRSTNAME','LASTNAME','MOBILEPHONE']);
+});
+test('a wrong column offers the backend suggestion, and its copy reads only the corrected column',()=>{
+ const review=h.loadPure(path.resolve(__dirname,'../src/features/sttm/mapping/mapping-review-model.ts'));
+ const error='Column mobilephone is not produced by relation derived_91cfc4f4f9ea. Did you mean MOBILE? Available columns: FAX, MOBILE';
+ const candidate={candidate_id:'c1',source_attributes:['cte.mobilephone'],source_dependencies:['cte.mobilephone'],
+  preprocessing_rule:"COALESCE(cte.mobilephone, cte.mobilephone_alt, 'mobilephone')",validation_status:'invalid',validation_errors:[error],
+  scoring_issues:[{code:'candidate_source',category:'source',severity:'error',message:error}],scoring_policy_version:'draft-caps-v1',confidence_score:0};
+ const row={...h.blank(),id:'r1',targetColumn:'MOBILEPHONE',status:'MAPPED',sourceColumns:['cte.mobilephone'],sourceColumn:'cte.mobilephone',
+  selectedAiCandidateId:'c1',aiCandidates:[candidate]};
+ const fix=review.columnSuggestion(row);
+ assert.deepEqual(fix,{column:'mobilephone',suggestion:'MOBILE'});
+ assert.equal(review.draftReviewReason(row),'Column mobilephone is not in derived_91cfc4f4f9ea. Did you mean MOBILE?');
+ const corrected=review.correctedCandidate(candidate,fix);
+ assert.equal(corrected.candidate_id,'repair:c1:MOBILE');
+ assert.deepEqual(corrected.source_attributes,['cte.MOBILE']);
+ assert.deepEqual(corrected.source_dependencies,['cte.MOBILE']);
+ // Other columns and string literals that merely start with the same text stay untouched.
+ assert.equal(corrected.preprocessing_rule,"COALESCE(cte.MOBILE, cte.mobilephone_alt, 'mobilephone')");
+ assert.equal(corrected.validation_status,'unvalidated');
+ assert.deepEqual(corrected.validation_errors,[]);
+ assert.equal(corrected.adjusted_confidence_score,null);
+ assert.equal(corrected.scoring_policy_version,'draft-caps-v1');
+ assert.equal(review.columnSuggestion({...row,aiCandidates:[{...candidate,validation_errors:['Column x is not produced by relation r. Available columns: A']}]}),null);
+});
+test('a CTE is named the same way whether a reference uses its alias or its relation id',()=>{
+ const review=h.loadPure(path.resolve(__dirname,'../src/features/sttm/mapping/mapping-review-model.ts'));
+ const catalog=review.reviewCatalog([],[{id:'derived_91cfc4f4f9ea',sourceName:'JimContacts_LocalTest',isSelected:true,queryScope:{name:'JimContacts_LocalTest'}}]);
+ assert.equal(catalog.display(`${catalog.nodes[0].alias}.LegacyCRMID`),'JimContacts_LocalTest.LEGACYCRMID');
+ assert.equal(catalog.display('derived_91cfc4f4f9ea.LegacyCRMID'),'JimContacts_LocalTest.LEGACYCRMID');
+ assert.equal(catalog.display('Column x is not in derived_91cfc4f4f9ea.'),'Column x is not in JimContacts_LocalTest.');
+ // A physical table that merely shares the text is not renamed.
+ assert.equal(catalog.display('other_table.LegacyCRMID'),'other_table.LegacyCRMID');
+});
+test('a backend score explains how it was built',()=>{
+ const groups=h.loadPure(path.resolve(__dirname,'../src/features/sttm/mapping/mapping-confidence-groups.ts'));
+ const component=(support,applicable=true)=>({weight:.2,support,applicable});
+ const breakdown=groups.confidenceBreakdown({score_source:'backend_evidence_fallback',cap:.79,components:{
+  meaning:component(.5),bindings:component(1),definition:component(1),history:component(null,false),compatibility:component(.5)}});
+ assert.equal(breakdown.basis,'Estimated from the checked evidence; capped at 79% until reviewed');
+ assert.deepEqual(breakdown.parts,['Sources found 100%','Definition checked 100%','Meaning cited 50%','Type and grain fit 50%']);
+ assert.equal(groups.confidenceBreakdown({score_source:'model_with_backend_caps',cap:1,components:{bindings:component(1)}}).basis,'AI score, limited by the checks');
+ assert.equal(groups.confidenceBreakdown(null),null);
+ assert.equal(groups.confidenceBreakdown({components:{}}),null);
+});
+test('the Auto-map completion toast says how many targets were skipped for size',()=>{
+ const provider=fs.readFileSync(path.resolve(__dirname,'../src/features/sttm/context/sttm-builder-context.tsx'),'utf8');
+ assert.match(provider,/autoMapCompletionMessage\(result\.totalCount, result\.completion\)\s*\+ autoMapBudgetSkipNotice\(autoMapBudgetSkippedCount\(result\.autoMappingReview\)\)/);
+});
 test('business Suggestions contain only explicit model recommendations, retaining technical diagnostics',()=>{
  const row={...h.blank(),status:'UNMAPPED',unmatchedReason:'Source binding does not exist in the current selectable graph',
   draftIssues:[{message:'Source binding does not exist in the current selectable graph'}],

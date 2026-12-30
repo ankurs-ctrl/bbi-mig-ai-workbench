@@ -30,6 +30,12 @@ def test_target_keys_follow_snowflake_identifier_case_rules():
         target_identifier_key('"unterminated')
 
 
+def test_bare_target_column_with_a_space_keys_as_its_quoted_name():
+    from app.core.automap_batching import target_identifier_key
+    assert target_identifier_key("Import Notes") == "Import Notes"
+    assert target_identifier_key("Import Notes") == target_identifier_key('"Import Notes"')
+
+
 def test_case_varied_workspace_rows_supply_dependency_overlap():
     value = payload(4, description_size=0)
     value["context"].pop("learning_context")

@@ -773,6 +773,8 @@ function normalizeTargetKey(value: string) {
   // Same Snowflake resolution rule as the backend's canonical target binding.
   // Preserve quoted case and quoted dots; display names are never rewritten.
   const text = value.trim();
+  // A bare column name such as `Import Notes` is not SQL: it names a quoted column.
+  if (text && !/[".]/.test(text) && !/^[A-Za-z_][A-Za-z0-9_$]*$/.test(text)) return `"${text}"`;
   const parts: string[] = [];
   let offset = 0;
   while (offset < text.length) {
@@ -1679,6 +1681,10 @@ export function autoMapCompletionCounts(state: SttmBuilderState, targetNames: st
   }
   const count = (outcome: string) => current.filter(row => row.aiGeneration?.outcome === outcome).length;
   const supported = current.filter(row => row.aiGeneration?.supportedProposal).length;
+  // Drafts written into rows, split by whether the backend's checks approved them.
+  const applied = current.filter(row => ["applied", "replaced", "unchanged"].includes(row.aiGeneration?.outcome ?? ""));
+  const checked = applied.some(row => row.aiGeneration?.validationStatus !== undefined);
+  const byCheck = (status: string) => applied.filter(row => row.aiGeneration?.validationStatus === status).length;
   return {
     requested: targetNames.length,
     processed: current.length,
@@ -1687,6 +1693,7 @@ export function autoMapCompletionCounts(state: SttmBuilderState, targetNames: st
     replaced: count("replaced"),
     unchanged: count("unchanged"),
     heldForEdits: count("held"),
+    ...(checked ? {approved: byCheck("valid"), needsCheck: byCheck("unvalidated"), invalid: byCheck("invalid")} : {}),
     withoutSupportedProposal: targetNames.length - supported,
     newProposals: current.filter(row => row.aiGeneration?.supportedProposal && !autoMapHasDefinition(original(row.id) ?? {} as MappingState)).length,
     replacementProposals: current.filter(row => row.aiGeneration?.supportedProposal && autoMapHasDefinition(original(row.id) ?? {} as MappingState)).length,
@@ -1699,11 +1706,19 @@ export function autoMapCompletionCounts(state: SttmBuilderState, targetNames: st
 export function autoMapCompletionMessage(total: number, counts: {
   newMappings: number; newProposals: number; replacementProposals: number; preservedDefinitions: number; unresolved: number;
   replaced?: number; unchanged?: number; heldForEdits?: number; supportedProposals?: number;
+  approved?: number; needsCheck?: number; invalid?: number;
 }) {
   if (counts.replaced === undefined) {
   return `Auto-map processed ${total} targets: ${counts.newMappings} new mappings applied, ${counts.newProposals} new proposals, `
     + `${counts.replacementProposals} replacement proposals available, ${counts.preservedDefinitions} existing definitions retained, `
     + `${counts.unresolved} with no suggestion returned.`;
+  }
+  if (counts.approved !== undefined) {
+    const needsCheck = counts.needsCheck ?? 0, invalid = counts.invalid ?? 0;
+    return `Auto-map processed ${total} targets: ${counts.approved} approved, ${needsCheck + invalid} drafts to review `
+      + `(${needsCheck} need a check, ${invalid} invalid), ${counts.unresolved} without a supported proposal; `
+      + `${counts.replaced ?? 0} definitions replaced, ${counts.unchanged ?? 0} reevaluated and unchanged, `
+      + `${counts.heldForEdits ?? 0} held for your edits.`;
   }
   return `Auto-map processed ${total} targets: ${counts.newMappings} new mappings applied, ${counts.replaced ?? 0} definitions replaced, `
     + `${counts.unchanged ?? 0} reevaluated and unchanged, ${counts.heldForEdits ?? 0} held for your edits, `
@@ -3021,7 +3036,8 @@ function applyAutoMapResponseToState(
       const selected = fresh.find(candidate => concreteCandidate(candidate) && candidatePolicyCompatible(candidate));
       mapping.aiGeneration = generationId ? {generationId, supportedProposal: Boolean(selected), outcome: protectedDefinition ? "held"
         : !selected ? "unsupported" : definitionKey(original, reviewCatalog(state.sources, state.derivedSources)) === definitionKey(selected, reviewCatalog(state.sources, state.derivedSources))
-          ? "unchanged" : autoMapHasDefinition(original) ? "replaced" : "applied"} : null;
+          ? "unchanged" : autoMapHasDefinition(original) ? "replaced" : "applied",
+        validationStatus: selected && !protectedDefinition ? selected.validation_status : null} : null;
       if (protectedDefinition) {
         const diagnostic = preservedDiagnostic(mapping.targetColumn);
         restoreAutoMapStatus(state, mapping, diagnostic ? diagnostic.status === "definition_preserved" : undefined);
@@ -5736,6 +5752,14 @@ export const sttmBuilderSlice = createSlice({
         state.compiledMappingContextHash = null;
       }
     },
+    sheetCandidateColumnCorrected: (state, action: PayloadAction<{mappingId: string; candidate: AutoMapCandidate}>) => {
+      // Offers the corrected copy as one more candidate; applying it still goes through selection and checks.
+      const row = state.mappings.find(item => item.id === action.payload.mappingId);
+      if (!row || state.mappingLoading) return;
+      if (!row.aiCandidates?.some(item => item.candidate_id === action.payload.candidate.candidate_id)) {
+        row.aiCandidates = [...(row.aiCandidates ?? []), action.payload.candidate];
+      }
+    },
     undoSheetSuggestion: (state, action: PayloadAction<string>) => {
       const row = state.mappings.find(item => item.id === action.payload);
       if (!row?.aiUndoSnapshot || state.mappingLoading) return;
@@ -7896,6 +7920,7 @@ export const {
   selectJoinReviewSources,
   saveReviewedJoin,
   sheetCandidateInvalidated,
+  sheetCandidateColumnCorrected,
   undoSheetSuggestion,
   initializeMappings,
   ensureTargetMappings,

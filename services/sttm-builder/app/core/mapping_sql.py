@@ -51,6 +51,33 @@ from app.core.cortex_completion import CortexCompletionUnavailable, complete_tex
 
 logger = logging.getLogger(__name__)
 
+
+def suggested_column(name: str, available) -> str | None:
+    """One clear existing column for a mistyped name; ambiguous or distant names get no suggestion."""
+    def key(value):
+        return re.sub(r"[^A-Z0-9]", "", str(value).upper())
+    wanted = key(name)
+    if len(wanted) < 4:
+        return None
+    same = [column for column in available if key(column) == wanted]
+    if len(same) == 1:
+        return same[0]
+    contained = [column for column in available if len(key(column)) >= 4
+                 and (key(column) in wanted or wanted in key(column))]
+    return contained[0] if len(contained) == 1 else None
+
+
+class UnknownRelationColumnError(ValueError):
+    """A mapping reads a column its relation does not produce."""
+
+    def __init__(self, column: str, relation_id: str, available):
+        self.column, self.relation_id = column, relation_id
+        self.available = sorted(available)
+        self.suggestion = suggested_column(column, self.available)
+        hint = f"Did you mean {self.suggestion}? " if self.suggestion else ""
+        super().__init__(f"Column {column} is not produced by relation {relation_id}. {hint}"
+                         f"Available columns: {', '.join(self.available)}")
+
 # Snowflake reserved keywords; a readable relation name must not be one of them.
 _SQL_RESERVED_WORDS = frozenset("""
 ACCOUNT ALL ALTER AND ANY AS BETWEEN BY CASE CAST CHECK COLUMN CONNECT CONNECTION CONSTRAINT CREATE CROSS
@@ -2387,10 +2414,7 @@ class MappingSqlService:
                 select = statement if isinstance(statement, exp.Select) else statement.find(exp.Select)
                 exact_names = {item.alias_or_name for item in select.expressions} if select else set()
             if (column.name not in exact_names if quoted else column.name.upper() not in available):
-                raise ValueError(
-                    f"Column {column.name} is not produced by relation {node.relation_id}. "
-                    f"Available columns: {', '.join(sorted(available))}"
-                )
+                raise UnknownRelationColumnError(column.name, node.relation_id, available)
 
         # Bare function labels parse as columns. Check unqualified references
         # when every relation supplies an output contract.

@@ -170,6 +170,24 @@ def test_preparation_and_exposed_values_cannot_mutate_input_or_exact_snapshot():
         prepared.registry.generation = "mutated"
 
 
+def test_target_history_in_global_context_covers_only_this_batch_targets():
+    value = payload()
+    value["context"]["semantic_context"][0]["semantic_model"]["historical_semantics"] = {
+        "description": "Prior table description kept whole",
+        "attributes": [{"name": "Target.ID", "business_meaning": "Prior note for this batch target"},
+                       {"name": "OTHER_TARGET", "business_meaning": "Prior note for another batch"},
+                       {"name": "Import Notes", "business_meaning": "Prior note with a spaced name"}]}
+    prepared = prepare(value)
+    capsule = next(record.body for record in prepared.global_records if record.kind == "target_table_semantics")
+    text = json.dumps(capsule)
+    assert "Prior note for this batch target" in text and "Prior table description kept whole" in text
+    assert "Prior note for another batch" not in text and "Prior note with a spaced name" not in text
+    # The batch's own target keeps its note even when its name needs quoting.
+    value["data"]["attributes"].append({"target_attribute": "Import Notes", "target_data_type": "TEXT"})
+    capsule = next(record.body for record in prepare(value).global_records if record.kind == "target_table_semantics")
+    assert "Prior note with a spaced name" in json.dumps(capsule)
+
+
 def test_all_context_fields_accounted_and_required_content_global():
     value = payload()
     prepared = prepare(value)

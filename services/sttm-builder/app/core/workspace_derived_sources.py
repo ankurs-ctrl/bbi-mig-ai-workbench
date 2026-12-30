@@ -9,7 +9,7 @@ from sqlglot import exp, parse_one
 from sqlglot.optimizer.scope import traverse_scope
 
 from app.core.derived_source import DerivedSourceService
-from app.core.exceptions import SemanticAssetNotFoundError
+from app.core.exceptions import CteSourceInventoryError, SemanticAssetNotFoundError
 from app.core.query_scope_contract import editable_scope_contract
 from app.core.upload_reference_status import identifier_parts
 from app.schema.common import TableRef
@@ -32,7 +32,8 @@ def workspace_derived_record(item: WorkspaceDerivedSourceRef, project_id: str | 
             if len(parts) == 3:
                 tables.append(TableRef(database=parts[0], schema=parts[1], table=parts[2]))
     if not tables:
-        raise SemanticAssetNotFoundError(f"Selected CTE {item.id} has no complete physical source inventory.")
+        raise CteSourceInventoryError(f"Selected CTE {item.id} has no complete physical source inventory.",
+                                      cte_name=item.name or item.id)
     inventory = {(table.database, table.schema, table.table) for table in tables}
     parsed_sql = parse_one(sql, read="snowflake")
     # `sql` is a self-contained, standalone-executable statement: when this item
@@ -59,8 +60,9 @@ def workspace_derived_record(item: WorkspaceDerivedSourceRef, project_id: str | 
             parts = identifier_parts(".".join(part.sql(dialect="snowflake") for part in relation.parts))
             matches = [table for table in inventory if parts and table[-len(parts):] == parts]
             if len(matches) != 1:
-                raise SemanticAssetNotFoundError(
-                    f"CTE {item.id} contains a physical relation outside or ambiguous in its source inventory: {relation.name}"
+                raise CteSourceInventoryError(
+                    f"CTE {item.id} contains a physical relation outside or ambiguous in its source inventory: {relation.name}",
+                    cte_name=name, table_name=relation.name,
                 )
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     projection = dict(payload.get("semantic_projection") or {})

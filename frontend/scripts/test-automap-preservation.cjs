@@ -21,7 +21,13 @@ const functions = (ast, names) => names.map(name => {
   assert.ok(declaration, name);
   return declaration.getText(ast).replace(/^export\s+/, '');
 }).join('\n');
-const helperNames = ['autoMapTargetBindingId', 'autoMapCompletionCounts', 'autoMapCompletionMessage', 'autoMapReviewIsApplicable', 'autoMapReviewFromRun', 'autoMapRetryPlan', 'autoMapTargetOutcomeCodes', 'autoMapReviewValueProofIsCurrent', 'autoMapRevisionHash', 'autoMapScope', 'autoMapHasDefinition', 'autoMapSourceInputs', 'autoMapSharedInputs', 'autoMapInputsMatch', 'autoMapReviewIsCurrent', 'autoMapValuesSignature', 'stablePreparedContextValue', 'compactPreparedContextHash', 'preparedWorkspaceSnapshot', 'normalizeTargetKey', 'targetKeyVariants', 'isStructuredSqlExpression', 'applyMappingSuggestion',
+const constants = (ast, names) => names.map(name => {
+  const declaration = ast.statements.find(node => ts.isVariableStatement(node)
+    && node.declarationList.declarations.some(item => item.name.getText(ast) === name));
+  assert.ok(declaration, name);
+  return declaration.getText(ast).replace(/^export\s+/, '');
+}).join('\n');
+const helperNames = ['autoMapTargetBindingId', 'autoMapBudgetSkippedCount', 'autoMapBudgetSkipNotice', 'autoMapCompletionCounts', 'autoMapCompletionMessage', 'autoMapReviewIsApplicable', 'autoMapReviewFromRun', 'autoMapRetryPlan', 'autoMapTargetOutcomeCodes', 'autoMapReviewValueProofIsCurrent', 'autoMapRevisionHash', 'autoMapScope', 'autoMapHasDefinition', 'autoMapSourceInputs', 'autoMapSharedInputs', 'autoMapInputsMatch', 'autoMapReviewIsCurrent', 'autoMapValuesSignature', 'stablePreparedContextValue', 'compactPreparedContextHash', 'preparedWorkspaceSnapshot', 'normalizeTargetKey', 'targetKeyVariants', 'isStructuredSqlExpression', 'applyMappingSuggestion',
   'extractSemanticViewNameFromStatus', 'normalizeSemanticContextItems', 'applyAutoMapResponseToState',
   'autoMapRecord', 'autoMapCount', 'extractAutoMapPreservation', 'autoMapInputSignature', 'autoMapRowIsEdited',
   'restoreAutoMapStatus', 'isCurrentAutoMapRun', 'cloneMappingSnapshot',
@@ -48,7 +54,7 @@ const reviewHelpers=loadPure(path.join(root,'features/sttm/mapping/mapping-revie
 const reviewSummary=loadPure(path.join(root,'features/sttm/mapping/mapping-review-summary.ts'));
 const selectionHelpers=loadPure(path.join(root,'features/sttm/shared/sttm-selection-utils.ts'));
 const selectedSources=state=>selectionHelpers.resolveSelectedSourceTables({...state,sources:state.sources??[],sourceDatabases:state.sourceDatabases??[]});
-const helpers = compile(`${functions(slice, helperNames)}; return {${helperNames.join(',')}};`, {
+const helpers = compile(`${constants(slice, ['AUTO_MAP_BUDGET_SKIP_PREFIX'])}; ${functions(slice, helperNames)}; return {${helperNames.join(',')}};`, {
   ...sheetModule.exports, ...reviewHelpers, ...reviewSummary, ...loadPure(path.join(root,'features/sttm/shared/row-validation-state.ts')), ...loadPure(path.join(root,'features/sttm/shared/validation-context.ts')), resolveSelectedSourceTables:selectedSources,
   sha256: require('@noble/hashes/sha256').sha256,
   isValuePlaceholder: value => typeof value === 'string' && /^\$\w+$/.test(value),
@@ -637,4 +643,19 @@ test('a reviewed scalar transformation can be staged without inventing source se
   }), true);
   assert.equal(row.expression, "COALESCE(src.NAME, 'Unknown')");
   assert.deepEqual(row.sourceColumns, []);
+});
+
+test('a target column with a space binds as its quoted name and normal names keep their binding', () => {
+  const table = 'FFP_HDP_DLAB_DB_DEV.AIA_WB_TARGET.BIZ_CONTACTS';
+  const binding = helpers.autoMapTargetBindingId(table, 'Import Notes');
+  assert.match(binding, /^tgt_[0-9a-f]{32}$/);
+  assert.equal(binding, helpers.autoMapTargetBindingId(table, '"Import Notes"'));
+  assert.equal(helpers.normalizeTargetKey('Import Notes'), '"Import Notes"');
+  // Plain names keep their identity: unquoted names still resolve case-insensitively.
+  assert.equal(helpers.normalizeTargetKey('legacy_id__c'), 'LEGACY_ID__C');
+  assert.equal(helpers.autoMapTargetBindingId(table, 'legacy_id__c'), helpers.autoMapTargetBindingId(table, 'LEGACY_ID__C'));
+  assert.equal(helpers.autoMapTargetBindingId(table, 'LEGACY_ID__C'), 'tgt_' + helpers.autoMapRevisionHash(
+    JSON.stringify([['FFP_HDP_DLAB_DB_DEV', 'AIA_WB_TARGET', 'BIZ_CONTACTS'], 'LEGACY_ID__C'])).slice(0, 32));
+  assert.notEqual(helpers.autoMapTargetBindingId(table, 'IMPORT_NOTES'), binding);
+  assert.ok(helpers.normalizeTargetKey('A.B C').startsWith('!invalid:'), 'qualified text is still parsed as SQL');
 });

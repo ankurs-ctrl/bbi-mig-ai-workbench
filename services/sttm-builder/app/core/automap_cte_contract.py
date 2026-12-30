@@ -175,7 +175,12 @@ def _hydrate_reused_ctes(req, named):
                 continue
             raise AuthoredSqlPreparationError("authored_cte_contract",
                                               _REUSED_CTE_UNAVAILABLE.format(name=node.original_cte_name))
-        if node.parent_relation_ids or scope.get("dependency_scope_ids"):
+        # An inline subquery is part of this definition; a named scope reference is another CTE.
+        relations = scope.get("relations")
+        named_dependencies = [relation for relation in relations or []
+                              if relation.get("source_scope_id")
+                              and not str(relation.get("sql") or "").lstrip().startswith("(")]
+        if node.parent_relation_ids or named_dependencies or (scope.get("dependency_scope_ids") and not relations):
             raise AuthoredSqlPreparationError("authored_cte_contract",
                                               _REUSED_CTE_DEPENDENCIES.format(name=node.original_cte_name))
         name = _identifier(node.original_cte_name).sql(dialect="snowflake")
