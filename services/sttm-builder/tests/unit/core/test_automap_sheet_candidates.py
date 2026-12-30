@@ -179,6 +179,34 @@ def test_unknown_original_remains_unknown_even_with_legacy_zero_on_reopen():
     assert revalidate(restored).result.mappings['NAME'] == first
 
 
+def test_only_a_checked_definition_without_a_model_number_gets_an_evidence_score():
+    from app.core.automap_row_candidates import score_candidate
+    valid = MappingCandidate(**option(confidence=0), validation_status='valid', original_confidence_score=None)
+    scored = score_candidate(valid, [], req=request())
+    provenance = scored.confidence_provenance
+    assert scored.confidence_policy_version == 'evidence-v1'
+    assert provenance['score_source'] == 'backend_evidence_fallback' and provenance['model_score'] is None
+    assert 0 < scored.adjusted_confidence_score == provenance['evidence_estimate'] < 1
+    assert provenance['components']['bindings']['support'] == 1.0
+    # Unchecked and invalid drafts still show no number.
+    for status in ('unvalidated', 'invalid'):
+        draft = MappingCandidate(**option(confidence=0), validation_status=status, original_confidence_score=None)
+        assert score_candidate(draft, [], req=request()).adjusted_confidence_score is None
+
+
+def test_a_checked_complex_rule_uses_its_rule_writer_score_within_the_caps():
+    from app.core.automap_row_candidates import score_candidate
+    from app.schema.sttm_builder import CandidateScoringIssue
+    rule = MappingCandidate(**option(confidence=0, preprocessing_rule='TRIM(src.NAME)', preprocessing_rule_type='Custom',
+        transformation_classification='complex'), validation_status='valid', original_confidence_score=None,
+        transformation_confidence_score=.92)
+    scored = score_candidate(rule, [], req=request())
+    assert scored.adjusted_confidence_score == .92
+    assert scored.confidence_provenance['score_source'] == 'model_with_backend_caps'
+    review = [CandidateScoringIssue(code='capture_evidence', category='evidence', severity='warning', message='Review')]
+    assert score_candidate(rule, review, req=request()).adjusted_confidence_score == .79
+
+
 @pytest.mark.parametrize('score', [.2, .99])
 def test_caps_use_strongest_issue_and_never_raise_original(score):
     from app.core.automap_row_candidates import score_candidate
@@ -397,7 +425,13 @@ def test_legacy_confidence_label_is_not_an_original_numeric_model_score():
     assert mapping.original_confidence_score is None
     scored = revalidate(mapping).result.mappings['NAME']
     assert scored.candidates[0].original_confidence_score is None
-    assert scored.candidates[0].adjusted_confidence_score is None
+    # A checked definition is scored from observed evidence, never from the legacy label's .9.
+    candidate = scored.candidates[0]
+    assert candidate.validation_status == 'valid'
+    assert candidate.confidence_policy_version == 'evidence-v1'
+    assert candidate.confidence_provenance['score_source'] == 'backend_evidence_fallback'
+    assert candidate.confidence_provenance['model_score'] is None
+    assert candidate.adjusted_confidence_score == candidate.confidence_provenance['evidence_estimate'] != .9
 
 
 def test_recorded_admission_retry_preserves_original_and_clears_resolved_issue():

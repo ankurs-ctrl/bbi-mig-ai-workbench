@@ -5,10 +5,51 @@ constructor. Public entrypoints still select policies and validate caller scope.
 """
 from app.schema.sttm_builder import STTMAgentRequestEnvelope
 
+# Per-row UI review history (candidates, undo copy, generation receipt). Autosave persists it;
+# it is never mapping evidence, so model inputs and the worker transport drop it.
+REVIEW_ONLY_ROW_FIELDS = ('ai_candidates', 'ai_suggestions', 'ai_undo_snapshot', 'ai_generation', 'validation_history')
+
+
+def frozen_protocol(meta):
+    """Frozen jobs keep their exact historical input and operation identities."""
+    meta = meta or {}
+    return meta.get('automap_packet_policy') == 'frozen-packets-v1' or meta.get('automap_rules_policy') == 'rules-v2'
+
+
+def _qualified(table):
+    if not isinstance(table, dict):
+        return None
+    parts = [table.get('database'), table.get('schema'), table.get('table')]
+    return '.'.join(str(part) for part in parts).upper() if all(parts) else None
+
+
+def _bindable_semantics(context):
+    """Tables read only inside a CTE are not mapping sources; the CTE item carries their meanings."""
+    items = context.get('semantic_context')
+    if not isinstance(items, list):
+        return
+    graph = context.get('relation_graph') or {}
+    bindable = {_qualified(node.get('table')) for node in graph.get('nodes') or [] if isinstance(node, dict)}
+    bindable.update(_qualified(table) for table in context.get('source_tables') or [])
+    bindable.add(_qualified(context.get('target_table')))
+    bindable.discard(None)
+    context['semantic_context'] = [item for item in items if not isinstance(item, dict)
+        or item.get('scope') == 'DERIVED_SOURCE' or _qualified(item.get('table')) in bindable
+        or _qualified(item.get('table')) is None]
+
 
 def source_planning_input(req):
     raw = STTMAgentRequestEnvelope.from_builder_request(req).model_dump(mode='json', exclude_none=True)
     modern = req.meta.get('automap_packet_policy') == 'frozen-packets-v1'
+    frozen = frozen_protocol(req.meta)
+    if not frozen:
+        _bindable_semantics(raw['context'])
+        for row in (raw['context'].get('workspace_context') or {}).get('mapping_rows') or []:
+            if not isinstance(row, dict):
+                continue
+            # Draft review history is persisted by autosave, not model evidence.
+            for field in REVIEW_ONLY_ROW_FIELDS:
+                row.pop(field, None)
     if modern:
         raw['meta'] = {key:req.meta[key] for key in ('automap_generation_policy','automap_rules_policy','automap_packet_policy') if key in req.meta}
     elif req.meta.get('automap_rules_policy') == 'rules-v2':
@@ -27,7 +68,7 @@ def source_planning_input(req):
     if isinstance(workspace.get('mapping_rows'), list):
         workspace['mapping_rows'] = [row for row in workspace['mapping_rows'] if requested(row.get('target_column'))]
     for row in workspace.get('mapping_rows') or []:
-        for field in ('ai_candidates','ai_suggestions','ai_undo_snapshot','ai_generation','validation_history'):
+        for field in REVIEW_ONLY_ROW_FIELDS:
             row.pop(field, None)
     from app.core.mapping_context import _targets
     requested_meanings = set().union(*(_targets({'target_column':name}) for name in names)) if names else set()

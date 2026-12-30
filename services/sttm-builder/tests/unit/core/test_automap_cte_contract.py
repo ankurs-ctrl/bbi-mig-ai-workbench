@@ -325,3 +325,37 @@ def test_unverifiable_reused_cte_reports_an_actionable_authored_sql_error(node, 
     with pytest.raises(AuthoredSqlPreparationError, match=message) as raised:
         hydrate_authored_cte_graph(reused_request(**node))
     assert raised.value.code == "authored_cte_contract"
+
+
+# Shape of a CTE written in the Select Tables editor (STTM 15401 JimContacts).
+_SUBQUERY_DEFINITION = (
+    "SELECT c.ID AS LegacyCRMID, oa.LINE1 AS OtherLine1, cn.ID AS ConnectedID FROM D.S.CONTACTS AS c "
+    "LEFT JOIN (SELECT ca.PARENTID, ca.LINE1 FROM D.S.ADDRESSES AS ca "
+    "QUALIFY ROW_NUMBER() OVER (PARTITION BY ca.PARENTID ORDER BY ca.CREATEDON) = 1) AS oa ON oa.PARENTID = c.ID "
+    "LEFT JOIN (SELECT DISTINCT cx.ID FROM D.S.CONNECTIONS AS cx) AS cn ON cn.ID = c.ID")
+
+
+def test_reused_cte_with_inline_subqueries_is_proved_not_treated_as_dependent():
+    from app.core.query_scope_contract import editable_scope_contract
+    scope = editable_scope_contract(_SUBQUERY_DEFINITION, "JimContacts")
+    assert len(scope["dependency_scope_ids"]) == 2  # the subqueries the old check mistook for CTEs
+    req = reused_request(relation_id="derived_db4838edc3a7", original_cte_name="JimContacts",
+                         sql_text=_SUBQUERY_DEFINITION, definition_sql=_SUBQUERY_DEFINITION, query_scope=scope,
+                         output_columns=[{"name": "LegacyCRMID"}, {"name": "OtherLine1"}, {"name": "ConnectedID"}])
+    hydrated = hydrate_authored_cte_graph(req)
+    node = hydrated.context.relation_graph.nodes[-1]
+    assert [column["name"] for column in node.output_columns] == ["LegacyCRMID", "OtherLine1", "ConnectedID"]
+    assert node.dependency_hash
+    assert hydrate_authored_cte_graph(hydrated).model_dump() == hydrated.model_dump()
+
+
+def test_reused_cte_reading_another_cte_by_name_still_requires_that_cte():
+    from app.core.query_scope_contract import editable_scope_contract
+    from app.core.sql_parser import AuthoredSqlPreparationError
+    sql = ("WITH Parent AS (SELECT a.ACCOUNTID AS X FROM D.S.ACCOUNTS AS a), "
+           "Child AS (SELECT p.X FROM Parent AS p) SELECT * FROM Child")
+    scope = editable_scope_contract(sql, "Child")
+    assert scope["name"] == "Child" and scope["dependency_scope_ids"]
+    with pytest.raises(AuthoredSqlPreparationError, match="depends on other CTEs"):
+        hydrate_authored_cte_graph(reused_request(original_cte_name="Child", sql_text=sql, definition_sql=scope["definition_sql"],
+                                                  query_scope=scope, output_columns=[{"name": "X"}]))

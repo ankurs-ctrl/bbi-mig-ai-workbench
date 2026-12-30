@@ -734,7 +734,22 @@ export function AddDerivedModal({
     }
     return true;
     } catch (error) {
-      if (sequence === hydrationSequence.current) setValidationState({ type: "error", message: getApiErrorMessage(error, "Unable to apply SQL to the builder.") });
+      if (sequence !== hydrationSequence.current) return false;
+      const message = getApiErrorMessage(error, "Unable to apply SQL to the builder.");
+      if (message.startsWith("Unavailable source identity:")) {
+        // The SQL reads a table that is not a selected source of this mapping.
+        // Keep the authored query; saving records every table the SQL reads.
+        setActiveScope(null);
+        setBuilderBaseline(null);
+        setColumnBaseline(null);
+        setSqlSynchronized(false);
+        setCustomSql(sqlText);
+        setSqlExplicitlyCleared(false);
+        executableScope.current = null;
+        setValidationState({ type: "success", message: "This query reads tables that are not selected sources in this mapping. The full SQL is preserved in SQL mode and saving records all of its tables. Validate SQL to inspect its outputs; visual controls remain locked." });
+        return false;
+      }
+      setValidationState({ type: "error", message });
       return false;
     } finally {
       if (sequence === hydrationSequence.current) setIsApplying(false);

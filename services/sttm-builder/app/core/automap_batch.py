@@ -51,6 +51,12 @@ class ParallelRuntimeBundle:
 
 from app.core.automap_exact_reads import ExactReadBudgetError as _BatchReadBudgetError
 
+# Deficits that the backend's own exact reads can clear without asking the model again.
+_READ_ONLY_DEFICITS = ("source semantics:", "target semantics:", "table contract:", "derived dependency:",
+                       "mandatory evidence:", "unparsed population predicate")
+_HYDRATED_REVIEW_NOTE = ("The selected source's exact meaning was read after selection; "
+                         "review that it fits this target.")
+
 
 def _batch_response_warnings(service, *groups):
     """Project ancillary warnings as bounded literal text, never mapping evidence."""
@@ -326,11 +332,30 @@ def runtime_call_timings(runtime):
     return result
 
 
+def _remove_review_history(payload):
+    """Drop per-row candidates/undo copies and the previous outcome from an Auto-map payload."""
+    from app.core.automap_packet_policy import REVIEW_ONLY_ROW_FIELDS, frozen_protocol
+    meta = payload.get("meta") or {}
+    automap = ((payload.get("data") or {}).get("intent") == "AUTO_MAP"
+               or meta.get("auto_map_stage") == "complex_transformation")
+    workspace = (payload.get("context") or {}).get("workspace_context")
+    if not automap or frozen_protocol(meta) or not isinstance(workspace, dict):
+        return
+    workspace.pop("auto_map_outcome", None)
+    for row in workspace.get("mapping_rows") or []:
+        if isinstance(row, dict):
+            for field in REVIEW_ONLY_ROW_FIELDS:
+                row.pop(field, None)
+
+
 def canonical_model_wire_request(req, *, allow_sample_rows=None, wire=True):
     """Pure privacy projection and typed worker round trip, never a new proof.
 
     Only known sample fields in enrichment and echoed output bodies are removed.
-    SQL, graph, constraints, reviews and other metadata remain exact. The caller
+    For non-frozen Auto-map requests, UI review history (row candidates, undo
+    copies, the previous run's outcome) is also dropped: it is autosaved and
+    checkpointed upstream, and it is never mapping evidence. SQL, graph,
+    constraints, row definitions and other metadata remain exact. The caller
     retains the original request; a worker must still compare the frozen proof.
     """
     from app.schema.sttm_builder import STTMBuilderEnvelopeRequest
@@ -344,6 +369,7 @@ def canonical_model_wire_request(req, *, allow_sample_rows=None, wire=True):
                 payload["context"][key] = strip_sample_data(payload["context"][key])
     from app.core.agent_payload_budget import _remove_echoed_artifacts
     _remove_echoed_artifacts(payload)
+    _remove_review_history(payload)
     projected = STTMBuilderEnvelopeRequest.model_validate(payload)
     result = STTMBuilderEnvelopeRequest.model_validate(projected.to_worker_payload()) if wire else projected
     # Private provenance is never deserialized from a caller or a worker body.
@@ -1136,6 +1162,7 @@ def invoke_batch(service, req, decision=None):
                 repair_targets = pending_budget_groups.pop(0)
                 continue
             if len(completed) == len(attributes):
+                reason = "All targets resolved"
                 break
             if fast_enabled:
                 from app.core.automap_admission_context import CandidateAdmissionError
@@ -1253,11 +1280,38 @@ def invoke_batch(service, req, decision=None):
                     completed.setdefault(target, candidate)
                 reason = "Terminal mapping left unresolved targets; no evidence or transport replay was attempted"
                 break
+            if not (fast_enabled or parallel_enabled):
+                # One unresolvable reference (e.g. an invented CTE column) must not reject the
+                # whole read group; its deficit stays, and the next model call is told about it.
+                required = [operation for operation in required if store.accepts_read(operation)]
             if deficits == previous_deficits and not required:
                 reason = "Agent repeated batch decisions without resolving evidence deficits"
                 break
             previous_deficits = deficits.copy()
             read_operations(required)
+            if fast_enabled or parallel_enabled:
+                continue
+            for target in [name for name in deficits if name not in completed]:
+                candidate = candidates.get(target)
+                if (candidate is None or not candidate.source_attributes
+                        or not all(str(item).startswith(_READ_ONLY_DEFICITS) for item in deficits[target])):
+                    continue
+                try:
+                    if service._validate_auto_map_candidate(req, store, attributes[target], candidate):
+                        continue
+                except Exception:
+                    continue
+                # The model chose this binding before reading its meaning, so it stays reviewable.
+                accepted = candidate.model_copy(update={"decision_basis": {
+                    **(candidate.decision_basis or {}), "binding_evidence_hydrated_after_selection": True}})
+                completed[target] = candidates[target] = accepted
+                retained_proposals[target] = record_proposal(accepted, retained_proposals.get(target),
+                    messages=[_HYDRATED_REVIEW_NOTE], category="evidence", warning=True)
+                deficits.pop(target, None)
+                reasons.pop(target, None)
+            if len(completed) == len(attributes):
+                reason = "All targets resolved after exact evidence was read"
+                break
         else:
             reason = "Batch reached its bounded model-round limit"
     except AgentPayloadBudgetError as exc:
@@ -1276,6 +1330,8 @@ def invoke_batch(service, req, decision=None):
                 code="auto_map_fast_read_budget_exceeded" if fast_enabled else "parallel_read_budget_exceeded", message=reason))
         else:
             reason = f"Batch evidence/reasoning failed (ValueError): {exc}"
+            logger.warning("Auto-map batch stopped request_id=%s batch_index=%s stage=%s error_type=%s completed_targets=%s",
+                           req.request_id, req.meta.get("auto_mapping_batch_index"), stage, type(exc).__name__, len(completed))
     except Exception as exc:
         if parallel_enabled or fast_enabled:
             if stage in {"parallel_preparation", "fast_preparation"}:
@@ -1298,6 +1354,8 @@ def invoke_batch(service, req, decision=None):
                 code="auto_map_fast_stage_failed" if fast_enabled else "parallel_stage_failed", message=reason, field=stage))
         else:
             reason = f"Batch evidence/reasoning failed ({type(exc).__name__}): {exc}"
+            logger.warning("Auto-map batch stopped request_id=%s batch_index=%s stage=%s error_type=%s completed_targets=%s",
+                           req.request_id, req.meta.get("auto_mapping_batch_index"), stage, type(exc).__name__, len(completed))
     if fast_enabled and budget_subdivision:
         for target in set(attributes) - queried_targets - set(completed):
             budget_deferred_targets.add(target)
@@ -1435,6 +1493,7 @@ def invoke_batch(service, req, decision=None):
             "call_phase_timings": runtime_call_timings(fast_runtime),
             "model_call_count": actual_posts if actual_posts is not None else model_calls + block_review_calls,
             "operation_count": operation_count, "peak_message_bytes": peak_bytes, "targets": audits,
+            "stop_reason": reason,
             "source_preparation_issues": preparation_issues,
             "search_work": store.search_work, "additional_search_rounds": store.search_rounds,
             **({"parent_discovery": store.parent_discovery} if hasattr(store, "parent_discovery") else {}),

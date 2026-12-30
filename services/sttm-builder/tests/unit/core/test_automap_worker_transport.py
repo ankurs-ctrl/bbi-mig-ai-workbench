@@ -190,6 +190,78 @@ def test_shared_transport_overflow_does_not_retry_singleton_batches(monkeypatch)
     assert calls == [2]
 
 
+def _with_review_history(request, *, history_chars):
+    """Rows as autosave keeps them after earlier Auto-map runs: definition plus UI review history."""
+    from app.schema.workspace_context import WorkbenchContextSnapshotV1
+    rows = [{"id": f"row-{index}", "target_column": name, "source_columns": ["contacts.NAME"], "rule": "Direct",
+             "status": "MAPPED", "selected_ai_candidate_id": "c1", "ai_review_status": "unreviewed",
+             "validation": {"result": "valid"}, "ai_suggestions": [], "ai_generation": {"generationId": "g1"},
+             "ai_candidates": [{"candidate_id": "c1", "confidence_reason": "r" * history_chars}],
+             "ai_undo_snapshot": {"aiCandidates": [{"candidate_id": "old", "confidence_reason": "u" * history_chars}]}}
+            for index, name in enumerate(["ADDR1", "NAME"])]
+    workspace = WorkbenchContextSnapshotV1(mapping_rows=rows,
+        auto_map_outcome={"mappings": {"NAME": "o" * history_chars}})
+    return request.model_copy(update={"context": request.context.model_copy(update={"workspace_context": workspace})})
+
+
+def test_review_history_is_not_sent_to_the_worker_so_reruns_do_not_grow_the_transfer():
+    base = _request(uploaded=True, pattern_chars=5)
+    request = _with_review_history(base, history_chars=20_000)
+    before = request.model_dump(mode="json")
+    assert len(request.model_dump_json().encode("utf-8")) > 32_000
+    proxy = AutoMappingProxyClient(_settings())
+    budgeted, diagnostics = proxy._budget_batch_request(request)
+    assert diagnostics["final_bytes"] < 32_000
+    workspace = budgeted.context.workspace_context
+    assert workspace.auto_map_outcome is None
+    assert [row.target_column for row in workspace.mapping_rows] == ["ADDR1", "NAME"]
+    kept = workspace.mapping_rows[1].model_dump(mode="json")
+    # The definition and its review state travel; only the history does not.
+    assert kept["source_columns"] == ["contacts.NAME"] and kept["rule"] == "Direct"
+    assert (kept["selected_ai_candidate_id"], kept["ai_review_status"], kept["validation"]) == ("c1", "unreviewed", {"result": "valid"})
+    assert not {"ai_candidates", "ai_undo_snapshot", "ai_generation", "ai_suggestions"} & kept.keys()
+    # The caller's request, which autosave and the checkpoint come from, is untouched.
+    assert request.model_dump(mode="json") == before
+    # Earlier runs' history no longer changes the transfer size.
+    _, bare = proxy._budget_batch_request(_with_review_history(base, history_chars=0))
+    assert diagnostics["final_bytes"] == bare["final_bytes"]
+
+
+@pytest.mark.parametrize("meta", [{"automap_rules_policy": "rules-v2"}, {"automap_packet_policy": "frozen-packets-v1"}])
+def test_frozen_jobs_keep_their_exact_review_history(meta):
+    from app.core.automap_batch import canonical_model_wire_request
+    request = _with_review_history(_request(uploaded=False, pattern_chars=5), history_chars=10)
+    request = request.model_copy(update={"meta": {**request.meta, **meta}})
+    workspace = canonical_model_wire_request(request).context.workspace_context
+    row = workspace.mapping_rows[0].model_dump(mode="json")
+    assert row["ai_candidates"] and row["ai_undo_snapshot"] and row["ai_generation"]
+    assert workspace.auto_map_outcome == {"mappings": {"NAME": "o" * 10}}
+
+
+def test_chat_keeps_the_previous_outcome_it_explains():
+    from app.core.automap_batch import canonical_model_wire_request
+    from app.schema.sttm_builder import Interface, STTMOperation
+    request = _with_review_history(_request(uploaded=False, pattern_chars=5), history_chars=10)
+    chat = request.model_copy(update={"operation": STTMOperation.CHAT,
+                                      "data": request.data.model_copy(update={"intent": Interface.CHAT})})
+    workspace = canonical_model_wire_request(chat).context.workspace_context
+    assert workspace.auto_map_outcome == {"mappings": {"NAME": "o" * 10}}
+    assert workspace.mapping_rows[0].model_dump(mode="json")["ai_candidates"]
+
+
+def test_transport_overflow_names_its_largest_sections_without_content():
+    from app.core.auto_mapping_proxy import _job_failure_error
+    request = _request(uploaded=True, pattern_chars=100_000)
+    with pytest.raises(AutoMappingTransportTooLargeError) as caught:
+        AutoMappingProxyClient(_settings())._budget_batch_request(request)
+    sections = caught.value.largest_sections
+    assert sections[0]["section"] == "context.learning_context"
+    assert sections[0]["bytes"] > 100_000
+    assert all(set(item) == {"section", "bytes"} for item in sections)
+    assert "x" * 50 not in json.dumps(sections)
+    assert _job_failure_error(caught.value, request, {})["largest_sections"] == sections
+
+
 def test_dispatch_uses_compact_wire_and_worker_restores_context(monkeypatch):
     from fastapi.testclient import TestClient
     from app.api.deps import get_sttm_builder_service

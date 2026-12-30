@@ -63,6 +63,7 @@ import {
 } from './use-mapping-column-widths';
 import {
   CONFIDENCE_GROUP_ORDER,
+  confidenceBreakdown,
   countMappingsByConfidenceGroup,
   getConfidenceGroup,
   hasConfidenceScore,
@@ -79,7 +80,7 @@ import {
 } from './use-confirm-mapped-row-change';
 import { useMappingUndo } from './use-mapping-undo';
 import { MappingRowCandidates } from "./mapping-row-candidates";
-import { reviewCatalog, mappingDisplayStatus } from './mapping-review-model';
+import { reviewCatalog, mappingDisplayStatus, draftReviewReason, draftReviewState, selectedRowCandidate } from './mapping-review-model';
 import { useSearchParams } from 'next/navigation';
 import DirectSourcePickerModal from './direct-source-picker-modal';
 import { SqlImportRecovery, UnassignedSqlExpressions } from './unassigned-sql-expressions';
@@ -103,6 +104,9 @@ const DEFAULT_EXPANDED_CONFIDENCE_GROUPS: Record<ConfidenceGroupId, boolean> = {
   high: true,
   medium: true,
   low: true,
+  needs_check: true,
+  invalid: true,
+  unscored: true,
   unmapped: true,
 };
 
@@ -527,6 +531,9 @@ const SourceTargetAttributeMapping = () => {
   const someSelected = selectedMappingIds.length > 0 && selectedMappingIds.length < mappings.length;
   const selectedMappedCount = mappings.filter(
     (row) => selectedMappingIds.includes(row.id) && row.status === 'MAPPED',
+  ).length;
+  const selectedReviewDraftCount = mappings.filter(
+    (row) => selectedMappingIds.includes(row.id) && ['needs_check', 'invalid'].includes(draftReviewState(row)),
   ).length;
   const clearSelection = () =>
     selectAllMappings(
@@ -1170,7 +1177,7 @@ const SourceTargetAttributeMapping = () => {
               <AiaText
                 sx={{ fontSize: '0.78rem', fontWeight: 500, color: '#64748b', whiteSpace: 'nowrap' }}
               >
-                ({selectedMappedCount} mapped)
+                ({selectedMappedCount} mapped{selectedReviewDraftCount > 0 ? `, ${selectedReviewDraftCount} drafts to review` : ''})
               </AiaText>
             </>
           ) : hasUnsavedManualEdits ? (
@@ -1879,6 +1886,9 @@ const SourceTargetAttributeMapping = () => {
                       manuallyEditedAfterAutoMap={Boolean(row.manuallyEditedAfterAutoMap)}
                       manuallySaved={Boolean(row.manuallySaved)}
                       pendingManualEdit={pendingManualEdit}
+                      reviewState={draftReviewState(row)}
+                      reviewReason={reviewNames.display(draftReviewReason(row) ?? '') || null}
+                      breakdown={confidenceBreakdown(selectedRowCandidate(row)?.confidence_provenance)}
                       width={columnWidths.confidence}
                       minWidth={MAPPING_COLUMN_MIN_WIDTH.confidence}
                       sx={scrollableBodyCellSx}

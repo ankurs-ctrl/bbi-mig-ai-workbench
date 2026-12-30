@@ -6,9 +6,11 @@ import { TOUR_TARGETS } from '@/features/tour/constants/tour-targets';
 type MappingProgressIndicatorProps = {
   mappedCount: number;
   totalCount: number;
+  /** Mapped rows whose AI draft has not passed its checks yet. */
+  reviewDraftCount?: number;
 };
 
-export function MappingProgressIndicator({ mappedCount, totalCount }: MappingProgressIndicatorProps) {
+export function MappingProgressIndicator({ mappedCount, totalCount, reviewDraftCount = 0 }: MappingProgressIndicatorProps) {
   const progressValue = totalCount > 0 ? (mappedCount / totalCount) * 100 : 0;
 
   return (
@@ -35,7 +37,7 @@ export function MappingProgressIndicator({ mappedCount, totalCount }: MappingPro
             whiteSpace: "nowrap",
           }}
         >
-          {mappedCount}/{totalCount} rows
+          {mappedCount}/{totalCount} rows{reviewDraftCount > 0 ? ` · ${reviewDraftCount} drafts to review` : ''}
         </AiaText>
         <AiaLinearProgress
           variant="determinate"

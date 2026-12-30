@@ -28,7 +28,7 @@ def specialist_messages(service, req, runtime):
     from app.core.agent_payload_budget import AgentPayloadBudgetError
     try:
         return _specialist_messages(service, req, runtime)
-    except AgentPayloadBudgetError:
+    except (AgentPayloadBudgetError, TransformationPreparationError):
         raise
     except (ValueError, KeyError, TypeError) as error:
         raise TransformationPreparationError(error) from error

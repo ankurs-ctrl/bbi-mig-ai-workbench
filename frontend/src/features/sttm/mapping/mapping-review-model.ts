@@ -1,11 +1,11 @@
 import { derivedSqlAlias } from './mapping-utils';
-import { storedRuleExpression, hasMappingDefinition } from '../shared/row-validation-state';
+import { storedRuleExpression, hasMappingDefinition, rowDefinitionSignature } from '../shared/row-validation-state';
 import type { AutoMapCandidate, AutoMapSuggestion } from '@/types/api-contract';
 import type { DerivedSource, MappingState, TableNode } from '../types/sttm.types';
 import { relationAliasFor, formatDiagnosticDisplayText } from './relation-alias';
 import { renderSqlIdentifier, sqlIdentifierParts } from '../shared/sql-identifiers';
 
-type DisplayNode = { canvasId?: string; id: string; alias: string; name: string; qualified: string; label: string };
+type DisplayNode = { canvasId?: string; id: string; alias: string; name: string; qualified: string; label: string; derived?: boolean };
 export type ReviewCatalog = ReturnType<typeof reviewCatalog>;
 const key = (value: string) => {const parts=sqlIdentifierParts(value);return parts.length?JSON.stringify(parts):`raw:${value}`;};
 
@@ -19,7 +19,7 @@ export function reviewCatalog(sources: TableNode[] = [], derived: DerivedSource[
     name: renderSqlIdentifier(sqlIdentifierParts(source.qualifiedName).slice(-1)) || source.tableName,
     qualified: source.qualifiedName, label: '',
   }));
-  nodes.push(...derived.filter(source => source.isSelected).map(source => ({id: source.id,
+  nodes.push(...derived.filter(source => source.isSelected).map(source => ({id: source.id, derived: true,
     alias: derivedSqlAlias(source), name: String(source.queryScope?.name || source.sourceName), qualified: source.sourceName, label: ''})));
   for (const node of nodes) {
     const sameName = nodes.filter(other => other.name === node.name);
@@ -32,7 +32,9 @@ export function reviewCatalog(sources: TableNode[] = [], derived: DerivedSource[
       : sameName.length > 1 ? sameSuffix.length>1?node.qualified:suffix : node.name;
   }
   const resolveOwner = (owner: string) => {
-    const exact = nodes.filter(node => key(node.alias) === key(owner) || node.id === owner || node.canvasId === owner);
+    // A CTE's relation id is a SQL-style name too (e.g. derived_91cf...), compared like the alias.
+    const exact = nodes.filter(node => key(node.alias) === key(owner) || node.id === owner || node.canvasId === owner
+      || (node.derived && key(node.id) === key(owner)));
     if (exact.length === 1) return exact[0];
     const physical = nodes.filter(node => key(node.qualified) === key(owner));
     return physical.length === 1 ? physical[0] : undefined;
@@ -179,6 +181,66 @@ export function businessReviewText(message: string | null | undefined): string {
 
 export function mappingDisplayStatus(row: MappingState) {
   return hasMappingDefinition(row) ? 'MAPPED' : 'UNMAPPED';
+}
+
+export type DraftReviewState = 'checked' | 'needs_check' | 'invalid' | 'manual' | 'unmapped';
+
+export function selectedRowCandidate(row: MappingState): AutoMapCandidate | undefined {
+  return row.selectedAiCandidateId ? row.aiCandidates?.find(option => option.candidate_id === row.selectedAiCandidateId) : undefined;
+}
+
+/** Whether the definition in a row passed the backend's checks; a user's own edit is the user's call. */
+export function draftReviewState(row: MappingState): DraftReviewState {
+  if (!hasMappingDefinition(row)) return 'unmapped';
+  if (row.manuallySaved || row.aiReviewStatus === 'edited') return 'manual';
+  const proof = row.validation;
+  if (proof && proof.definitionSignature === rowDefinitionSignature(row)) return proof.result === 'valid' ? 'checked' : 'invalid';
+  const selected = selectedRowCandidate(row);
+  if (!selected) return 'manual';
+  return selected.validation_status === 'valid' ? 'checked' : selected.validation_status === 'invalid' ? 'invalid' : 'needs_check';
+}
+
+/** Plain-language reason for a draft that is not approved yet; never raw SQL or diagnostics. */
+export function draftReviewReason(row: MappingState): string | null {
+  const state = draftReviewState(row);
+  if (state !== 'invalid' && state !== 'needs_check') return null;
+  if (state === 'needs_check') return 'The evidence for this choice was not checked yet; confirm it before use.';
+  const selected = selectedRowCandidate(row);
+  const error = (row.validation?.result === 'failed' ? row.validation.error : undefined) ?? selected?.validation_errors?.[0];
+  if (!error) return 'This draft did not pass its checks.';
+  const missing = /Column (\S+) is not produced by relation (\S+?)\./.exec(error);
+  if (missing) {
+    const fix = columnSuggestion(row);
+    return `Column ${missing[1]} is not in ${missing[2]}.${fix ? ` Did you mean ${fix.suggestion}?` : ''}`;
+  }
+  if (/complete transformation rule is required/i.test(error)) return 'Needs a transformation rule.';
+  return plainValidationMessage(error);
+}
+
+export type ColumnSuggestion = { column: string; suggestion: string };
+
+/** The backend's single clear replacement for a column the draft's relation does not produce. */
+export function columnSuggestion(row: MappingState): ColumnSuggestion | null {
+  const proof = row.validation?.result === 'failed' ? row.validation.error : undefined;
+  for (const message of [proof, ...(selectedRowCandidate(row)?.validation_errors ?? [])]) {
+    const match = message ? /Column (\S+) is not produced by relation \S+?\. Did you mean (\S+?)\?/.exec(message) : null;
+    if (match) return { column: match[1], suggestion: match[2] };
+  }
+  return null;
+}
+
+/** A copy of the draft reading the suggested column; it still has to pass its own checks. */
+export function correctedCandidate(candidate: AutoMapCandidate, fix: ColumnSuggestion): AutoMapCandidate {
+  const escaped = fix.column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const qualified = new RegExp(`(\\.)${escaped}(?![A-Za-z0-9_$"])`, 'gi');
+  const replace = (text: string) => text.replace(qualified, `$1${fix.suggestion}`);
+  return {...candidate, candidate_id: `repair:${candidate.candidate_id}:${fix.suggestion}`,
+    source_attributes: candidate.source_attributes.map(replace),
+    source_dependencies: candidate.source_dependencies?.map(replace),
+    preprocessing_rule: candidate.preprocessing_rule ? replace(candidate.preprocessing_rule) : candidate.preprocessing_rule,
+    validation_status: 'unvalidated', validation_errors: [], scoring_issues: [], warnings: [],
+    confidence_score: 0, original_confidence_score: null, adjusted_confidence_score: null,
+    confidence_policy_version: null, confidence_provenance: undefined, previously_applied: false};
 }
 
 export function guidanceForRow(row:MappingState):AutoMapSuggestion[] {

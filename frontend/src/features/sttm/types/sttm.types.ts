@@ -347,6 +347,8 @@ export type AutoMapCompletionNotice = {
   reviewCount?: number;
   severity: "success" | "warning" | "error";
   message: string;
+  /** The mapping that ran Auto-map; the notice is shown only on that mapping. */
+  sttmId: string | null;
 };
 
 export type SttmBuilderContextValue = {
@@ -558,6 +560,8 @@ export type SttmBuilderContextValue = {
     options?: { skipDirtyTracking?: boolean },
   ) => void;
   selectSheetCandidate: (mappingId: string, candidateId: string, confirm?: boolean, validateOnly?: boolean) => Promise<void>;
+  /** Apply the backend's suggested column to the row's draft, then check it. */
+  applyColumnSuggestion: (mappingId: string) => Promise<void>;
   undoSheetSuggestion: (mappingId: string) => void;
   selectJoinReviewSources: (ids: string[]) => void;
   saveReviewedJoin: (join: JoinConfig & {recommendationId?:string}) => void;
@@ -637,7 +641,9 @@ export interface MappingState {
   aiReviewStatus?: "unreviewed" | "confirmed" | "edited" | null;
   aiUndoSnapshot?: Partial<MappingState> | null;
   aiGeneration?: {generationId: string; supportedProposal: boolean;
-    outcome: "applied" | "replaced" | "unchanged" | "held" | "unsupported"} | null;
+    outcome: "applied" | "replaced" | "unchanged" | "held" | "unsupported";
+    /** The applied draft's backend check result, frozen when it was applied. */
+    validationStatus?: "valid" | "unvalidated" | "invalid" | null} | null;
   targetSqlName?: string;
   importedProjectionSqlName?: string;
   learningOrigin?: { kind: "assistant_apply"; requestId: string | null; artifactType: string | null } | null;

@@ -78,6 +78,27 @@ def _target_key(name: str) -> str:
     return name[1:-1].replace('""', '"') if name.startswith('"') and name.endswith('"') else name.upper()
 
 
+def _batch_target_semantics(entries: list[Any], targets: tuple[str, ...]) -> list[Any]:
+    """Historical target-column notes for this batch only; table-level notes stay whole."""
+    requested = set()
+    for target in targets:
+        try:
+            requested.add(target_identifier_key(target).upper())
+        except ValueError:
+            requested.add(str(target).upper())
+    scoped = []
+    for entry in entries:
+        history = entry.get("historical_semantics") if isinstance(entry, dict) else None
+        columns = history.get("attributes") if isinstance(history, dict) else None
+        if isinstance(columns, list):
+            # Historical names are plain column names, not SQL identifiers.
+            kept = [column for column in columns if not isinstance(column, dict)
+                    or str(column.get("name") or column.get("column_name") or "").upper() in requested]
+            entry = {**entry, "historical_semantics": {**history, "attributes": kept}}
+        scoped.append(entry)
+    return scoped
+
+
 class OversizedCapsuleError(MessageBudgetError):
     """Mandatory global context cannot fit; nothing is clipped or dispatched."""
 
@@ -369,7 +390,7 @@ def prepare_scan_context(store: AutoMapContext, *, owner_id: str,
 
     target_capsule = _record(scope, "target_table_semantics", {
         "relation": exact.target_table,
-        "semantics": semantic_projection(exact.tables.get(exact.target_table, [])),
+        "semantics": semantic_projection(_batch_target_semantics(exact.tables.get(exact.target_table, []), targets)),
         "contract": semantic_projection(exact.contracts.get(exact.target_table, [])),
     })
     globals_list.append(target_capsule)

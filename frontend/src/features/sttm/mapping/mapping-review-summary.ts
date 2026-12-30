@@ -11,6 +11,10 @@ export function mappingReviewSummary(rows: MappingState[], baseline: Record<stri
   const retained=rows.filter(row=>baseline[row.id] && hasDefinition(baseline[row.id]) && definitionKey(row,catalog)===definitionKey(baseline[row.id],catalog));
   const generated=rows.filter(row=>row.aiGeneration?.generationId===generationId && generationId);
   const count=(outcome:string)=>generated.filter(row=>row.aiGeneration?.outcome===outcome).length;
+  // Same split as the completion toast: drafts written by this run, by the backend's check result.
+  const written=generated.filter(row=>['applied','replaced','unchanged'].includes(row.aiGeneration?.outcome ?? ''));
+  const checked=written.some(row=>row.aiGeneration?.validationStatus!==undefined);
+  const byCheck=(status:string)=>written.filter(row=>row.aiGeneration?.validationStatus===status).length;
   const applied=rows.filter(row=>row.aiReviewStatus==='unreviewed' && row.selectedAiCandidateId
     && (!baseline[row.id] || !hasDefinition(baseline[row.id]) || definitionKey(row,catalog)!==definitionKey(baseline[row.id],catalog)));
   const alternatives=rows.filter(row=>alternativeCandidates(row,catalog).length);
@@ -19,7 +23,10 @@ export function mappingReviewSummary(rows: MappingState[], baseline: Record<stri
   const base=mappingBase(sttmId);
   const link=(row:MappingState,section:'candidates'|'suggestions'='candidates')=>`[View row](${rowReviewUrl(base,row.id,section)})`;
   const lines=['### Auto-map results','',
-    `- **Targets evaluated:** ${rows.length}.`, `- **New draft mappings applied:** ${generationId ? count('applied') : applied.length}.`, `- **Mapped:** ${rows.filter(hasDefinition).length}.`,
+    `- **Targets evaluated:** ${rows.length}.`,
+    ...(checked ? [`- **Approved by the checks:** ${byCheck('valid')}.`,
+      `- **Drafts to review:** ${byCheck('unvalidated')+byCheck('invalid')} (${byCheck('unvalidated')} need a check, ${byCheck('invalid')} invalid).`] : []),
+    `- **New draft mappings applied:** ${generationId ? count('applied') : applied.length}.`, `- **Mapped:** ${rows.filter(hasDefinition).length}.`,
     ...(generationId ? [`- **Definitions replaced:** ${count('replaced')}.`,
       `- **Reevaluated and unchanged:** ${count('unchanged')}.`, `- **Held for your edits:** ${count('held')}.`,
       `- **Without a supported proposal:** ${rows.length-generated.filter(row=>row.aiGeneration?.supportedProposal).length}.`] : []),

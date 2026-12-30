@@ -1996,18 +1996,48 @@ class STTMBuilderService:
         preparation_failures = []
 
         from app.core.automap_specialist_context import TransformationPreparationError
+        def preparation_failure(request, item):
+            """Prepare one target alone; packet building never submits a model call."""
+            single = request.model_copy(update={'data': request.data.model_copy(update={'attributes': [item]})})
+            try:
+                self.project_agent_payload(single, self._settings)
+            except TransformationPreparationError as error:
+                return error
+            except AgentPayloadBudgetError:
+                return None  # Size limits are handled when the group is sent.
+            except (ValueError, KeyError, TypeError) as error:
+                return TransformationPreparationError(error)
+            return None
+
         async def invoke_group(request):
             try:
                 answer = await invoke_rules(request)
             except (AgentPayloadBudgetError, TransformationPreparationError) as error:
-                if req.meta.get('automap_generation_policy') != 'draft-v3':
+                preparation_error = not isinstance(error, AgentPayloadBudgetError)
+                # A preparation error happens before dispatch on every path, so isolating it never repeats a call.
+                if req.meta.get('automap_generation_policy') != 'draft-v3' and not preparation_error:
                     raise
                 attributes = request.data.attributes or []
-                preparation_error = not isinstance(error, AgentPayloadBudgetError)
                 if preparation_error and len(attributes) <= 1:
                     preparation_failed_targets.update(identity(item.target_attribute) for item in attributes)
                     preparation_failures.append({**error.diagnostic, 'targets': [item.target_attribute for item in attributes]})
                     return
+                if preparation_error:
+                    # Set aside only the targets whose own bindings cannot be prepared, then send the rest once.
+                    rejected = {}
+                    for item in attributes:
+                        failed = preparation_failure(request, item)
+                        if failed is not None:
+                            rejected[identity(item.target_attribute)] = failed
+                    if rejected and len(rejected) < len(attributes):
+                        for item in attributes:
+                            failed = rejected.get(identity(item.target_attribute))
+                            if failed is not None:
+                                preparation_failed_targets.add(identity(item.target_attribute))
+                                preparation_failures.append({**failed.diagnostic, 'targets': [item.target_attribute]})
+                        await invoke_group(request.model_copy(update={'data': request.data.model_copy(update={
+                            'attributes': [item for item in attributes if identity(item.target_attribute) not in rejected]})}))
+                        return
                 # This exception occurs before dispatch. Split exact packets without
                 # replaying transport failures or raising the shared call allowance.
                 if len(attributes) <= 1:
@@ -5863,7 +5893,12 @@ class STTMBuilderService:
                      or req.meta.get("_automap_fast_specialist") is True)):
             from app.core.automap_transform import transformation_packet
             raw = STTMAgentRequestEnvelope.from_builder_request(req).model_dump(mode="json", exclude_none=True)
-            projected = transformation_packet(raw)
+            try:
+                projected = transformation_packet(raw)
+            except (ValueError, KeyError, TypeError) as error:
+                # Raised before any model call, on every path, so the stage can set the target aside.
+                from app.core.automap_specialist_context import TransformationPreparationError
+                raise TransformationPreparationError(error) from error
             from app.core.assistant_retrieval import budget_messages
             text = json.dumps(projected, ensure_ascii=False, separators=(",", ":"))
             from app.core.automap_input_budget import input_limits, wire_messages
@@ -5872,7 +5907,7 @@ class STTMBuilderService:
             return budget_agent_payload(projected, max_chars=chars, max_bytes=size, enabled=False)
         if req.data.intent == Interface.AUTO_MAP and (getattr(settings, "automap_context_retrieval_v1", False)
                                                      or fast):
-            from app.core.automap_retrieval import AutoMapContext, batch_packet, encoded, digest
+            from app.core.automap_retrieval import AutoMapContext, batch_messages, batch_packet, encoded, digest
             from app.core.assistant_retrieval import budget_messages
             from app.core.automap_packet_policy import source_planning_input
             raw = source_planning_input(req)
@@ -6008,10 +6043,13 @@ class STTMBuilderService:
             results = store.mandatory_results(max_bytes=min(32768, settings.agent_outbound_message_max_bytes // 4),
                                              max_operations=settings.automap_context_max_operations)
             packet = batch_packet(store, results)
-            budget_messages([{"role": "user", "content": [{"type": "text", "text": encoded(packet)}]}],
-                            max_chars=settings.agent_outbound_message_max_chars, max_bytes=settings.agent_outbound_message_max_bytes)
-            return budget_agent_payload(packet, max_chars=settings.agent_outbound_message_max_chars,
-                                        max_bytes=settings.agent_outbound_message_max_bytes, enabled=False)
+            # Size the messages the worker sends (packet plus instructions), not the bare packet.
+            messages = budget_messages(batch_messages(packet), max_chars=settings.agent_outbound_message_max_chars,
+                                       max_bytes=settings.agent_outbound_message_max_bytes)
+            result = budget_agent_payload(packet, max_chars=settings.agent_outbound_message_max_chars,
+                                          max_bytes=settings.agent_outbound_message_max_bytes, enabled=False)
+            result.diagnostics["message_chars"] = len(encoded(messages))
+            return result
         legacy_auto_map_transform = (
             req.data.intent == Interface.TRANSFORM
             and req.meta.get("auto_map_stage") == "complex_transformation"

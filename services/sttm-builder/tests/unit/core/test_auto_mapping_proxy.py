@@ -2073,6 +2073,20 @@ def test_worker_transport_limit_is_reported_separately_from_the_model_budget():
     assert "(3.2 MB; limit 1.0 MB)" in error["message"]
 
 
+def test_cte_reading_an_unrecorded_table_is_reported_as_authored_sql_not_a_generic_failure():
+    from app.core.auto_mapping_proxy import _job_failure_error
+    from app.core.exceptions import CteSourceInventoryError
+    req = _request(2)
+    secret = "WHERE SSN = '123-45-6789'"
+    error = _job_failure_error(CteSourceInventoryError(f"CTE derived_x ... {secret}", cte_name="JimContacts",
+                                                       table_name="CUSTOMERADDRESSES"), req, {"evidence_handoff": 1.0})
+    assert (error["code"], error["invariant"], error["stage"]) == (
+        "AUTO_MAP_AUTHORED_SQL_INVALID", "cte_source_inventory", "preparation")
+    assert error["message"] == ("The CTE JimContacts reads CUSTOMERADDRESSES, which is not recorded for it. "
+                                "Open the CTE in Select Tables, save it again, and retry.")
+    assert secret not in str(error)
+
+
 def test_reused_cte_preparation_failure_reaches_the_job_as_authored_sql_invalid(monkeypatch):
     from copy import deepcopy
     from types import SimpleNamespace

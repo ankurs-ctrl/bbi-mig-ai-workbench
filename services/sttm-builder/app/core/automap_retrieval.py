@@ -105,8 +105,16 @@ def reference_parts(value: str) -> tuple[str, str]:
     return ".".join(part.sql(dialect="snowflake") for part in tree.parts[:-1]), tree.parts[-1].sql(dialect="snowflake")
 
 
+def bare_column_sql(value: str) -> str | None:
+    """A bare column name such as `Import Notes` is not SQL: it names a quoted column."""
+    text = value.strip()
+    if text and not re.search(r'[".]', text) and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", text):
+        return exp.to_identifier(text, quoted=True).sql(dialect="snowflake")
+    return None
+
+
 def target_name(value: str) -> str:
-    return reference_parts(value)[1]
+    return bare_column_sql(value) or reference_parts(value)[1]
 
 
 def batch_messages(packet: dict[str, Any]) -> list[dict[str, Any]]:
@@ -619,12 +627,20 @@ class AutoMapContext:
         if driver:
             connected_aliases = {str(node.get('alias')) for node in graph.get('nodes') or []
                                  if node.get('relation_id') in connected}
+            # A node's relation ID need not be its table name; its table is the relation it binds.
+            connected_tables = {table_name(node.get('table')) for node in graph.get('nodes') or []
+                                if node.get('relation_id') in connected and node.get('table')}
             for relation, contract in registry.items():
                 owners = self.aliases.get(relation, {relation})
-                executable = bool(set(owners) & connected or relation in connected or relation in connected_aliases)
+                executable = bool(set(owners) & connected or relation in connected or relation in connected_aliases
+                                  or relation in connected_tables)
                 contract['outer_mapping_source'] = executable
                 contract['scope_usage'] = ('Use exposed columns under this outer binding.' if executable else
                     'Lineage or target context only; do not select these raw columns unless explicitly connected in the outer graph.')
+                if not executable and relation != self.target_table:
+                    # Unmappable columns only spend the message budget; columns(relation) still reads them.
+                    contract['omitted_column_count'] = len(contract['columns'])
+                    contract['columns'] = {}
         retrieval = result["context"]["auto_map_retrieval"]
         for key in ("column_catalog", "relation_aliases", "table_contracts"):
             retrieval.pop(key, None)
@@ -638,7 +654,7 @@ class AutoMapContext:
         project_fields = ("project_id", "project_name", "project_description", "domain", "intended_outcome",
                           "business_process", "source_system_key", "sttm_id", "sttm_name", "sttm_description", "sttm_status")
         def target_identity(value):
-            identifier = parse_one(str(value), read="snowflake").parts[-1]
+            identifier = parse_one(bare_column_sql(str(value)) or str(value), read="snowflake").parts[-1]
             # Snowflake folds unquoted identifiers, but quoted case is exact.
             return identifier.name if identifier.args.get("quoted") else identifier.name.upper()
 
@@ -712,7 +728,15 @@ class AutoMapContext:
                 return column
             return column.upper()
         matches = [name for name in columns if name.upper() == column.upper()]
-        return matches[0] if len(matches) == 1 else None
+        if len(matches) == 1:
+            return matches[0]
+        # One output column can also be listed by its semantic model in upper case. Only then does the
+        # unquoted name resolve to that form; distinct quoted columns stay ambiguous.
+        outputs = [str(item.get("name")) for node in self.nodes.values()
+                   if (table_name(node.get("table")) or str(node.get("relation_id"))) == owner
+                   for item in node.get("output_columns") or [] if isinstance(item, dict)
+                   and str(item.get("name") or "").upper() == column.upper()]
+        return column.upper() if column.upper() in matches and len(outputs) == 1 else None
 
     def _value(self, request: dict[str, Any]) -> tuple[tuple[str, ...], Any]:
         operation = request.get("operation")
@@ -988,6 +1012,18 @@ class AutoMapContext:
             raise
         self.search_cache[key] = deepcopy(response)
         return response
+
+    def accepts_read(self, operation: dict[str, Any]) -> bool:
+        """The same scope check read_many applies before any read, without reading."""
+        try:
+            self._validate_operation(operation)
+            if operation.get("operation") == "discover":
+                return operation.get("target") in self.targets and not operation.get("cursor")
+            identity, value = self._value(operation)
+            cursor = operation.get("cursor")
+            return not cursor or self.cursors.get(cursor, (None,))[0] == digest([self.snapshot_hash, identity, value])
+        except ValueError:
+            return False
 
     def read_many(self, request: dict[str, Any], *, max_bytes: int,
                   max_operations: int = 64, max_total_bytes: int = 131072) -> dict[str, Any]:
@@ -1493,7 +1529,8 @@ class ParallelRegistryProjection:
             columns = descriptor["columns"]
             descriptor["columns"] = {name: value for name, value in columns.items()
                                      if name in self._columns.get(relation, set())}
-            descriptor["omitted_column_count"] = len(columns) - len(descriptor["columns"])
+            descriptor["omitted_column_count"] = (descriptor.get("omitted_column_count", 0)
+                                                  + len(columns) - len(descriptor["columns"]))
             if not descriptor["columns"]:
                 descriptor["contract"] = {"exact_contract_read_required": True}
                 descriptor["scope_usage"] = "Not selected by this preparation; exact evidence remains available, not absent."

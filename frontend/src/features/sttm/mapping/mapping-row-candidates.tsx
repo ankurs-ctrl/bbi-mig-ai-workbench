@@ -11,7 +11,7 @@ import { MAPPING_TABLE_BODY_TEXT_SX } from './mapping-table-styles';
 import { joinOnPredicate } from '../source-target/join-predicate';
 import { candidateConfidence, candidatePolicyCompatible } from './sheet-candidates';
 import { recoverableAiUndo }  from '../shared/row-validation-state';
-import { alternativeCandidates, currentCandidate, previousMappingCandidate, relevantWarnings, guidanceForRow, businessReviewText, reviewCatalog, type ReviewCatalog } from './mapping-review-model';
+import { alternativeCandidates, currentCandidate, previousMappingCandidate, relevantWarnings, guidanceForRow, businessReviewText, reviewCatalog, columnSuggestion, type ReviewCatalog } from './mapping-review-model';
 
 
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -58,7 +58,7 @@ function Details({option,catalog,selected=false}:{option:AutoMapCandidate;catalo
 /** All review controls belong beneath the selected source, within that cell. Manual mappings hide the AI reasoning and candidates. */
 export function MappingRowCandidates({row,hideAiReview=false}:{row:MappingState;hideAiReview?:boolean}) {
   const context=useSttmBuilderContext();
-  const {selectSheetCandidate,undoSheetSuggestion,mappingLoading,sources,derivedSources}=context;
+  const {selectSheetCandidate,applyColumnSuggestion,undoSheetSuggestion,mappingLoading,sources,derivedSources}=context;
   const search=useSearchParams();const id=useId();
   const [section,setSection]=useState<'candidates'|'suggestions'|null>(null);
   const [actionAnchor,setActionAnchor]=useState<HTMLElement|null>(null);
@@ -75,6 +75,9 @@ export function MappingRowCandidates({row,hideAiReview=false}:{row:MappingState;
   const clean=(option:AutoMapCandidate)=>({...option,warnings:[]});
   const act=async(candidateId:string,confirm=false,validateOnly=false)=>{setBusy(true);setError(null);
     try{await selectSheetCandidate(row.id,candidateId,confirm,validateOnly);}catch(cause){setError(cause&&typeof cause==='object'&&'message'in cause?String(cause.message):'Unable to validate this mapping.');}finally{setBusy(false);}};
+  const fix=hideAiReview?null:columnSuggestion(row);
+  const applyFix=async()=>{setBusy(true);setError(null);
+    try{await applyColumnSuggestion(row.id);}catch(cause){setError(cause&&typeof cause==='object'&&'message'in cause?String(cause.message):'Unable to apply this column.');}finally{setBusy(false);}};
   const joinReview=(suggestion:AutoMapSuggestion)=>{
     window.sessionStorage.setItem('sttm:focused-join-recommendation',suggestion.suggestion_id);
     window.dispatchEvent(new CustomEvent('sttm:open-join-recommendation',{detail:{suggestionId:suggestion.suggestion_id}}));
@@ -93,6 +96,10 @@ export function MappingRowCandidates({row,hideAiReview=false}:{row:MappingState;
       </AiaMenu>
     </AiaBox>
     {reason?<AiaCollapse in={currentOpen}>{current?<Details option={clean(current)} catalog={catalog} selected/>:manualCurrent?<Details option={clean(manualCurrent)} catalog={catalog} selected/>:<Bullets items={[reason]} catalog={catalog}/>}</AiaCollapse>:null}
+    {fix?<AiaBox sx={{display:'flex',alignItems:'center',gap:.5,flexWrap:'wrap'}}>
+      <AiaText sx={textSx}>Did you mean <AiaBox component="code" sx={{fontFamily:MONO}}>{fix.suggestion}</AiaBox>?</AiaText>
+      <AiaButton size="small" variant="text" disabled={disabled} onClick={()=>void applyFix()} sx={{fontFamily:'inherit',textTransform:'none',p:.25,color:'#2563eb'}}>Apply</AiaButton>
+    </AiaBox>:null}
     {error?<AiaText role="alert" sx={{...textSx,color:'#b91c1c'}}>{error}</AiaText>:null}
     <AiaCollapse in={section==='candidates'}><AiaBox id={`${id}-candidates`} sx={{display:'grid',gap:1,minWidth:0}}>
       {alternatives.map(option=><AiaBox key={option.candidate_id} sx={{p:1,border:'1px solid #e2e8f0',borderRadius:'6px',minWidth:0,maxWidth:'100%',overflowWrap:'anywhere'}}>

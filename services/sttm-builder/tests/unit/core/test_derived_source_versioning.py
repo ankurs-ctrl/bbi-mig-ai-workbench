@@ -115,6 +115,26 @@ def test_save_rebuilds_scope_metadata_from_persisted_sql(monkeypatch):
     assert restored.definition_sql == record.definition_sql
 
 
+def test_hand_written_multi_table_sql_records_every_table_it_reads(monkeypatch):
+    # STTM 15401: a CTE written in SQL with only its driving table ticked in the editor.
+    from app.core.workspace_derived_sources import workspace_derived_record
+    from app.schema.workspace_context import WorkspaceDerivedSourceRef
+    sql = ("SELECT c.ID, ca.LINE1, cx.ROLE FROM DB.SRC.CLIENT AS c "
+           "LEFT JOIN db.src.addresses AS ca ON ca.PARENTID = c.ID "
+           "LEFT JOIN (SELECT DISTINCT x.ID, x.ROLE FROM DB.SRC.CONNECTIONS AS x) AS cx ON cx.ID = c.ID "
+           "LEFT JOIN UNQUALIFIED_TABLE AS u ON u.ID = c.ID")
+    service, _, _ = _service([], monkeypatch)
+    record = service.save_source(_body(sql_text=sql))
+    assert [table.qualified_name for table in record.base_source_tables] == [
+        "DB.SRC.ADDRESSES", "DB.SRC.CLIENT", "DB.SRC.CONNECTIONS"]
+    assert record.source_tables == [TableRef(database="DB", schema="SRC", table="CLIENT")]  # ticked tables only
+    flat = sql.rsplit(" LEFT JOIN UNQUALIFIED_TABLE", 1)[0]
+    item = WorkspaceDerivedSourceRef.model_validate({"id": "derived_x", "name": "Clients", "sql_text": flat,
+        "base_source_tables": [table.model_dump() for table in record.base_source_tables],
+        "output_columns": [{"name": "ID"}]})
+    assert workspace_derived_record(item, "p1").base_source_tables == record.base_source_tables
+
+
 def test_cte_sql_comment_survives_save_and_reopen(monkeypatch):
     service, _, _ = _service([], monkeypatch)
     authored = "-- Household review note\nSELECT ID, NAME FROM DB.SRC.CLIENT"

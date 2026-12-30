@@ -1546,6 +1546,19 @@ def test_compile_rejects_column_missing_from_derived_output_contract() -> None:
         raise AssertionError("Expected missing derived output to be rejected")
 
 
+@pytest.mark.parametrize("name, expected", [
+    ("mobilephone", "MOBILE"), ("OtherAddressCountry", "OTHERADDRESS_COUNTRY"), ("OCCUPATION", "SI_OCCUPATION"),
+    ("PHONE", None), ("XYZ", None), ("WEDDINGANNIVERSARY", None)])
+def test_a_mistyped_column_gets_one_clear_suggestion_or_none(name, expected) -> None:
+    from app.core.mapping_sql import UnknownRelationColumnError, suggested_column
+    available = ["MOBILE", "HOMEPHONE", "BUSINESSPHONE", "OTHERADDRESS_COUNTRY", "SI_OCCUPATION", "FAX"]
+    assert suggested_column(name, available) == expected
+    error = UnknownRelationColumnError(name, "derived_1", available)
+    assert str(error).startswith(f"Column {name} is not produced by relation derived_1. ")
+    assert ("Did you mean " + expected + "?" in str(error)) if expected else "Did you mean" not in str(error)
+    assert "Available columns: BUSINESSPHONE, FAX" in str(error)
+
+
 def test_compile_resolves_a_project_attribute_placeholder_inside_an_expression() -> None:
     service = MappingSqlService(session=_Session(), analyst_client=_Analyst())
     graph = RelationGraphContext(

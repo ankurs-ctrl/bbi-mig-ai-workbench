@@ -14,7 +14,12 @@ import {
   isSavedManualMapping,
   MANUAL_CONFIDENCE_PERCENT,
   normalizeConfidencePercent,
+  type ConfidenceBreakdown,
 } from '../mapping-confidence-groups';
+
+type DraftCheck = 'checked' | 'needs_check' | 'invalid';
+
+const DRAFT_LABELS: Record<Exclude<DraftCheck, 'checked'>, string> = { needs_check: 'Needs check', invalid: 'Invalid' };
 
 type MappingConfidenceCellProps = {
   confidenceScore?: number | null;
@@ -26,6 +31,12 @@ type MappingConfidenceCellProps = {
   manuallySaved?: boolean;
   /** Edited by the user but not saved yet — shown as 100% with the Edited label. */
   pendingManualEdit?: boolean;
+  /** Whether the row's AI draft passed the backend's checks. */
+  reviewState?: DraftCheck | 'manual' | 'unmapped' | null;
+  /** Plain-language reason for a draft that is not approved yet. */
+  reviewReason?: string | null;
+  /** How a backend score was built. */
+  breakdown?: ConfidenceBreakdown | null;
   width?: number | string;
   minWidth?: number | string;
   sx?: SxProps<Theme>;
@@ -35,6 +46,9 @@ const BAND_COLORS = {
   high: { text: '#166534', bar: '#22c55e', track: '#dcfce7' },
   medium: { text: '#92400e', bar: '#f59e0b', track: '#fef3c7' },
   low: { text: '#b91c1c', bar: '#ef4444', track: '#fee2e2' },
+  needs_check: { text: '#92400e', bar: '#f59e0b', track: '#fef3c7' },
+  invalid: { text: '#991b1b', bar: '#ef4444', track: '#fee2e2' },
+  unscored: { text: '#475569', bar: '#94a3b8', track: '#e2e8f0' },
   unmapped: { text: '#475569', bar: '#94a3b8', track: '#e2e8f0' },
 } as const;
 
@@ -45,6 +59,9 @@ function buildTooltipContent({
   manuallyEditedAfterAutoMap,
   manualSaved,
   manualEditing,
+  draftLabel,
+  reviewReason,
+  breakdown,
 }: {
   confidenceScore: number | null | undefined;
   reason?: string | null;
@@ -52,6 +69,9 @@ function buildTooltipContent({
   manuallyEditedAfterAutoMap?: boolean;
   manualSaved: boolean;
   manualEditing: boolean;
+  draftLabel?: string | null;
+  reviewReason?: string | null;
+  breakdown?: ConfidenceBreakdown | null;
 }): ReactNode {
   if (
     confidenceScore == null
@@ -60,6 +80,8 @@ function buildTooltipContent({
     && !manuallyEditedAfterAutoMap
     && !manualSaved
     && !manualEditing
+    && !draftLabel
+    && !breakdown
   ) {
     return null;
   }
@@ -84,6 +106,16 @@ function buildTooltipContent({
       {band ? (
         <AiaText sx={{ fontSize: 'inherit', lineHeight: 'inherit', fontWeight: 800 }}>
           {band}
+        </AiaText>
+      ) : null}
+      {draftLabel ? (
+        <AiaText sx={{ fontSize: 'inherit', lineHeight: 'inherit' }}>
+          <strong>{draftLabel}:</strong> {reviewReason ?? 'This draft is not approved yet.'}
+        </AiaText>
+      ) : null}
+      {breakdown && !manualSaved && !manualEditing ? (
+        <AiaText sx={{ fontSize: 'inherit', lineHeight: 'inherit' }}>
+          <strong>Score:</strong> {breakdown.basis}. {breakdown.parts.join(' · ')}
         </AiaText>
       ) : null}
       {manualSaved ? (
@@ -124,6 +156,9 @@ export function MappingConfidenceCell({
   manuallyEditedAfterAutoMap = false,
   manuallySaved = false,
   pendingManualEdit = false,
+  reviewState = null,
+  reviewReason = null,
+  breakdown = null,
   width,
   minWidth,
   sx,
@@ -134,7 +169,9 @@ export function MappingConfidenceCell({
   const percent = manualSaved || manualEditing
     ? MANUAL_CONFIDENCE_PERCENT
     : normalizeConfidencePercent(confidenceScore);
-  const group = getConfidenceGroup(percent);
+  const draft = hasMapping && !manualSaved && !manualEditing && (reviewState === 'needs_check' || reviewState === 'invalid')
+    ? reviewState : null;
+  const group = percent == null && draft ? draft : getConfidenceGroup(percent);
   const colors = BAND_COLORS[group];
   const tooltipContent = buildTooltipContent({
     confidenceScore,
@@ -143,12 +180,43 @@ export function MappingConfidenceCell({
     manuallyEditedAfterAutoMap,
     manualSaved,
     manualEditing,
+    draftLabel: draft ? DRAFT_LABELS[draft] : null,
+    reviewReason,
+    breakdown,
   });
   const showEditedTag = manualEditing || (manuallyEditedAfterAutoMap && !manualSaved);
+  const tooltip = tooltipContent ? (
+    <AiaTooltip
+      title={tooltipContent}
+      placement="top"
+      arrow
+      enterDelay={200}
+      slotProps={{
+        tooltip: {
+          sx: {
+            fontSize: '0.72rem',
+            maxWidth: 360,
+            lineHeight: 1.5,
+          },
+        },
+      }}
+    >
+      <InfoOutlinedIcon sx={{ fontSize: 15, color: '#64748b', cursor: 'help' }} />
+    </AiaTooltip>
+  ) : null;
 
   return (
     <AiaTableCellPrimitive sx={aiaTableCellSx({ width, minWidth, sx })}>
-      {percent == null ? null : (
+      {percent == null ? (
+        hasMapping && status !== 'PROCESSING' ? (
+          <AiaBox sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            <AiaText sx={{ fontSize: '0.72rem', fontWeight: 700, color: colors.text, lineHeight: 1.2 }}>
+              {draft ? DRAFT_LABELS[draft] : 'Not scored'}
+            </AiaText>
+            {tooltip}
+          </AiaBox>
+        ) : null
+      ) : (
         <AiaBox
           data-tour={TOUR_TARGETS.sttmConfidenceScore}
           sx={{
@@ -210,25 +278,26 @@ export function MappingConfidenceCell({
                 Edited
               </AiaText>
             ) : null}
-            {tooltipContent ? (
-              <AiaTooltip
-                title={tooltipContent}
-                placement="top"
-                arrow
-                enterDelay={200}
-                slotProps={{
-                  tooltip: {
-                    sx: {
-                      fontSize: '0.72rem',
-                      maxWidth: 360,
-                      lineHeight: 1.5,
-                    },
-                  },
+            {draft ? (
+              <AiaText
+                component="span"
+                sx={{
+                  fontSize: '0.62rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.04em',
+                  textTransform: 'uppercase',
+                  color: BAND_COLORS[draft].text,
+                  bgcolor: BAND_COLORS[draft].track,
+                  borderRadius: '4px',
+                  px: 0.55,
+                  py: 0.15,
+                  lineHeight: 1.3,
                 }}
               >
-                <InfoOutlinedIcon sx={{ fontSize: 15, color: '#64748b', cursor: 'help' }} />
-              </AiaTooltip>
+                {DRAFT_LABELS[draft]}
+              </AiaText>
             ) : null}
+            {tooltip}
           </AiaBox>
           <AiaBox
             sx={{

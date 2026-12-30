@@ -6,13 +6,13 @@ import math
 from sqlglot import exp, parse_one
 from sqlglot.errors import SqlglotError
 
-from app.core.automap_retrieval import reference_parts
+from app.core.automap_retrieval import bare_column_sql, reference_parts
 
 
 def target_identifier_key(value: str) -> str:
     """Snowflake resolution key: unquoted folds, quoted spelling remains exact."""
     try:
-        tree = parse_one(value, read="snowflake")
+        tree = parse_one(bare_column_sql(value) or value, read="snowflake")
     except SqlglotError as exc:
         raise ValueError("Expected a target column identifier") from exc
     if not isinstance(tree, exp.Column) or not tree.parts:

@@ -6,7 +6,7 @@ import json
 
 from app.core.mapping_sql import MappingSqlService
 from app.core.automap_suggestions import concrete_option, row_suggestions
-from app.core.automap_retrieval import target_name
+from app.core.automap_retrieval import bare_column_sql, target_name
 from app.schema.mapping_sql import MappingSqlCompileRequest, MappingSqlMappingItem
 from app.schema.sttm_builder import AttributeMapping, MappingCandidate, SourceMappingResult, MappingSuggestion, JoinRecommendation, CandidateScoringIssue, STTMStatus
 
@@ -26,7 +26,7 @@ def requested_target(attributes, name):
     from sqlglot import exp, parse_one
     def key(text):
         try:
-            tree = parse_one(text, read="snowflake")
+            tree = parse_one(bare_column_sql(text) or text, read="snowflake")
             if not isinstance(tree, exp.Column):
                 return None
             return tuple(part.name if part.args.get("quoted") else part.name.upper() for part in tree.parts)
@@ -213,6 +213,26 @@ def score_candidate(option, issues, *, req=None, store=None, target=None):
                 'transformation_model_score': option.transformation_confidence_score},
             'scoring_issues': issues, 'scoring_policy_version': SCORING_POLICY_VERSION})
     adjusted = min(original, cap) if original is not None else None
+    if adjusted is None and req is not None and option.validation_status == 'valid':
+        # A checked definition without a source-model number is scored from its observed evidence;
+        # a complex rule uses its rule writer's number when the evidence supports it.
+        from app.core.automap_confidence import confidence_estimate
+        try:
+            estimate, provenance = confidence_estimate(option, req, store, target)
+        except (ValueError, TypeError, KeyError):
+            estimate, provenance = 0.0, {}
+        rule_score = option.transformation_confidence_score
+        use_rule = rule_score is not None and rule_score > 0 and estimate > 0
+        base = rule_score if use_rule else estimate
+        if base > 0:
+            adjusted = round(min(base, cap), 4)
+            return option.model_copy(update={'adjusted_confidence_score': adjusted, 'confidence_score': adjusted,
+                'confidence_policy_version': 'evidence-v1',
+                'confidence_provenance': {**provenance, 'cap': cap,
+                    'score_source': 'model_with_backend_caps' if use_rule else 'backend_evidence_fallback',
+                    'evidence_estimate': estimate, 'model_score': rule_score if use_rule else None,
+                    'source_model_score': None, 'transformation_model_score': rule_score},
+                'scoring_issues': issues, 'scoring_policy_version': SCORING_POLICY_VERSION})
     return option.model_copy(update={"adjusted_confidence_score": adjusted,
         "confidence_score": adjusted if adjusted is not None else 0.0,
         "scoring_issues": issues, "scoring_policy_version": SCORING_POLICY_VERSION})

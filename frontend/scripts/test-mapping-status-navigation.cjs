@@ -166,12 +166,15 @@ test('actual reducer handles 45 targets as drafts, not successful validation or 
  assert.equal(next.mappings[44].confidenceScore,null);
  const summary=next.chatMessages.at(-1).content;
  assert.match(summary,/New draft mappings applied:\*\* 45/);assert.match(summary,/Mapped:\*\* 45/);
+ assert.match(summary,/Approved by the checks:\*\* 5\./);
+ assert.match(summary,/Drafts to review:\*\* 40 \(10 need a check, 30 invalid\)\./);
  assert.match(summary,/Unmapped:\*\* 0/);assert.match(summary,/Mapped:\*\* 45/);
  assert.equal(next.compiledMappingReady,false);
  assert.ok(next.mappings.slice(0,30).every(item=>item.validation.origin==='generation'));
  assert.ok(next.mappings.every(item=>review.mappingDisplayStatus(item)==='MAPPED'));
  assert.doesNotMatch(summary,/unresolved|review needed|validation failed|requiring validation|review the highlighted/i);
- assert.match(next.autoMapStatusMessage,/45 new mappings applied/);
+ // The status line reports how many drafts the backend approved, instead of counting every draft as mapped.
+ assert.match(next.autoMapStatusMessage,/5 approved, 40 drafts to review \(10 need a check, 30 invalid\), 0 without a supported proposal/);
 });
 
 test('all 45 invalid generated drafts have neutral presentation without changing execution guards',()=>{

@@ -30,6 +30,7 @@ import { useStore } from 'react-redux';
 import type { RootState } from '@/store/store';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { hasMappingDefinition, rowDefinitionSignature } from '@/features/sttm/shared/row-validation-state';
+import { draftReviewState } from '@/features/sttm/mapping/mapping-review-model';
 import { selectionValidationSignature } from '@/features/sttm/shared/validation-context';
 import { computeMappingValidationRequestSignature, computeMappingValidationSignature } from '@/features/sttm/shared/mapping-validation';
 import { fetchAttributes, setSqlValidatedSignature, selectRetainedCompiledSql } from '@/features/sttm/store/sttm-builder-slice';
@@ -445,6 +446,7 @@ function MappingPageContent() {
   const totalCount = mappings.length;
   const draftCount = mappings.filter(hasMappingDefinition).length;
   const mappedCount = mappings.filter((m) => m.status === 'MAPPED').length;
+  const reviewDraftCount = mappings.filter((m) => ['needs_check', 'invalid'].includes(draftReviewState(m))).length;
   const selectedInputCount = useMemo(
     () =>
       sources.filter((table) => table.isSelected).length +
@@ -1716,7 +1718,7 @@ function MappingPageContent() {
   ];
 
   const progressTrailing = (
-    <MappingProgressIndicator mappedCount={mappedCount} totalCount={totalCount} />
+    <MappingProgressIndicator mappedCount={mappedCount} totalCount={totalCount} reviewDraftCount={reviewDraftCount} />
   );
 
   const compactReviewSummary = useMemo(() => {

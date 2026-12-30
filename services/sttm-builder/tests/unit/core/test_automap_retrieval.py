@@ -62,6 +62,36 @@ def test_structural_cte_handles_remain_typed_retrieval_arguments(column):
     store.mandatory_results(max_bytes=32768, max_operations=64)
 
 
+@pytest.mark.parametrize('value, expected', [
+    ('Import Notes', '"Import Notes"'), ('"Import Notes"', '"Import Notes"'),
+    ('LEGACY_ID__C', 'LEGACY_ID__C'), ('legacy_id__c', 'legacy_id__c'), ('D.S.T.COL', 'COL')])
+def test_bare_target_column_with_a_space_names_its_quoted_column(value, expected):
+    from app.core.automap_batch import fast_target_identity
+    from app.core.automap_retrieval import target_name
+    from app.core.automap_row_candidates import requested_target
+    from app.schema.common import TableRef
+    assert target_name(value) == expected
+    target = SimpleNamespace(target_attribute='Import Notes', target_table=TableRef(database='D', schema='S', table='T'))
+    assert fast_target_identity('Import Notes') == fast_target_identity('"Import Notes"') == 'Import Notes'
+    # A model reply that quotes the name still binds to the requested bare target.
+    assert requested_target([target], '"Import Notes"') == requested_target([target], 'Import Notes') == '"Import Notes"'
+    assert requested_target([target], 'IMPORT_NOTES') is None
+
+
+def test_focused_manifest_keeps_the_current_row_of_a_target_column_with_a_space():
+    from app.core.automap_policy import POLICY_VERSION
+    value = payload(description_size=0)
+    value["context"]["semantic_context"][1]["semantic_model"]["attributes"][0]["name"] = "Import Notes"
+    value["data"]["attributes"][0]["target_attribute"] = "Import Notes"
+    value["context"]["learning_context"] = {"automap_policy_version": POLICY_VERSION}
+    value["context"]["workspace_context"] = {"mapping_rows": [
+        {"target_column": "Import Notes", "expression": "'Imported from Ft Pitt CRM'"},
+        {"target_column": "OTHER", "expression": "UNRELATED"}]}
+    manifest = encoded(AutoMapContext(value).manifest())
+    assert "Imported from Ft Pitt CRM" in manifest
+    assert "UNRELATED" not in manifest
+
+
 def test_manifest_retains_complete_namespace_and_exact_store_not_large_bodies():
     original = payload(37)
     saved = deepcopy(original)
@@ -568,6 +598,152 @@ def test_focused_registry_distinguishes_sql_alias_from_internal_handle():
     registry = AutoMapContext(value).manifest()["context"]["auto_map_retrieval"]["relation_registry"]
     assert registry["D.S.A"]["sql_qualifier"] == "cte_source"
     assert node["relation_id"] in registry["D.S.A"]["aliases"]
+
+
+def test_focused_registry_lists_only_mappable_columns_and_counts_lineage_columns():
+    from app.core.automap_policy import POLICY_VERSION
+    value = payload(target_count=2, description_size=0)
+    value["context"]["learning_context"] = {"automap_policy_version": POLICY_VERSION}
+    value["context"]["workspace_context"] = {"driving_relation_id": "a"}
+    lineage = {"database": "D", "schema": "S", "table": "ACCOUNTS"}
+    value["context"]["semantic_context"].append({"table": lineage, "semantic_model": {
+        "attributes": [{"name": f"COL{index}", "business_meaning": "Read only inside a CTE"} for index in range(600)]}})
+    store = AutoMapContext(value)
+    registry = store.manifest()["context"]["auto_map_retrieval"]["relation_registry"]
+    assert registry["D.S.ACCOUNTS"]["outer_mapping_source"] is False
+    assert registry["D.S.ACCOUNTS"]["columns"] == {}
+    assert registry["D.S.ACCOUNTS"]["omitted_column_count"] == 600
+    assert set(registry["D.S.A"]["columns"]) == {"X47"} and registry["D.S.A"]["outer_mapping_source"]
+    assert set(registry["D.S.T"]["columns"]) == {"NAME0", "NAME1"}
+    # Omitted columns stay readable on demand.
+    assert "COL599" in encoded(store.read(request(store, "columns", relation="D.S.ACCOUNTS"), max_bytes=200000))
+
+
+def test_auto_map_drops_semantics_of_tables_read_only_inside_a_cte():
+    from app.core.automap_packet_policy import source_planning_input
+    value = payload(description_size=0)
+    value["context"]["learning_context"] = {}
+    base_only = {"database": "D", "schema": "S", "table": "ACCOUNTS"}
+    value["context"]["semantic_context"].extend([
+        {"table": base_only, "semantic_model": {"attributes": [{"name": "BIG", "business_meaning": "x"}]}},
+        {"table": {"database": "DERIVED", "schema": "DERIVED", "table": "derived_1"}, "scope": "DERIVED_SOURCE",
+         "semantic_model": {"derived_source_id": "derived_1", "attributes": []}},
+    ])
+    raw = source_planning_input(STTMBuilderEnvelopeRequest.model_validate(value))
+    kept = {item["table"]["table"] for item in raw["context"]["semantic_context"]}
+    # The graph source, the target and the CTE stay; a table only the CTE reads does not.
+    assert kept == {"A", "T", "derived_1"}
+
+
+def test_auto_map_rows_keep_their_definition_but_not_review_history():
+    from app.core.automap_packet_policy import source_planning_input
+    value = payload(description_size=0)
+    value["context"]["learning_context"] = {}
+    value["context"]["workspace_context"] = {"mapping_rows": [{
+        "id": "row-1", "target_column": "NAME0", "expression": "TRIM(a.X47)", "source_columns": ["a.X47"],
+        "ai_candidates": [{"candidate_id": "old", "confidence_reason": "R" * 5000}],
+        "ai_undo_snapshot": {"expression": "U" * 5000}, "ai_generation": "g1"}]}
+    req = STTMBuilderEnvelopeRequest.model_validate(value)
+    row = source_planning_input(req)["context"]["workspace_context"]["mapping_rows"][0]
+    assert row["expression"] == "TRIM(a.X47)" and row["source_columns"] == ["a.X47"]
+    assert not {"ai_candidates", "ai_undo_snapshot", "ai_generation"} & row.keys()
+    # Frozen protocol jobs keep their exact historical input.
+    frozen = req.model_copy(update={"meta": {"automap_rules_policy": "rules-v2"}})
+    assert "ai_undo_snapshot" in source_planning_input(frozen)["context"]["workspace_context"]["mapping_rows"][0]
+
+
+def test_planning_sizes_the_messages_the_worker_sends_including_instructions():
+    from app.core.agent_payload_budget import AgentPayloadBudgetError
+    from app.core.automap_packet_policy import source_context, source_planning_input
+    from app.core.automap_retrieval import batch_messages, batch_packet
+    value = payload(description_size=0)
+    value["context"]["learning_context"] = {}
+    req = STTMBuilderService._with_intent_route(STTMBuilderEnvelopeRequest.model_validate(value))
+    store = source_context(req, fast=False, raw=source_planning_input(req))
+    store.manifest()
+    packet = batch_packet(store, store.mandatory_results(max_bytes=32768, max_operations=256))
+    bare = len(encoded([{"role": "user", "content": [{"type": "text", "text": encoded(packet)}]}]))
+    sent = len(encoded(batch_messages(packet)))
+    limit = (bare + sent) // 2  # the bare packet fits; the message the worker sends does not
+    settings = Settings(_env_file=None, AUTOMAP_CONTEXT_RETRIEVAL_V1=True,
+                        AGENT_OUTBOUND_MESSAGE_MAX_CHARS=limit, AGENT_OUTBOUND_MESSAGE_MAX_BYTES=limit)
+    with pytest.raises(AgentPayloadBudgetError):
+        STTMBuilderService.project_agent_payload(req, settings)
+    roomy = Settings(_env_file=None, AUTOMAP_CONTEXT_RETRIEVAL_V1=True,
+                     AGENT_OUTBOUND_MESSAGE_MAX_CHARS=200000, AGENT_OUTBOUND_MESSAGE_MAX_BYTES=200000)
+    assert STTMBuilderService.project_agent_payload(req, roomy).diagnostics["message_chars"] == sent
+
+
+class ImmediateAgent(ScriptedAgent):
+    """Answers at once without reading the chosen column's meaning, as real batches did."""
+
+    def __init__(self, sources):
+        super().__init__()
+        self.sources = sources
+
+    def run_detailed(self, messages, **kwargs):
+        self.calls.append((deepcopy(messages), kwargs))
+        answer = {"agent": "AGT_SOURCE_MAPPING", "data": {"result": {"mappings": {target: {
+            "source_attributes": [source], "confidence_score": 0.9, "transformation_classification": "direct",
+        } for target, source in self.sources.items()}}}}
+        return json.dumps(answer), f"thread-{len(self.calls)}", {"message_id": len(self.calls)}
+
+
+def test_a_real_column_chosen_before_reading_its_meaning_is_checked_without_another_call():
+    value = payload(2, description_size=0)
+    value["context"]["learning_context"] = {}
+    req = STTMBuilderEnvelopeRequest.model_validate(value)
+    agent = ImmediateAgent({"NAME0": "a.X47", "NAME1": "a.X47"})
+    raw, _, metadata = service(agent)._invoke_retrieval_auto_map(req, SimpleNamespace())
+    mappings = json.loads(raw)["data"]["result"]["mappings"]
+    assert len(agent.calls) == 1
+    assert all(item["source_attributes"] == ["a.X47"] for item in mappings.values()), mappings
+    assert all(item["decision_basis"]["binding_evidence_hydrated_after_selection"] for item in mappings.values())
+    assert metadata["auto_map_retrieval"]["stop_reason"] == "All targets resolved after exact evidence was read"
+
+
+def test_one_invented_column_no_longer_stops_the_rest_of_the_batch():
+    value = payload(3, description_size=0)
+    value["context"]["learning_context"] = {}
+    req = STTMBuilderEnvelopeRequest.model_validate(value)
+    agent = ImmediateAgent({"NAME0": "a.X47", "NAME1": "a.MOBILEPHONE", "NAME2": "a.X47"})
+    raw, _, metadata = service(agent)._invoke_retrieval_auto_map(req, SimpleNamespace())
+    mappings = json.loads(raw)["data"]["result"]["mappings"]
+    assert mappings["NAME0"]["source_attributes"] == mappings["NAME2"]["source_attributes"] == ["a.X47"]
+    assert mappings["NAME1"]["transformation_classification"] == "unresolved"
+    assert "unknown source column:a.MOBILEPHONE" in mappings["NAME1"]["unmatched_reason"]
+    # The batch ends on its own rule, not on a rejected read group.
+    assert not metadata["auto_map_retrieval"]["stop_reason"].startswith("Batch evidence/reasoning failed")
+    assert len(agent.calls) <= 3
+
+
+def test_an_unquoted_name_resolves_to_its_upper_case_spelling_like_the_compiler():
+    store = AutoMapContext(payload(description_size=0))
+    # A CTE lists HeadOfHousehold as an output; its semantic model lists the same column upper case.
+    store.nodes["CTE"] = {"relation_id": "CTE", "kind": "DERIVED_SOURCE", "output_columns": [{"name": "HeadOfHousehold"}]}
+    store.columns["CTE"] = {"HeadOfHousehold": {}, "HEADOFHOUSEHOLD": {}, "Mixed": {}, "MIXED": {},
+                            "BillFrequency": {}, "billfrequency": {}}
+    assert store._column_name("CTE", "HeadofHousehold") == "HEADOFHOUSEHOLD"
+    assert store._column_name("CTE", "HeadOfHousehold") == "HEADOFHOUSEHOLD"
+    assert store._column_name("CTE", '"HeadofHousehold"') is None
+    # Spellings that are not one listed output stay ambiguous; unknown names stay unknown.
+    assert store._column_name("CTE", "mixed") is None
+    assert store._column_name("CTE", "BILLFREQUENCY") is None
+    assert store._column_name("CTE", "HeadOfHH") is None
+
+
+def test_a_cte_column_listed_by_output_and_upper_case_semantics_resolves_unquoted():
+    from app.core.automap_retrieval import reference_parts
+    value = payload(description_size=0)
+    # A prepared CTE node carries output_columns as written and column_semantics in upper case.
+    value["context"]["relation_graph"]["nodes"].append({"relation_id": "derived_1", "kind": "DERIVED_SOURCE",
+        "alias": "contacts_cte", "derived_source_id": "derived_1",
+        "output_columns": [{"name": "HeadOfHousehold", "data_type": "VARCHAR"}],
+        "column_semantics": [{"name": "HEADOFHOUSEHOLD", "business_meaning": "Head of household flag"}]})
+    store = AutoMapContext(value)
+    owner = store.primary_owner(reference_parts("contacts_cte.HeadofHousehold")[0])
+    assert set(store.columns[owner]) == {"HeadOfHousehold", "HEADOFHOUSEHOLD"}
+    assert store._column_name(owner, "HeadofHousehold") == "HEADOFHOUSEHOLD"
 
 
 def test_unretrieved_or_invented_evidence_cannot_be_returned_as_grounded():
