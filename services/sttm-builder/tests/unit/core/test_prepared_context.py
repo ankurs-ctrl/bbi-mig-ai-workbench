@@ -202,6 +202,72 @@ def test_live_workspace_overlay_wins_during_background_revalidation() -> None:
     assert merged.semantic.bundle_id == "sem_prepared"
 
 
+_CTE_DEFINITION = ("SELECT a.ACCOUNTID AS LegacyCRMID, a.NAME AS HouseholdName "
+                   "FROM D.S.ACCOUNTS AS a WHERE a.STATECODE = 'Active'")
+_CURRENT_SQL = f"WITH JimsHH AS ({_CTE_DEFINITION}) SELECT * FROM JimsHH"
+# Shape of the generated SQL a prepared assistant snapshot captured as authored.
+_STALE_SQL = f"WITH cte_jimshh AS (WITH JimsHH AS ({_CTE_DEFINITION}) SELECT * FROM JimsHH) SELECT * FROM cte_jimshh"
+
+
+def _live(**fields) -> WorkbenchContextSnapshotV1:
+    return WorkbenchContextSnapshotV1.model_validate({"page": "mapping", **fields})
+
+
+def test_live_mapping_sql_drops_a_different_prepared_raw_mapping_sql() -> None:
+    prepared = {"mapping_sql": _STALE_SQL, "raw_mapping_sql": _STALE_SQL, "compiled_mapping_sql": _CURRENT_SQL}
+    merged = merge_workspace_overlay(prepared, _live(mapping_sql=_CURRENT_SQL, compiled_mapping_sql=_CURRENT_SQL))
+    assert merged.mapping_sql == _CURRENT_SQL
+    assert merged.raw_mapping_sql is None
+
+
+def test_prepared_raw_mapping_sql_is_kept_unless_live_sql_contradicts_it() -> None:
+    prepared = {"mapping_sql": _STALE_SQL, "raw_mapping_sql": _STALE_SQL, "compiled_mapping_sql": _CURRENT_SQL}
+    # Live authored SQL becomes raw_mapping_sql during validation and wins.
+    authored = merge_workspace_overlay(prepared, _live(mapping_sql="SELECT 1", compiled_mapping_sql=_CURRENT_SQL))
+    assert (authored.mapping_sql, authored.raw_mapping_sql) == ("SELECT 1", "SELECT 1")
+    # A live snapshot without mapping SQL keeps the prepared authored SQL.
+    assert merge_workspace_overlay(prepared, _live()).raw_mapping_sql == _STALE_SQL
+    # A prepared copy equal to the live SQL is not stale.
+    same = {"raw_mapping_sql": _CURRENT_SQL}
+    assert merge_workspace_overlay(same, _live(mapping_sql=_CURRENT_SQL, compiled_mapping_sql=_CURRENT_SQL)
+                                   ).raw_mapping_sql == _CURRENT_SQL
+
+
+def test_reused_prepared_workspace_with_stale_raw_sql_passes_cte_hydration() -> None:
+    from app.core.automap_cte_contract import hydrate_authored_cte_graph
+    from app.schema.sttm_builder import STTMBuilderEnvelopeRequest
+    prepared = {"mapping_sql": _STALE_SQL, "raw_mapping_sql": _STALE_SQL, "compiled_mapping_sql": _CURRENT_SQL}
+    live = _live(mapping_sql=_CURRENT_SQL, compiled_mapping_sql=_CURRENT_SQL,
+                 driving_relation_id="sql-cte:abc:statement:18/scope:0:JimsHH")
+    cte = {"relation_id": "sql-cte:abc:statement:18/scope:0:JimsHH", "alias": "cte_jimshh",
+           "kind": "DERIVED_SOURCE", "original_cte_name": "JimsHH",
+           "sql_text": f"WITH JimsHH AS (\n  {_CTE_DEFINITION}\n) SELECT * FROM JimsHH",
+           "definition_sql": _CTE_DEFINITION,
+           "output_columns": [{"name": "LegacyCRMID"}, {"name": "HouseholdName"}]}
+    graph = {"nodes": [{"relation_id": "D.S.ACCOUNTS", "alias": "accounts", "kind": "PHYSICAL_TABLE",
+                        "table": {"database": "D", "schema": "S", "table": "ACCOUNTS"},
+                        "output_columns": [{"name": "ACCOUNTID"}]}, cte]}
+
+    def request(workspace):
+        return STTMBuilderEnvelopeRequest.model_validate({
+            "operation": "sttm.auto_map", "data": {"intent": "AUTO_MAP"},
+            "context": {"workspace_context": workspace.model_dump(mode="json", exclude_none=True),
+                        "relation_graph": graph}})
+
+    # Before the fix the merged workspace kept both SQL copies, which contradict.
+    mixed = WorkbenchContextSnapshotV1.model_validate({**live.model_dump(exclude_unset=True), "raw_mapping_sql": _STALE_SQL})
+    try:
+        hydrate_authored_cte_graph(request(mixed))
+    except ValueError as exc:
+        assert "conflicts with the CTE graph" in str(exc)
+    else:
+        raise AssertionError("contradicting authored SQL copies must not hydrate")
+    hydrated = hydrate_authored_cte_graph(request(merge_workspace_overlay(prepared, live)))
+    node = hydrated.context.relation_graph.nodes[-1]
+    assert [column["name"] for column in node.output_columns] == ["LegacyCRMID", "HouseholdName"]
+    assert node.dependency_hash
+
+
 def test_build_runs_semantic_and_learning_in_parallel_when_enabled() -> None:
     barrier = threading.Barrier(2)
 
