@@ -64,10 +64,15 @@ def merge_workspace_overlay(
         # Lists and scalar values are complete current-state replacements.
         return overlay
 
-    merged = merge(
-        as_plain_mapping(prepared_workspace),
-        as_plain_mapping(live_workspace),
-    )
+    base = as_plain_mapping(prepared_workspace)
+    live = as_plain_mapping(live_workspace)
+    # mapping_sql and raw_mapping_sql carry one authored SQL. A live snapshot that
+    # states the current SQL makes a different prepared copy of the other stale;
+    # validation then derives raw_mapping_sql from the live SQL alone.
+    if ("mapping_sql" in live and "raw_mapping_sql" not in live
+            and base.get("raw_mapping_sql") not in (None, live.get("mapping_sql"))):
+        base.pop("raw_mapping_sql", None)
+    merged = merge(base, live)
     live_type = type(live_workspace)
     if hasattr(live_type, "model_validate"):
         return live_type.model_validate(merged)
